@@ -2,6 +2,8 @@ using System;
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Net.Sockets;
 using System.Threading;
@@ -80,7 +82,15 @@ internal sealed class TcpNodeClient : TcpTransport
     private readonly SemaphoreSlim _writeSlots;
     private readonly TaskCompletionSource<bool> _handshakeCompletion =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly object _lifecycleGate = new();
+    private readonly CancellationToken _connectionToken;
+    private readonly TaskCompletionSource _closeCompletion =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task? _receiveObserverTask;
+    private Task? _cancelTask;
+    private int _activeOperations;
+    private bool _stopCompleted;
+    private bool _cleanupStarted;
     private int _clientDisposed;
 
     public TcpNodeClient(
@@ -93,43 +103,70 @@ internal sealed class TcpNodeClient : TcpTransport
         _id = id;
         _connectTimeout = connectTimeout;
         _writeSlots = new SemaphoreSlim(options.SendQueueCapacity, options.SendQueueCapacity);
+        _connectionToken = _cts.Token;
     }
 
     public override string Id => _id;
 
     public async Task ConnectAsync(string host, int port, CancellationToken cancellationToken)
     {
-        if (_disposed)
+        if (!TryEnterOperation())
         {
             throw new ObjectDisposedException(nameof(TcpNodeClient));
         }
 
+        try
+        {
+            await ConnectCoreAsync(host, port, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            ExitOperation();
+        }
+    }
+
+    private async Task ConnectCoreAsync(string host, int port, CancellationToken cancellationToken)
+    {
         if (IsConnected && _handshakeCompleted)
         {
             return;
         }
 
         ChangeState(ConnectionState.Connecting);
+        _connectionToken.ThrowIfCancellationRequested();
 
         using var timeoutCts = new CancellationTokenSource(_connectTimeout);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
             timeoutCts.Token,
-            _cts.Token);
+            _connectionToken);
 
         try
         {
-            _socket = new Socket(SocketType.Stream, ProtocolType.Tcp)
+            var socket = new Socket(SocketType.Stream, ProtocolType.Tcp)
             {
                 NoDelay = _options.NoDelay,
                 ReceiveBufferSize = _options.RecvBufferSize,
                 SendBufferSize = _options.SendBufferSize,
             };
-            _socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, _options.KeepAlive);
+            lock (_lifecycleGate)
+            {
+                if (_clientDisposed == 0)
+                    _socket = socket;
+            }
+            if (!ReferenceEquals(_socket, socket))
+            {
+                socket.Dispose();
+                _connectionToken.ThrowIfCancellationRequested();
+                throw new ObjectDisposedException(nameof(TcpNodeClient));
+            }
+            socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, _options.KeepAlive);
 
-            await _socket.ConnectAsync(host, port, linkedCts.Token).ConfigureAwait(false);
-            _stream = new NetworkStream(_socket, ownsSocket: true);
+            await socket.ConnectAsync(host, port, linkedCts.Token).ConfigureAwait(false);
+            _connectionToken.ThrowIfCancellationRequested();
+            _stream = new NetworkStream(socket, ownsSocket: true);
             ChangeState(ConnectionState.Connected);
+            _connectionToken.ThrowIfCancellationRequested();
 
             _receiveTask = ReceiveLoopAsync();
             _receiveObserverTask = ObserveReceiveLoopAsync(_receiveTask);
@@ -150,7 +187,7 @@ internal sealed class TcpNodeClient : TcpTransport
         catch (OperationCanceledException ex)
             when (timeoutCts.IsCancellationRequested
                   && !cancellationToken.IsCancellationRequested
-                  && !_cts.IsCancellationRequested)
+                  && !_connectionToken.IsCancellationRequested)
         {
             var timeout = new TimeoutException(
                 $"连接节点 {host}:{port} 在 {_connectTimeout} 内未完成 TCP/握手。",
@@ -170,80 +207,156 @@ internal sealed class TcpNodeClient : TcpTransport
     /// <summary>
     /// 节点数据面只有在完整帧真正写入 NetworkStream 后才报告成功。并发写等待数由
     /// SendQueueCapacity 限制；容量耗尽时 fail fast，避免无界缓冲与“入队成功但写失败”静默丢包。
+    /// SendTimeout 覆盖等锁与写入；已开始写入的超时会关闭整条连接，原写操作结束后才归还帧缓冲。
     /// </summary>
     public override async Task<bool> SendAsync(
         ReadOnlyMemory<byte> data,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (!IsConnected || _stream is null)
-        {
-            return false;
-        }
-
-        if (data.Length <= 0 || data.Length > _options.MaxPacketSize)
-        {
-            return false;
-        }
-
-        if (!_writeSlots.Wait(0))
+        if (!TryEnterOperation())
         {
             return false;
         }
 
         try
         {
-            await _writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            if (!IsConnected || _stream is null || _connectionToken.IsCancellationRequested ||
+                data.Length <= 0 || data.Length > _options.MaxPacketSize)
+            {
+                return false;
+            }
+
+            if (!_writeSlots.Wait(0))
+            {
+                return false;
+            }
+
             try
             {
-                if (!IsConnected || _stream is null)
-                {
+                var started = Stopwatch.GetTimestamp();
+                if (!await AcquireWriteLockAsync(started, cancellationToken).ConfigureAwait(false))
                     return false;
-                }
-
-                var transformed = TryEncodeWirePayload(data.Span, out var wirePayload);
-                var bodyLength = transformed ? wirePayload.Data.Length : data.Length;
-                var buffer = ArrayPool<byte>.Shared.Rent(FrameHeader.Size + bodyLength);
                 try
                 {
-                    var header = buffer.AsSpan(0, FrameHeader.Size);
-                    BinaryPrimitives.WriteUInt16LittleEndian(header, ProtocolConstants.ProtocolMagic);
-                    BinaryPrimitives.WriteInt32LittleEndian(header[2..], bodyLength);
-                    BinaryPrimitives.WriteUInt16LittleEndian(header[6..], 0);
-                    BinaryPrimitives.WriteUInt16LittleEndian(
-                        header[8..],
-                        transformed ? ToFrameFlags(wirePayload.Flags) : FrameHeader.FlagNone);
-                    if (transformed)
-                        wirePayload.Data.CopyTo(buffer, FrameHeader.Size);
-                    else
-                        data.Span.CopyTo(buffer.AsSpan(FrameHeader.Size));
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (_connectionToken.IsCancellationRequested || !IsConnected || _stream is null)
+                    {
+                        return false;
+                    }
 
-                    // 一旦取得写锁，不再用单个调用者的取消令牌中断半帧写入；连接级 Dispose
-                    // 仍可通过 _cts 终止写操作。调用者取消会在响应等待阶段被观察。
-                    await _stream.WriteAsync(
-                        new ReadOnlyMemory<byte>(buffer, 0, FrameHeader.Size + bodyLength),
-                        _cts.Token).ConfigureAwait(false);
-                    Interlocked.Add(ref _totalBytesSent, FrameHeader.Size + bodyLength);
-                    return true;
+                    var transformed = TryEncodeWirePayload(data.Span, out var wirePayload);
+                    var bodyLength = transformed ? wirePayload.Data.Length : data.Length;
+                    var buffer = ArrayPool<byte>.Shared.Rent(FrameHeader.Size + bodyLength);
+                    try
+                    {
+                        var header = buffer.AsSpan(0, FrameHeader.Size);
+                        BinaryPrimitives.WriteUInt16LittleEndian(header, ProtocolConstants.ProtocolMagic);
+                        BinaryPrimitives.WriteInt32LittleEndian(header[2..], bodyLength);
+                        BinaryPrimitives.WriteUInt16LittleEndian(header[6..], 0);
+                        BinaryPrimitives.WriteUInt16LittleEndian(
+                            header[8..],
+                            transformed ? ToFrameFlags(wirePayload.Flags) : FrameHeader.FlagNone);
+                        if (transformed)
+                            wirePayload.Data.CopyTo(buffer, FrameHeader.Size);
+                        else
+                            data.Span.CopyTo(buffer.AsSpan(FrameHeader.Size));
+
+                        // 一旦取得写锁，不再用单个调用者的取消令牌中断半帧写入；连接级 Dispose
+                        // 仍可通过 _cts 终止写操作。调用者取消会在响应等待阶段被观察。
+                        var remaining = GetRemainingSendTime(started);
+                        if (remaining <= TimeSpan.Zero)
+                            throw new TimeoutException("节点 TCP 发送在写入前已超过 SendTimeout。");
+                        var write = _stream.WriteAsync(
+                            new ReadOnlyMemory<byte>(buffer, 0, FrameHeader.Size + bodyLength),
+                            _connectionToken);
+                        if (write.IsCompleted)
+                            await write.ConfigureAwait(false);
+                        else
+                            await WaitForWriteAsync(write.AsTask(), remaining).ConfigureAwait(false);
+                        Interlocked.Add(ref _totalBytesSent, FrameHeader.Size + bodyLength);
+                        return true;
+                    }
+                    finally
+                    {
+                        ArrayPool<byte>.Shared.Return(buffer);
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or SocketException)
+                {
+                    ChangeState(ConnectionState.Failed, $"节点 TCP 写入失败：{ex.Message}", ex);
+                    throw;
                 }
                 finally
                 {
-                    ArrayPool<byte>.Shared.Return(buffer);
+                    _writeLock.Release();
                 }
-            }
-            catch (Exception ex) when (ex is IOException or SocketException)
-            {
-                ChangeState(ConnectionState.Failed, $"节点 TCP 写入失败：{ex.Message}", ex);
-                throw;
             }
             finally
             {
-                _writeLock.Release();
+                _writeSlots.Release();
             }
         }
         finally
         {
-            _writeSlots.Release();
+            ExitOperation();
+        }
+    }
+
+    private async ValueTask<bool> AcquireWriteLockAsync(long started, CancellationToken callerToken)
+    {
+        if (_writeLock.Wait(0))
+            return true;
+
+        // 只有竞争路径才创建链接 CTS 和计时器；取消必须作用于真正的锁等待，不能只取消外层观察。
+        using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(callerToken, _connectionToken);
+        var remaining = GetRemainingSendTime(started);
+        if (remaining <= TimeSpan.Zero)
+            throw new TimeoutException("等待节点 TCP 写锁超过 SendTimeout。");
+        waitCts.CancelAfter(remaining);
+        try
+        {
+            await _writeLock.WaitAsync(waitCts.Token).ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            callerToken.ThrowIfCancellationRequested();
+            if (_connectionToken.IsCancellationRequested)
+                return false;
+            throw new TimeoutException("等待节点 TCP 写锁超过 SendTimeout。");
+        }
+    }
+
+    private TimeSpan GetRemainingSendTime(long started)
+        => _options.SendTimeout - Stopwatch.GetElapsedTime(started);
+
+    private async Task WaitForWriteAsync(Task write, TimeSpan remaining)
+    {
+        try
+        {
+            await write.WaitAsync(remaining).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // 计时器与真实 I/O 可同时完成。无论哪方先被观察，都不能遗漏原写任务的异常。
+            if (write.IsCompleted)
+            {
+                await write.ConfigureAwait(false);
+                throw;
+            }
+            Dispose();
+            Exception? writeFailure = null;
+            try
+            {
+                // 网络写仍持有帧内存；即使超时，也必须等真实 I/O 终结才能交还缓冲。
+                await write.ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                writeFailure = ex;
+            }
+            throw new TimeoutException("节点 TCP 写入超过 SendTimeout，连接已关闭。", writeFailure);
         }
     }
 
@@ -285,24 +398,122 @@ internal sealed class TcpNodeClient : TcpTransport
         }
         finally
         {
-            if (!_disposed && State == ConnectionState.Connected)
+            if (Volatile.Read(ref _clientDisposed) == 0 && State == ConnectionState.Connected)
             {
                 ChangeState(ConnectionState.Disconnected, "远端关闭节点连接。");
             }
         }
     }
 
+    private bool TryEnterOperation()
+    {
+        lock (_lifecycleGate)
+        {
+            if (_clientDisposed != 0)
+                return false;
+            _activeOperations++;
+            return true;
+        }
+    }
+
+    private void ExitOperation()
+    {
+        bool cleanup;
+        lock (_lifecycleGate)
+        {
+            _activeOperations--;
+            cleanup = TryStartCleanup();
+        }
+        if (cleanup)
+            _ = FinishCloseAsync();
+    }
+
+    // 仅在 _lifecycleGate 内调用。只有最后一个已接纳操作退出后才允许最终释放资源。
+    private bool TryStartCleanup()
+    {
+        if (!_stopCompleted || _activeOperations != 0 || _cleanupStarted)
+            return false;
+        _cleanupStarted = true;
+        return true;
+    }
+
+    /// <summary>停止接纳并中止连接；不在接收/发送回调中同步等待自身。最终回收由 CloseAsync 确认。</summary>
     public override void Dispose()
     {
-        if (Interlocked.Exchange(ref _clientDisposed, 1) != 0)
+        lock (_lifecycleGate)
         {
-            return;
+            if (_clientDisposed != 0)
+                return;
+            Volatile.Write(ref _clientDisposed, 1);
         }
 
-        base.Dispose();
-        _receiveObserverTask?.GetAwaiter().GetResult();
-        _writeLock.Dispose();
-        _writeSlots.Dispose();
+        _cancelTask = _cts.CancelAsync();
+        _socket?.Dispose();
+        bool cleanup;
+        lock (_lifecycleGate)
+        {
+            _stopCompleted = true;
+            cleanup = TryStartCleanup();
+        }
+        if (cleanup)
+            _ = FinishCloseAsync();
+    }
+
+    internal Task CloseAsync()
+    {
+        Dispose();
+        return _closeCompletion.Task;
+    }
+
+    internal Task CloseCompletion => _closeCompletion.Task;
+
+    private async Task FinishCloseAsync()
+    {
+        List<Exception>? failures = null;
+        try
+        {
+            await _cancelTask!.ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            (failures ??= new()).Add(ex);
+        }
+        try
+        {
+            if (_receiveObserverTask is { } receive)
+                await receive.ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            (failures ??= new()).Add(ex);
+        }
+        try
+        {
+            base.Dispose();
+            _writeLock.Dispose();
+            _writeSlots.Dispose();
+        }
+        catch (Exception ex)
+        {
+            (failures ??= new()).Add(ex);
+        }
+
+        if (failures is null)
+            _closeCompletion.TrySetResult();
+        else
+        {
+            // 同步 Dispose 的调用者可能不等待 CloseAsync；关闭错误也必须留在日志中。
+            try
+            {
+                _logger.LogError(new AggregateException(failures), "节点 TCP 连接关闭清理失败：{ConnectionId}", Id);
+            }
+            catch (Exception ex)
+            {
+                failures.Add(ex);
+            }
+            _closeCompletion.TrySetException(failures);
+            _ = _closeCompletion.Task.Exception; // Dispose-only 路径也观察故障，后续 await 仍可取得它。
+        }
     }
 }
 
@@ -517,4 +728,12 @@ internal sealed class TcpNodeTransportConnection : IDisposable
         FailPending(new ObjectDisposedException(nameof(TcpNodeTransportConnection)));
         _transport.Dispose();
     }
+
+    internal Task CloseAsync()
+    {
+        Dispose();
+        return _transport.CloseAsync();
+    }
+
+    internal Task CloseCompletion => _transport.CloseCompletion;
 }

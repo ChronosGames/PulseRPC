@@ -1,8 +1,11 @@
 using System.Buffers.Binary;
+using System.Collections;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using PulseRPC.Benchmark.Clustering;
 using PulseRPC.Server.Clustering;
 using PulseRPC.Shared;
 using PulseRPC.Shared.Tcp;
@@ -83,7 +86,7 @@ public sealed class TcpNodeTransportConnectionTests
         first.ToArray().Should().OnlyContain(value => value == 0x11);
     }
 
-    private static TcpNodeClient CreateClient(TimeSpan connectTimeout, int receiveBufferSize = 1024)
+    private static TcpNodeClient CreateClient(TimeSpan connectTimeout, int receiveBufferSize = 1024, TimeSpan? sendTimeout = null)
         => new(
             $"test-{Guid.NewGuid():N}",
             new TcpTransportOptions
@@ -93,9 +96,366 @@ public sealed class TcpNodeTransportConnectionTests
                 SendQueueCapacity = 4,
                 MaxPacketSize = 4096,
                 NoDelay = true,
+                SendTimeout = sendTimeout ?? TimeSpan.FromSeconds(10),
             },
             connectTimeout,
             NullLogger.Instance);
+
+    [Fact]
+    public async Task Dispose_WhileWriteIsCompleting_MustPreserveOriginalWriteFailure()
+    {
+        var (client, peer, originalStream, blockedStream) = await CreateBlockedWriterAsync();
+        using (client)
+        using (peer)
+        using (originalStream)
+        using (blockedStream)
+        {
+            var failure = new IOException("Controlled write failure after connection closure.");
+            var send = client.SendAsync(new byte[] { 1 });
+            await blockedStream.Entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+            client.Dispose();
+            client.Dispose();
+            blockedStream.Completion.SetException(failure);
+
+            var observed = await Record.ExceptionAsync(async () =>
+                await send.WaitAsync(TimeSpan.FromSeconds(2)));
+            observed.Should().BeSameAs(failure);
+            (await client.SendAsync(new byte[] { 2 })).Should().BeFalse();
+        }
+    }
+
+    [Fact]
+    public async Task Dispose_WhileQueuedWriteIsCancelled_MustPreserveCallerCancellation()
+    {
+        var (client, peer, originalStream, blockedStream) = await CreateBlockedWriterAsync();
+        using (client)
+        using (peer)
+        using (originalStream)
+        using (blockedStream)
+        using (var cancellation = new CancellationTokenSource())
+        {
+            var active = client.SendAsync(new byte[] { 1 });
+            await blockedStream.Entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            var queued = client.SendAsync(new byte[] { 2 }, cancellation.Token);
+            queued.IsCompleted.Should().BeFalse();
+
+            try
+            {
+                // Establish caller cancellation before close; once close has completed the queued
+                // operation, later caller cancellation cannot retroactively change its result.
+                cancellation.Cancel();
+                client.Dispose();
+
+                var observed = await Record.ExceptionAsync(async () =>
+                    await queued.WaitAsync(TimeSpan.FromSeconds(2)));
+                observed.Should().BeAssignableTo<OperationCanceledException>()
+                    .Which.CancellationToken.Should().Be(cancellation.Token);
+            }
+            finally
+            {
+                blockedStream.Completion.TrySetException(new IOException("Controlled cleanup."));
+                await Record.ExceptionAsync(async () => await active.WaitAsync(TimeSpan.FromSeconds(2)));
+            }
+        }
+    }
+
+    private static async Task<(TcpNodeClient, TcpClient, NetworkStream, BlockedWriteStream)>
+        CreateBlockedWriterAsync(TimeSpan? sendTimeout = null)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var endpoint = (IPEndPoint)listener.LocalEndpoint;
+        var client = CreateClient(TimeSpan.FromSeconds(2), sendTimeout: sendTimeout);
+        var connect = client.ConnectAsync(endpoint.Address.ToString(), endpoint.Port, CancellationToken.None);
+        var peer = await listener.AcceptTcpClientAsync();
+        await CompleteServerHandshakeAsync(peer.GetStream());
+        await connect;
+
+        // Keep the real connection and handshake, but control exactly when the active write unwinds.
+        var streamField = typeof(TcpTransport).GetField("_stream", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var socketField = typeof(TcpTransport).GetField("_socket", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var original = (NetworkStream)streamField.GetValue(client)!;
+        var blocked = new BlockedWriteStream((Socket)socketField.GetValue(client)!);
+        streamField.SetValue(client, blocked);
+        return (client, peer, original, blocked);
+    }
+
+    [Fact]
+    public async Task Dispose_QueuedWriteWithoutCallerCancellation_MustExitBeforeActiveWrite()
+    {
+        var (client, peer, originalStream, blockedStream) = await CreateBlockedWriterAsync();
+        using (client)
+        using (peer)
+        using (originalStream)
+        using (blockedStream)
+        {
+            var active = client.SendAsync(new byte[] { 1 });
+            await blockedStream.Entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            var queued = client.SendAsync(new byte[] { 2 });
+            queued.IsCompleted.Should().BeFalse();
+            try
+            {
+                client.Dispose();
+                (await queued.WaitAsync(TimeSpan.FromSeconds(2))).Should().BeFalse();
+                active.IsCompleted.Should().BeFalse("closing a queued write must not depend on the active write exiting");
+            }
+            finally
+            {
+                blockedStream.Completion.TrySetException(new IOException("Controlled cleanup."));
+                await Record.ExceptionAsync(async () => await active.WaitAsync(TimeSpan.FromSeconds(2)));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Dispose_ActiveWrite_MustRetainLifetimeResourcesUntilWriteExits()
+    {
+        var (client, peer, originalStream, blockedStream) = await CreateBlockedWriterAsync();
+        using (client)
+        using (peer)
+        using (originalStream)
+        using (blockedStream)
+        {
+            var lifetime = GetLifetime(client);
+            var active = client.SendAsync(new byte[] { 1 });
+            await blockedStream.Entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            var close = client.CloseAsync();
+            try
+            {
+                close.IsCompleted.Should().BeFalse();
+                client.CloseAsync().Should().BeSameAs(close);
+                lifetime.IsCancellationRequested.Should().BeTrue();
+                Record.Exception(() => _ = lifetime.Token).Should().BeNull();
+            }
+            finally
+            {
+                blockedStream.Completion.TrySetException(new IOException("Controlled cleanup."));
+                await Record.ExceptionAsync(async () => await active.WaitAsync(TimeSpan.FromSeconds(2)));
+            }
+            await close.WaitAsync(TimeSpan.FromSeconds(2));
+            Record.Exception(() => _ = lifetime.Token).Should().BeOfType<ObjectDisposedException>();
+        }
+    }
+
+    [Fact]
+    public async Task Dispose_FromReceiveCallback_MustNotWaitForItself()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var endpoint = (IPEndPoint)listener.LocalEndpoint;
+        using var client = CreateClient(TimeSpan.FromSeconds(2));
+        var returned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.DataReceived += (_, _) =>
+        {
+            client.Dispose();
+            returned.TrySetResult();
+        };
+        var connect = client.ConnectAsync(endpoint.Address.ToString(), endpoint.Port, CancellationToken.None);
+        using var peer = await listener.AcceptTcpClientAsync();
+        await CompleteServerHandshakeAsync(peer.GetStream());
+        await connect;
+
+        await WriteFrameAsync(peer.GetStream(), new byte[] { 1 });
+
+        await returned.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await client.CloseAsync().WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    [Theory]
+    [InlineData(ConnectionState.Connecting)]
+    [InlineData(ConnectionState.Connected)]
+    public async Task Dispose_FromConnectCallback_MustRetainLifetimeUntilConnectExits(ConnectionState closeAt)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var endpoint = (IPEndPoint)listener.LocalEndpoint;
+        using var client = CreateClient(TimeSpan.FromSeconds(2));
+        var callbackInvoked = false;
+        Exception? accessError = null;
+        client.StateChanged += (_, args) =>
+        {
+            if (args.CurrentState != closeAt)
+                return;
+            callbackInvoked = true;
+            client.Dispose();
+            accessError = Record.Exception(() => _ = GetLifetime(client).Token);
+        };
+
+        var failure = await Record.ExceptionAsync(async () =>
+            await client.ConnectAsync(endpoint.Address.ToString(), endpoint.Port, CancellationToken.None)
+                .WaitAsync(TimeSpan.FromSeconds(2)));
+
+        callbackInvoked.Should().BeTrue();
+        accessError.Should().BeNull();
+        failure.Should().BeAssignableTo<OperationCanceledException>();
+        await client.CloseAsync().WaitAsync(TimeSpan.FromSeconds(2));
+        Record.Exception(() => _ = GetLifetime(client).Token).Should().BeOfType<ObjectDisposedException>();
+    }
+
+    private static CancellationTokenSource GetLifetime(TcpNodeClient client)
+        => (CancellationTokenSource)typeof(TcpTransport)
+            .GetField("_cts", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(client)!;
+
+    [Fact]
+    public async Task SendAsync_PendingWriteDeadline_MustAbortAndObserveWriteBeforeReturning()
+    {
+        var (client, peer, originalStream, blockedStream) = await CreateBlockedWriterAsync(TimeSpan.FromMilliseconds(100));
+        using (client)
+        using (peer)
+        using (originalStream)
+        using (blockedStream)
+        {
+            var lifetime = GetLifetime(client);
+            var token = lifetime.Token;
+            var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var registration = token.Register(() => closed.TrySetResult());
+            var active = client.SendAsync(new byte[] { 1 });
+            await blockedStream.Entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            try
+            {
+                await closed.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                active.IsCompleted.Should().BeFalse("the original write still owns the frame buffer");
+                Record.Exception(() => _ = lifetime.Token).Should().BeNull();
+                blockedStream.Completion.SetCanceled(token);
+                var observed = await Record.ExceptionAsync(async () =>
+                    await active.WaitAsync(TimeSpan.FromSeconds(2)));
+                observed.Should().BeOfType<TimeoutException>();
+            }
+            finally
+            {
+                blockedStream.Completion.TrySetException(new IOException("Controlled cleanup."));
+                await Record.ExceptionAsync(async () => await active.WaitAsync(TimeSpan.FromSeconds(2)));
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CloseAsync_MustWaitForCancellationCallbacksAndExposeTheirFailure(bool throwFromCallback)
+    {
+        using var client = CreateClient(TimeSpan.FromSeconds(2));
+        var lifetime = GetLifetime(client);
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failure = new InvalidOperationException("Controlled cancellation callback failure.");
+        using var registration = lifetime.Token.Register(() =>
+        {
+            entered.TrySetResult();
+            release.Wait();
+            if (throwFromCallback)
+                throw failure;
+        });
+        var close = client.CloseAsync();
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            close.IsCompleted.Should().BeFalse();
+            Record.Exception(() => _ = lifetime.Token).Should().BeNull();
+        }
+        finally
+        {
+            release.Set();
+        }
+        var observed = await Record.ExceptionAsync(async () => await close.WaitAsync(TimeSpan.FromSeconds(2)));
+        if (throwFromCallback)
+            observed.Should().BeOfType<AggregateException>().Which.InnerExceptions.Should().Contain(failure);
+        else
+            observed.Should().BeNull();
+        Record.Exception(() => _ = lifetime.Token).Should().BeOfType<ObjectDisposedException>();
+    }
+
+    [Fact]
+    public async Task SendAsync_QueueDeadline_MustNotCloseConnectionOrLeakWritePermit()
+    {
+        var (client, peer, originalStream, blockedStream) = await CreateBlockedWriterAsync(TimeSpan.FromMilliseconds(100));
+        using (client)
+        using (peer)
+        using (originalStream)
+        using (blockedStream)
+        {
+            var writeLock = (SemaphoreSlim)typeof(TcpNodeClient)
+                .GetField("_writeLock", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(client)!;
+            await writeLock.WaitAsync();
+            try
+            {
+                var failure = await Record.ExceptionAsync(async () =>
+                    await client.SendAsync(new byte[] { 1 }).WaitAsync(TimeSpan.FromSeconds(2)));
+                failure.Should().BeOfType<TimeoutException>();
+                GetLifetime(client).IsCancellationRequested.Should().BeFalse();
+                blockedStream.Entered.Task.IsCompleted.Should().BeFalse();
+            }
+            finally
+            {
+                writeLock.Release();
+            }
+            blockedStream.Completion.SetResult();
+            (await client.SendAsync(new byte[] { 2 }).WaitAsync(TimeSpan.FromSeconds(2))).Should().BeTrue();
+            await client.CloseAsync().WaitAsync(TimeSpan.FromSeconds(2));
+        }
+    }
+
+    [Fact]
+    public async Task SendAsync_CallerCancelsActiveWrite_MustFinishFrameWithoutClosingConnection()
+    {
+        var (client, peer, originalStream, blockedStream) = await CreateBlockedWriterAsync();
+        using (client)
+        using (peer)
+        using (originalStream)
+        using (blockedStream)
+        using (var cancellation = new CancellationTokenSource())
+        {
+            var active = client.SendAsync(new byte[] { 1 }, cancellation.Token);
+            await blockedStream.Entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            cancellation.Cancel();
+            active.IsCompleted.Should().BeFalse();
+            GetLifetime(client).IsCancellationRequested.Should().BeFalse();
+            blockedStream.Completion.SetResult();
+            (await active.WaitAsync(TimeSpan.FromSeconds(2))).Should().BeTrue();
+            await client.CloseAsync().WaitAsync(TimeSpan.FromSeconds(2));
+        }
+    }
+
+    [Fact]
+    public async Task GetSessionAsync_FailedOldConnectionCleanup_MustNotPoisonReplacement()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await using var topology = await ThreeNodeTcpTopology.StartAsync(cancellationToken: timeout.Token);
+        var transport = (TcpNodeTransport)topology.GetNodeTransport(ThreeNodeTcpTopology.NodeB);
+        await transport.GetSessionAsync(ThreeNodeTcpTopology.NodeC, timeout.Token);
+        var peers = (IDictionary)typeof(TcpNodeTransport)
+            .GetField("_peers", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(transport)!;
+        var state = peers[ThreeNodeTcpTopology.NodeC]!;
+        var current = state.GetType().GetField("Current")!;
+        var peer = current.GetValue(state)!;
+        var old = (TcpNodeTransportConnection)peer.GetType().GetProperty("Connection")!.GetValue(peer)!;
+        var client = (TcpNodeClient)typeof(TcpNodeTransportConnection)
+            .GetField("_transport", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(old)!;
+        using var registration = GetLifetime(client).Token.Register(() =>
+            throw new InvalidOperationException("Controlled old-generation cleanup failure."));
+        var cleanupFailure = await Record.ExceptionAsync(async () =>
+            await old.CloseAsync().WaitAsync(timeout.Token));
+        cleanupFailure.Should().BeOfType<AggregateException>();
+
+        await transport.GetSessionAsync(ThreeNodeTcpTopology.NodeC, timeout.Token);
+
+        current.GetValue(state).Should().NotBeSameAs(peer);
+        (await topology.InvokeAsync("replacement", timeout.Token))
+            .Should().Be("replacement|node-a>node-b>node-c");
+    }
+
+    private sealed class BlockedWriteStream(Socket socket) : NetworkStream(socket, ownsSocket: false)
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Entered.TrySetResult();
+            return new ValueTask(Completion.Task);
+        }
+    }
 
     private static async Task CompleteServerHandshakeAsync(NetworkStream stream)
     {
