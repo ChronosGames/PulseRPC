@@ -72,7 +72,7 @@ public sealed class PulseServiceAttribute : Attribute
     /// <item><description><see cref="ServiceScenario.Actor"/>：有状态服务，单线程顺序执行（聊天室、游戏房间）</description></item>
     /// <item><description><see cref="ServiceScenario.StatelessIO"/>：无状态 IO 密集服务（数据库查询、HTTP 网关）</description></item>
     /// <item><description><see cref="ServiceScenario.StatelessCPU"/>：无状态 CPU 密集服务（寻路计算）</description></item>
-    /// <item><description><see cref="ServiceScenario.StatefulIO"/>：有状态 + IO 密集，启用 Yielding（玩家服务）</description></item>
+    /// <item><description><see cref="ServiceScenario.StatefulIO"/>：有状态 + IO 密集，await 期间保持串行（玩家服务）</description></item>
     /// <item><description><see cref="ServiceScenario.HighFrequency"/>：高频更新，利用 CPU 缓存局部性</description></item>
     /// <item><description><see cref="ServiceScenario.Custom"/>：特殊场景，使用下方的详细配置项</description></item>
     /// </list>
@@ -210,19 +210,13 @@ public sealed class PulseServiceAttribute : Attribute
     public ServiceBackpressureMode BackpressureMode { get; set; } = ServiceBackpressureMode.Block;
 
     /// <summary>
-    /// 是否启用让出机制（await 时让出队列）
+    /// 是否请求自动 await 让出。当前未实现，显式启用时服务构造会抛出 NotSupportedException。
     /// </summary>
     /// <remarks>
     /// <para><strong>仅当 <see cref="Scenario"/> = <see cref="ServiceScenario.Custom"/> 时有效</strong></para>
     /// <para>默认值：false</para>
     /// <para>
-    /// 仅对 <see cref="ServiceSchedulingMode.DedicatedQueue"/> 模式有效。
-    /// 启用后，await 时会自动让出队列执行权，允许其他消息处理。
-    /// IO 完成后，延续会重新排队，在队列线程中恢复执行。
-    /// </para>
-    /// <para>
-    /// 这是 <see cref="ServiceScenario.StatefulIO"/> 场景的核心机制，
-    /// 如果使用该场景，此属性会自动设为 true。
+    /// 有状态写操作应保持串行；不修改状态的查询可显式使用只读重入。
     /// </para>
     /// </remarks>
     public bool EnableYielding { get; set; } = false;

@@ -1,13 +1,17 @@
 using System;
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using MemoryPack;
 using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using PulseRPC.Diagnostics;
 using PulseRPC.Messaging;
 using PulseRPC.Serialization;
@@ -15,12 +19,499 @@ using PulseRPC.Server.Processing;
 using PulseRPC.Server.Processing.Engine;
 using PulseRPC.Server.Processing.Pipeline;
 using PulseRPC.Server.Processing.Serialization;
+using PulseRPC.Server.Transport;
 using Xunit;
 
 namespace PulseRPC.Server.Tests.Processing;
 
 public class ResponseProcessorTests
 {
+    [Fact]
+    public void SuccessfulSynchronousResponse_MustStayWithinAllocationBudget()
+    {
+        const ushort protocolId = 0x2307;
+        const int warmup = 256;
+        const int iterations = 1024;
+        using var manager = new ServerChannelManager(NullLogger<ServerChannelManager>.Instance);
+        var sends = 0;
+        var transport = new MockServerTransport("sync-allocation")
+        {
+            SendHandler = (_, _) => { sends++; return Task.FromResult(true); }
+        };
+        var channel = manager.AddChannel(transport);
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ChannelCapacity = 8 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(new BufferProbeSerializer(protocolId)),
+            routingTable: new TestRoutingTable(protocolId));
+        var queue = (ResponseQueue)typeof(ResponseProcessor)
+            .GetField("_responses", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(processor)!;
+        var activeSends = typeof(ResponseProcessor).GetField("_activeSends", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var prepare = typeof(ResponseProcessor)
+            .GetMethod("PrepareAndSendResponse", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .CreateDelegate<Action<ResponseTask, int, ArrayBufferWriter<byte>, object>>(processor);
+        var writer = new ArrayBufferWriter<byte>(256);
+        var response = new ResponseTask(channel.Id, Guid.NewGuid(), "BufferHub", "Get", protocolId,
+            new BufferProbePayload(0xA5, 128), true, null, DateTime.UtcNow, channel);
+        long allocated = 0;
+        for (var index = 0; index < warmup + iterations; index++)
+        {
+            // Exercise a real admitted lane, but exclude test setup/reflection and scheduler noise.
+            Assert.True(queue.TryWrite(response));
+            var read = queue.ReadAsync(CancellationToken.None);
+            Assert.True(read.IsCompletedSuccessfully);
+#pragma warning disable xUnit1031 // Completion is asserted above; this allocation probe must stay synchronous.
+            var item = read.GetAwaiter().GetResult();
+#pragma warning restore xUnit1031
+            activeSends.SetValue(processor, 1);
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            prepare(item.Response, 0, writer, item.Key);
+            var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            if (index >= warmup) allocated += bytes;
+            writer.Clear();
+            Assert.Equal(0, queue.Count);
+            Assert.Equal(0, (int)activeSends.GetValue(processor)!);
+        }
+        Assert.Equal(warmup + iterations, sends);
+        // Includes the header, serialized header, pooled owner, cancellation timer and existing
+        // disabled-log argument arrays. Error-only log closures must not add success-path objects.
+        var bytesPerResponse = (double)allocated / iterations;
+        Assert.True(bytesPerResponse <= 768,
+            $"Successful synchronous response allocated {bytesPerResponse:F1} B; budget is 768 B.");
+    }
+
+    [Fact]
+    public async Task ResponseSerialization_ReusesWorkerBuffersInsteadOfAllocatingPerResponse()
+    {
+        const ushort protocolId = 0x2301;
+        using var manager = new ServerChannelManager(NullLogger<ServerChannelManager>.Instance);
+        var transport = new MockServerTransport("buffer-reuse");
+        manager.AddChannel(transport);
+        var serializer = new BufferProbeSerializer(protocolId);
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 2, ChannelCapacity = 128 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(serializer),
+            routingTable: new TestRoutingTable(protocolId));
+        await processor.StartAsync();
+        for (var index = 0; index < 64; index++)
+            await processor.ProcessMessageResultAsync(BufferResponse(transport.Id, protocolId,
+                new BufferProbePayload((byte)index, 16 * 1024)));
+        await SpinUntilAsync(() => transport.SentFrames.Count == 64);
+
+        serializer.BufferAllocatedBytes.Should().BeLessThan(64 * 1024,
+            "two response workers should grow their 16KiB buffers once, not once per response");
+        for (var index = 0; index < 64; index++)
+        {
+            MessagePacket.TryReadFrom(transport.SentFrames[index], out var packet).Should().BeTrue();
+            packet.Payload.ToArray().Should().OnlyContain(value => value == (byte)index);
+            packet.Payload.Length.Should().Be(16 * 1024);
+        }
+    }
+
+    [Fact]
+    public async Task ResponseSerialization_PartialFailureMustNotContaminateErrorOrNextResponse()
+    {
+        const ushort protocolId = 0x2302;
+        using var manager = new ServerChannelManager(NullLogger<ServerChannelManager>.Instance);
+        var transport = new MockServerTransport("buffer-partial-failure");
+        manager.AddChannel(transport);
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 2, ChannelCapacity = 16 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(new BufferProbeSerializer(protocolId)),
+            routingTable: new TestRoutingTable(protocolId));
+        await processor.StartAsync();
+        await processor.ProcessMessageResultAsync(BufferResponse(transport.Id, protocolId, new BufferProbePayload(0xA1, 16384)));
+        await processor.ProcessMessageResultAsync(BufferResponse(transport.Id, protocolId, new BufferProbePayload(0xEE, 4096, true)));
+        await processor.ProcessMessageResultAsync(BufferResponse(transport.Id, protocolId, new BufferProbePayload(0xB2, 31)));
+        await SpinUntilAsync(() => transport.SentFrames.Count == 3);
+
+        MessagePacket.TryReadFrom(transport.SentFrames[1], out var errorPacket).Should().BeTrue();
+        errorPacket.Header.Type.Should().Be(MessageType.Error);
+        var error = MemoryPackSerializer.Deserialize<ErrorResponse>(errorPacket.Payload)!;
+        error.ErrorCode.Should().Be("INVALID_OPERATION");
+        error.ErrorMessage.Should().Contain("响应序列化失败");
+        MessagePacket.TryReadFrom(transport.SentFrames[2], out var nextPacket).Should().BeTrue();
+        nextPacket.Header.Type.Should().Be(MessageType.Response);
+        nextPacket.Payload.Length.Should().Be(31);
+        nextPacket.Payload.ToArray().Should().OnlyContain(value => value == 0xB2);
+    }
+
+    [Fact]
+    public async Task ResponseSerialization_ParallelWorkersMustKeepBuffersIndependentUntilSendCompletes()
+    {
+        const ushort protocolId = 0x2303;
+        using var barrier = new Barrier(2);
+        using var manager = Substitute.For<IServerChannelManager>();
+        var channel = Substitute.For<IServerChannel>();
+        manager.GetChannel(Arg.Any<string>()).Returns(channel);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var frames = new ConcurrentQueue<byte[]>();
+        var sends = 0;
+        channel.SendAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            var memory = call.ArgAt<ReadOnlyMemory<byte>>(0);
+            if (Interlocked.Increment(ref sends) == 2) started.TrySetResult();
+            await release.Task.WaitAsync(call.ArgAt<CancellationToken>(1));
+            frames.Enqueue(memory.ToArray());
+            return true;
+        });
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 2, ChannelCapacity = 16 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(new BufferProbeSerializer(protocolId, barrier)),
+            routingTable: new TestRoutingTable(protocolId));
+        await processor.StartAsync();
+        await processor.ProcessMessageResultAsync(BufferResponse("parallel-one", protocolId, new BufferProbePayload(1, 16384)));
+        await processor.ProcessMessageResultAsync(BufferResponse("parallel-two", protocolId, new BufferProbePayload(2, 16384)));
+        try { await started.Task.WaitAsync(TimeSpan.FromSeconds(3)); }
+        finally { release.TrySetResult(); }
+        await SpinUntilAsync(() => frames.Count == 2);
+
+        var markers = new HashSet<byte>();
+        foreach (var frame in frames)
+        {
+            MessagePacket.TryReadFrom(frame, out var packet).Should().BeTrue();
+            packet.Header.Type.Should().Be(MessageType.Response);
+            packet.Payload.Length.Should().Be(16384);
+            var payload = packet.Payload.ToArray();
+            markers.Add(payload[0]);
+            payload.Should().OnlyContain(value => value == payload[0]);
+        }
+        // Independent connections may finish in either order.
+        Assert.True(markers.SetEquals(new byte[] { 1, 2 }));
+    }
+
+    [Fact]
+    public async Task ResponseSerialization_IdleWorkersMustReleaseOversizedSerializationBuffers()
+    {
+        const ushort protocolId = 0x2304;
+        using var manager = new ServerChannelManager(NullLogger<ServerChannelManager>.Instance);
+        var transport = new MockServerTransport("buffer-large-release");
+        manager.AddChannel(transport);
+        var serializer = new BufferProbeSerializer(protocolId);
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 2, ChannelCapacity = 16 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(serializer),
+            routingTable: new TestRoutingTable(protocolId));
+        await processor.StartAsync();
+        await processor.ProcessMessageResultAsync(BufferResponse(transport.Id, protocolId, new BufferProbePayload(0xD1, 256 * 1024)));
+        await SpinUntilAsync(() => transport.SentFrames.Count == 1);
+        ForceFullCollection();
+        serializer.LargeBuffers.Should().ContainSingle();
+        serializer.LargeBuffers.Single().IsAlive.Should().BeFalse(
+            "an idle worker must not retain an exceptional large serialization buffer");
+    }
+
+    private static MessageProcessedEventArgs BufferResponse(string connection, ushort protocolId, BufferProbePayload payload)
+        => new(new ServiceCallContext(connection, Guid.NewGuid(), "BufferHub", "Get", protocolId, null,
+            MessageType.Request, DateTime.UtcNow, 0, MessageFlags.None), payload, TimeSpan.Zero, 0, true);
+
+    private sealed record BufferProbePayload(byte Marker, int Length, bool ThrowAfterWrite = false);
+
+    private sealed class BufferProbeSerializer(ushort protocolId, Barrier? barrier = null) : IResponseSerializer
+    {
+        private long _bufferAllocatedBytes;
+        public ushort ProtocolId { get; } = protocolId;
+        public long BufferAllocatedBytes => Interlocked.Read(ref _bufferAllocatedBytes);
+        public ConcurrentQueue<WeakReference> LargeBuffers { get; } = new();
+
+        public void Serialize(object response, IBufferWriter<byte> writer)
+        {
+            var payload = (BufferProbePayload)response;
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var memory = writer.GetMemory(payload.Length);
+            memory.Span[..payload.Length].Fill(payload.Marker);
+            writer.Advance(payload.Length);
+            Interlocked.Add(ref _bufferAllocatedBytes, GC.GetAllocatedBytesForCurrentThread() - before);
+            if (payload.Length > 64 * 1024 && MemoryMarshal.TryGetArray<byte>(memory, out var array))
+                LargeBuffers.Enqueue(new WeakReference(array.Array!));
+            if (barrier is not null && !barrier.SignalAndWait(TimeSpan.FromSeconds(3)))
+                throw new TimeoutException("Both response workers did not enter serialization.");
+            if (payload.ThrowAfterWrite) throw new InvalidOperationException("Failure after partial response write.");
+        }
+
+        public ValueTask SerializeAsync(object response, IBufferWriter<byte> writer, CancellationToken cancellationToken = default)
+        {
+            Serialize(response, writer);
+            return ValueTask.CompletedTask;
+        }
+
+        public bool TryGetTypedSerializer<T>(out Action<T, IBufferWriter<byte>> serializer)
+        {
+            serializer = null!;
+            return false;
+        }
+    }
+
+    [Fact]
+    public async Task SlowConnection_MustNotOccupyEveryResponseWorker()
+    {
+        using var manager = Substitute.For<IServerChannelManager>();
+        var slow = Substitute.For<IServerChannel>();
+        var healthy = Substitute.For<IServerChannel>();
+        manager.GetChannel("slow").Returns(slow);
+        manager.GetChannel("healthy").Returns(healthy);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        slow.SendAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
+            .Returns(async call => { started.TrySetResult(); await release.Task.WaitAsync(call.ArgAt<CancellationToken>(1)); return true; });
+        healthy.SendAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
+            .Returns(_ => { delivered.TrySetResult(); return Task.FromResult(true); });
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 2, ChannelCapacity = 16 },
+            routingTable: new TestRoutingTable());
+        await processor.StartAsync();
+        await processor.ProcessMessageResultAsync(AdmissionFailure("slow", Guid.NewGuid()));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await processor.ProcessMessageResultAsync(AdmissionFailure("slow", Guid.NewGuid()));
+        await Task.Delay(100);
+        await processor.ProcessMessageResultAsync(AdmissionFailure("healthy", Guid.NewGuid()));
+        try { await delivered.Task.WaitAsync(TimeSpan.FromSeconds(1)); }
+        finally { release.TrySetResult(); }
+    }
+
+    [Fact]
+    public async Task SlowConnections_EqualToProcessorCount_MustNotBlockHealthyLane()
+    {
+        const ushort protocolId = 0x2305;
+        using var manager = Substitute.For<IServerChannelManager>();
+        var slowOne = Substitute.For<IServerChannel>();
+        var slowTwo = Substitute.For<IServerChannel>();
+        var healthy = Substitute.For<IServerChannel>();
+        manager.GetChannel("slow-one").Returns(slowOne);
+        manager.GetChannel("slow-two").Returns(slowTwo);
+        manager.GetChannel("healthy").Returns(healthy);
+        var bothStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slowFrames = new ConcurrentQueue<byte[]>();
+        var healthyFrames = new ConcurrentQueue<byte[]>();
+        var started = 0;
+        foreach (var channel in new[] { slowOne, slowTwo })
+            channel.SendAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(async call =>
+            {
+                var memory = call.ArgAt<ReadOnlyMemory<byte>>(0);
+                if (Interlocked.Increment(ref started) == 2) bothStarted.TrySetResult();
+                await release.Task.WaitAsync(call.ArgAt<CancellationToken>(1));
+                slowFrames.Enqueue(memory.ToArray());
+                return true;
+            });
+        healthy.SendAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            healthyFrames.Enqueue(call.ArgAt<ReadOnlyMemory<byte>>(0).ToArray());
+            return Task.FromResult(true);
+        });
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 2, ChannelCapacity = 16 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(new BufferProbeSerializer(protocolId)),
+            routingTable: new TestRoutingTable(protocolId));
+        await processor.StartAsync();
+        try
+        {
+            await processor.ProcessMessageResultAsync(BufferResponse("slow-one", protocolId, new BufferProbePayload(0xA1, 16384)));
+            await processor.ProcessMessageResultAsync(BufferResponse("slow-two", protocolId, new BufferProbePayload(0xB2, 16384)));
+            await bothStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            await processor.ProcessMessageResultAsync(BufferResponse("slow-one", protocolId, new BufferProbePayload(0xA2, 16384)));
+            for (var index = 0; index < 4; index++)
+                await processor.ProcessMessageResultAsync(BufferResponse("healthy", protocolId, new BufferProbePayload((byte)(0xC0 + index), 16384)));
+            await SpinUntilAsync(() => healthyFrames.Count == 4);
+            Assert.Equal(2, Volatile.Read(ref started));
+            Assert.Empty(slowFrames);
+            release.TrySetResult();
+            await SpinUntilAsync(() => slowFrames.Count == 3);
+            var markers = new List<byte>();
+            foreach (var frame in slowFrames)
+            {
+                Assert.True(MessagePacket.TryReadFrom(frame, out var packet));
+                var payload = packet.Payload.ToArray();
+                Assert.Equal(16384, payload.Length);
+                Assert.All(payload, value => Assert.Equal(payload[0], value));
+                markers.Add(payload[0]);
+            }
+            Assert.Contains((byte)0xB2, markers);
+            Assert.True(markers.IndexOf(0xA1) < markers.IndexOf(0xA2));
+        }
+        finally
+        {
+            release.TrySetResult();
+            await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        }
+    }
+
+    [Fact]
+    public async Task SlowLaneQuota_MustLeaveGlobalCapacityForHealthyLane()
+    {
+        const int capacity = 8;
+        using var manager = Substitute.For<IServerChannelManager>();
+        var slow = Substitute.For<IServerChannel>();
+        var healthy = Substitute.For<IServerChannel>();
+        manager.GetChannel("slow").Returns(slow);
+        manager.GetChannel("healthy").Returns(healthy);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        slow.SendAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            started.TrySetResult();
+            await release.Task.WaitAsync(call.ArgAt<CancellationToken>(1));
+            return true;
+        });
+        healthy.SendAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            delivered.TrySetResult();
+            return Task.FromResult(true);
+        });
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 2, ChannelCapacity = capacity },
+            routingTable: new TestRoutingTable());
+        await processor.StartAsync();
+        Task? waiting = null;
+        try
+        {
+            await processor.ProcessMessageResultAsync(AdmissionFailure("slow", Guid.NewGuid()));
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            var accepted = 1;
+            while (accepted <= capacity && processor.TryProcessMessageResult(AdmissionFailure("slow", Guid.NewGuid())))
+                accepted++;
+            Assert.InRange(accepted, 1, capacity - 1);
+            waiting = processor.ProcessMessageResultAsync(AdmissionFailure("slow", Guid.NewGuid())).AsTask();
+            Assert.False(waiting.IsCompleted);
+            Assert.True(processor.TryProcessMessageResult(AdmissionFailure("healthy", Guid.NewGuid())));
+            await delivered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.False(waiting.IsCompleted);
+            release.TrySetResult();
+            await waiting.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+        finally
+        {
+            release.TrySetResult();
+            if (waiting is not null) await waiting.WaitAsync(TimeSpan.FromSeconds(3));
+            await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        }
+    }
+
+    [Fact]
+    public async Task ActiveSends_MustConsumeGlobalResponseCapacity()
+    {
+        const int capacity = 4;
+        using var manager = Substitute.For<IServerChannelManager>();
+        var channel = Substitute.For<IServerChannel>();
+        manager.GetChannel(Arg.Any<string>()).Returns(channel);
+        var allStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = 0;
+        channel.SendAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            if (Interlocked.Increment(ref started) == capacity) allStarted.TrySetResult();
+            await release.Task.WaitAsync(call.ArgAt<CancellationToken>(1));
+            return true;
+        });
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 2, ChannelCapacity = capacity },
+            routingTable: new TestRoutingTable());
+        await processor.StartAsync();
+        try
+        {
+            for (var index = 0; index < capacity; index++)
+                Assert.True(processor.TryProcessMessageResult(AdmissionFailure($"lane-{index}", Guid.NewGuid())));
+            await allStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.False(processor.TryProcessMessageResult(AdmissionFailure("overflow", Guid.NewGuid())));
+            Assert.Equal(capacity, Volatile.Read(ref started));
+        }
+        finally
+        {
+            release.TrySetResult();
+            await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OutstandingSend_CancellationMustRetainPacketUntilTransportCompletes(bool useTimeout)
+    {
+        const ushort protocolId = 0x2306;
+        using var manager = Substitute.For<IServerChannelManager>();
+        var channel = Substitute.For<IServerChannel>();
+        manager.GetChannel("held-packet").Returns(channel);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        channel.When(value => value.Dispose()).Do(_ => closed.TrySetResult());
+        byte[]? observedFrame = null;
+        channel.SendAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            var memory = call.ArgAt<ReadOnlyMemory<byte>>(0);
+            using var registration = call.ArgAt<CancellationToken>(1).Register(() => cancelled.TrySetResult());
+            started.TrySetResult();
+            // Model a transport that acknowledges cancellation before its write has actually ended.
+            await release.Task;
+            observedFrame = memory.ToArray();
+            completed.TrySetResult();
+            return false;
+        });
+        var serializer = new BufferProbeSerializer(protocolId);
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings
+            {
+                ProcessorThreadCount = 2, ChannelCapacity = 8,
+                SendTimeout = useTimeout ? TimeSpan.FromMilliseconds(100) : TimeSpan.FromSeconds(10)
+            },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(serializer),
+            routingTable: new TestRoutingTable(protocolId));
+        await processor.StartAsync();
+        Task? stop = null;
+        try
+        {
+            await processor.ProcessMessageResultAsync(BufferResponse("held-packet", protocolId, new BufferProbePayload(0xD3, 256 * 1024)));
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            if (!useTimeout) stop = processor.StopAsync();
+            await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.False(completed.Task.IsCompleted);
+            if (stop is not null) Assert.False(stop.IsCompleted);
+            release.TrySetResult();
+            await completed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            if (useTimeout) await closed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            await (stop ?? processor.StopAsync()).WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.True(MessagePacket.TryReadFrom(observedFrame!, out var packet));
+            Assert.Equal(256 * 1024, packet.Payload.Length);
+            Assert.All(packet.Payload.ToArray(), value => Assert.Equal((byte)0xD3, value));
+            ForceFullCollection();
+            Assert.All(serializer.LargeBuffers, buffer => Assert.False(buffer.IsAlive));
+        }
+        finally
+        {
+            release.TrySetResult();
+            await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        }
+    }
+
+    [Fact]
+    public async Task ExpiredSend_MustCloseSlowChannelAndReleaseItsWorker()
+    {
+        using var manager = Substitute.For<IServerChannelManager>();
+        var slow = Substitute.For<IServerChannel>();
+        manager.GetChannel("slow").Returns(slow);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        slow.When(channel => channel.Dispose()).Do(_ => closed.TrySetResult());
+        slow.SendAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
+            .Returns(async call =>
+            {
+                started.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, call.ArgAt<CancellationToken>(1));
+                return true;
+            });
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { SendTimeout = TimeSpan.FromMilliseconds(100) },
+            routingTable: new TestRoutingTable());
+        await processor.StartAsync();
+        await processor.ProcessMessageResultAsync(AdmissionFailure("slow", Guid.NewGuid()));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
     [Fact]
     public async Task ConcurrentResponseWriters_MustDeliverEveryResponse_WhenCapacityIsOne()
     {

@@ -72,18 +72,17 @@ public sealed class ServiceExecutionOptions
     public ServiceBackpressureMode BackpressureMode { get; init; } = ServiceBackpressureMode.Block;
 
     /// <summary>
-    /// 是否启用让出机制（await 时让出队列）
+    /// 是否请求自动 await 让出。当前未实现，设置为 true 时服务构造会抛出 NotSupportedException。
     /// </summary>
     /// <remarks>
     /// <para>
     /// 仅对 <see cref="ServiceSchedulingMode.DedicatedQueue"/> 模式有效。
     /// </para>
     /// <para>
-    /// 启用后，await 时会自动让出队列执行权，允许其他消息处理。
-    /// IO 完成后，延续会重新排队，在队列线程中恢复执行。
+    /// 有状态写操作应保持串行；只读方法可显式使用 EnqueueReadAsync。
     /// </para>
     /// <para>
-    /// 这是 <see cref="ServiceScenario.StatefulIO"/> 场景的核心机制。
+    /// StatefulIO 预设保持串行执行，不请求自动让出。
     /// </para>
     /// </remarks>
     public bool EnableYielding { get; init; } = false;
@@ -146,12 +145,12 @@ public sealed class ServiceExecutionOptions
     };
 
     /// <summary>
-    /// 有状态 IO 密集（启用让出）
+    /// 有状态 IO 密集（包括 await 在内保持串行）
     /// </summary>
     /// <remarks>
-    /// <para>配置：SchedulingMode=DedicatedQueue, EnableYielding=true</para>
+    /// <para>配置：SchedulingMode=DedicatedQueue, EnableYielding=false</para>
     /// <para>适用：玩家服务、订单处理、会话管理</para>
-    /// <para>核心：await 时让出队列，IO 完成后恢复</para>
+    /// <para>await 期间保留邮箱执行权，避免写操作交错。</para>
     /// </remarks>
     public static ServiceExecutionOptions StatefulIO { get; } = new()
     {
@@ -159,7 +158,7 @@ public sealed class ServiceExecutionOptions
         MaxConcurrency = 1,
         QueueCapacity = 10000,
         BackpressureMode = ServiceBackpressureMode.Block,
-        EnableYielding = true
+        EnableYielding = false
     };
 
     /// <summary>
@@ -252,7 +251,7 @@ public sealed class ServiceExecutionOptions
         return new ServiceExecutionOptions
         {
             SchedulingMode = attribute.SchedulingMode,
-            MaxConcurrency = attribute.MaxConcurrency > 0 ? attribute.MaxConcurrency : 1,
+            MaxConcurrency = attribute.MaxConcurrency,
             QueueCapacity = attribute.QueueCapacity > 0 ? attribute.QueueCapacity : 10000,
             BackpressureMode = attribute.BackpressureMode,
             EnableYielding = attribute.EnableYielding

@@ -155,8 +155,7 @@ internal sealed class ResponseProcessor : IResponseProcessor
     private readonly ResponseProcessorSettings _options;
 
     // 高性能通道用于响应处理
-    private readonly ChannelWriter<ResponseTask> _responseWriter;
-    private readonly ChannelReader<ResponseTask> _responseReader;
+    private readonly ResponseQueue _responses;
     private readonly IRuntimeQueueMetricsRegistration _queueMetrics;
 
     // 序列化器缓存
@@ -168,6 +167,8 @@ internal sealed class ResponseProcessor : IResponseProcessor
 
     // 处理任务
     private Task[]? _processingTasks;
+    private int _activeSends;
+    private TaskCompletionSource? _sendsDrained;
     private readonly CancellationTokenSource _shutdownCts = new();
     private readonly object _lifecycleLock = new();
      private Task? _startTask;
@@ -182,6 +183,7 @@ internal sealed class ResponseProcessor : IResponseProcessor
 
     // 响应发送的最大缓冲区大小限制（防止内存无限增长）
     private const int MaxResponseBufferSize = 1024 * 1024; // 1MB
+    private const int MaxRetainedSerializationBufferSize = 64 * 1024;
 
     // 线程本地指标（避免原子操作开销）
     [ThreadStatic]
@@ -205,21 +207,12 @@ internal sealed class ResponseProcessor : IResponseProcessor
         _responseSerializerRegistry = responseSerializerRegistry;
         _routingTable = routingTable ?? ServiceRoutingTableRegistry.Instance;
 
-         // 创建有界响应通道
-         var channelOptions = new BoundedChannelOptions(_options.ChannelCapacity)
-         {
-             SingleReader = false, // 多个处理器线程
-             SingleWriter = false, // 多个调度器线程写入
-             AllowSynchronousContinuations = false,
-             FullMode = BoundedChannelFullMode.Wait // 背压控制
-         };
-
-         var responseChannel = Channel.CreateBounded<ResponseTask>(channelOptions);
-         _responseWriter = responseChannel.Writer;
-         _responseReader = responseChannel.Reader;
+         ArgumentOutOfRangeException.ThrowIfLessThan(_options.ProcessorThreadCount, 1);
+         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(_options.SendTimeout, TimeSpan.Zero);
+         _responses = new ResponseQueue(_options.ChannelCapacity);
          _queueMetrics = RuntimeQueueMetrics.Register(
              "pipeline.response", Guid.NewGuid().ToString("N"),
-             _options.ChannelCapacity, () => _responseReader.Count);
+             _options.ChannelCapacity, () => _responses.Count);
      }
 
      public Task StartAsync(CancellationToken cancellationToken = default)
@@ -252,10 +245,10 @@ internal sealed class ResponseProcessor : IResponseProcessor
              _logger.LogInformation("预热响应序列化器: {Count} 个", serializers.Length);
          }
 
-         // 启动多个响应处理器线程
-         _processingTasks = new Task[_options.ProcessorThreadCount];
+         // Fixed CPU pumps prepare packets; socket waits retain only their lane and response budget.
+         _processingTasks = new Task[Math.Max(2, _options.ProcessorThreadCount)];
 
-         for (var i = 0; i < _options.ProcessorThreadCount; i++)
+         for (var i = 0; i < _processingTasks.Length; i++)
          {
              var processorId = i;
              // The caller token controls whether Start succeeds, not worker scheduling. Using it
@@ -320,7 +313,7 @@ internal sealed class ResponseProcessor : IResponseProcessor
          SafeLog(() => _logger.LogInformation("停止响应处理器"));
 
          // 标记写入完成（安全关闭通道）
-         _responseWriter.TryComplete();
+         _responses.Complete();
 
          // 取消所有处理任务
          try
@@ -352,9 +345,7 @@ internal sealed class ResponseProcessor : IResponseProcessor
 
          try
          {
-             // A completed Stop guarantees that no worker still owns a pooled response buffer.
-             // Workers are expected to honor the shutdown token passed to SendAsync, so do not
-             // return after an arbitrary timeout while a send is still in flight.
+              // Join preparation first so no new send can start while waiting for owned packets.
               if (_processingTasks != null)
               {
                   try
@@ -370,14 +361,17 @@ internal sealed class ResponseProcessor : IResponseProcessor
                       _processingTasks = null;
                   }
               }
+              // No pump can increment now. Publishing before the zero check covers the last-send race.
+              var drained = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+              Volatile.Write(ref _sendsDrained, drained);
+              if (Volatile.Read(ref _activeSends) == 0) drained.TrySetResult();
+              await drained.Task.ConfigureAwait(false);
          }
          finally
          {
              // Cancellation intentionally abandons queued responses; drain them so results and
              // exception graphs are not retained for the lifetime of the DI provider.
-             while (_responseReader.TryRead(out _))
-             {
-             }
+             _responses.Clear();
 
              AggregateMetrics();
              _queueMetrics.Dispose();
@@ -419,7 +413,7 @@ internal sealed class ResponseProcessor : IResponseProcessor
 
      private bool TryWriteResponse(ResponseTask task)
      {
-         if (!_responseWriter.TryWrite(task)) return false;
+         if (!_responses.TryWrite(task)) return false;
          _queueMetrics.Observe();
          return true;
      }
@@ -487,74 +481,60 @@ internal sealed class ResponseProcessor : IResponseProcessor
          var waitStart = Stopwatch.GetTimestamp();
          // WaitToWrite does not reserve capacity. WriteAsync retries competing writers
          // instead of silently losing a response when another writer takes the slot.
-         await _responseWriter.WriteAsync(responseTask, _shutdownCts.Token).ConfigureAwait(false);
+         await _responses.WriteAsync(responseTask, _shutdownCts.Token).ConfigureAwait(false);
          _queueMetrics.RecordEnqueueWait(Stopwatch.GetElapsedTime(waitStart));
      }
 
      /// <summary>
-     /// 处理响应任务的主循环 - 优化为批量读取 + 同步处理
+     /// 按连接轮转准备响应，等待 socket 不占用 CPU pump。
      /// </summary>
      private async Task ProcessResponseTasksAsync(int processorId, CancellationToken cancellationToken)
      {
          _logger.LogDebug("响应处理器 #{ProcessorId} 启动", processorId);
-
-         // 批量缓冲区（避免每次异步迭代开销）
-         var batchBuffer = new ResponseTask[32];
+         var serializationBuffer = new ArrayBufferWriter<byte>();
 
          try
          {
              while (!cancellationToken.IsCancellationRequested)
              {
-                 // 等待至少一个任务可用（异步等待）
-                 if (!await _responseReader.WaitToReadAsync(cancellationToken))
-                     break;
-
-                  // 批量同步读取（快速路径，避免异步开销）
-                  var count = 0;
-                  while (count < batchBuffer.Length && _responseReader.TryRead(out batchBuffer[count]))
-                  {
-                      count++;
-                  }
+                 var (response, key) = await _responses.ReadAsync(cancellationToken).ConfigureAwait(false);
                  _queueMetrics.Observe();
-
-                  // 批量处理（同步循环，减少异步状态机开销）
-                  for (var i = 0; i < count; i++)
-                  {
-                      try
-                      {
-                          await ProcessResponseTaskAsync(batchBuffer[i], processorId);
-                      }
-                      finally
-                      {
-                          // Workers are long-lived. Clear each completed item so the batch does
-                          // not retain result/exception graphs or an old channel while idle.
-                          batchBuffer[i] = default;
-                      }
-                  }
-              }
-          }
+                 Interlocked.Increment(ref _activeSends);
+                 try { PrepareAndSendResponse(response, processorId, serializationBuffer, key); }
+                 finally
+                 {
+                     // Preparation has copied the payload into the send-owned packet before returning.
+                     if (serializationBuffer.Capacity > MaxRetainedSerializationBufferSize)
+                         serializationBuffer = new ArrayBufferWriter<byte>();
+                     else
+                         serializationBuffer.Clear();
+                     response = default; key = null!;
+                 }
+             }
+         }
          catch (OperationCanceledException)
          {
              // 正常关闭
          }
+         catch (ChannelClosedException)
+         {
+         }
          catch (Exception ex)
-          {
-              _logger.LogError(ex, "响应处理器 #{ProcessorId} 发生异常", processorId);
-          }
-          finally
-          {
-              Array.Clear(batchBuffer);
-          }
+         {
+             _logger.LogError(ex, "响应处理器 #{ProcessorId} 发生异常", processorId);
+         }
 
-          _logger.LogDebug("响应处理器 #{ProcessorId} 停止", processorId);
+         _logger.LogDebug("响应处理器 #{ProcessorId} 停止", processorId);
       }
 
      /// <summary>
      /// 处理单个响应任务
      /// </summary>
-     private async Task ProcessResponseTaskAsync(ResponseTask responseTask, int processorId)
+     private void PrepareAndSendResponse(ResponseTask responseTask, int processorId, ArrayBufferWriter<byte> serializationBuffer, object key)
      {
          var startTime = Stopwatch.GetTimestamp();
+         IMemoryOwner<byte>? packetBuffer = null;
+         var sendStarted = false;
 
          try
          {
@@ -573,16 +553,17 @@ internal sealed class ResponseProcessor : IResponseProcessor
             {
                 try
                 {
-                    responsePayload = await SerializeResponseAsync(responseTask.Result, responseTask.ProtocolId);
+                    responsePayload = SerializeResponse(responseTask.Result, responseTask.ProtocolId, serializationBuffer);
                 }
                 catch (Exception ex)
                 {
                     responseHeader.Type = MessageType.Error;
                     responseHeader.Flags = MessageFlags.Error;
-                    responsePayload = await SerializeErrorResponseAsync(
+                    serializationBuffer.Clear();
+                    responsePayload = SerializeErrorResponse(
                         new InvalidOperationException(
                             $"响应序列化失败: ProtocolId=0x{responseTask.ProtocolId:X4}",
-                            ex));
+                            ex), serializationBuffer);
                 }
             }
              else if (!responseTask.Success && responseTask.Exception != null)
@@ -590,7 +571,7 @@ internal sealed class ResponseProcessor : IResponseProcessor
                  // 序列化错误响应
                  responseHeader.Type = MessageType.Error;
                  responseHeader.Flags = MessageFlags.Error;
-                 responsePayload = await SerializeErrorResponseAsync(responseTask.Exception);
+                 responsePayload = SerializeErrorResponse(responseTask.Exception, serializationBuffer);
              }
              else
              {
@@ -618,9 +599,37 @@ internal sealed class ResponseProcessor : IResponseProcessor
                  return;
              }
 
-             using var packetBuffer = MemoryPool<byte>.Shared.Rent(estimatedSize);
+             packetBuffer = MemoryPool<byte>.Shared.Rent(estimatedSize);
              var bytesWritten = responsePacket.WriteTo(packetBuffer.Memory.Span);
+             sendStarted = true;
+             _ = SendPreparedResponseAsync(responseTask, processorId, startTime, packetBuffer, bytesWritten, key);
+         }
+         catch (Exception ex)
+         {
+             GetLocalMetrics().ResponseErrors++;
+             try
+             {
+                 _logger.LogError(ex, "响应准备失败: 连接={ConnectionId}, 消息ID={MessageId}, 处理器={ProcessorId}",
+                     responseTask.ConnectionId, responseTask.MessageId, processorId);
+             }
+             catch { }
+         }
+         finally
+         {
+             if (!sendStarted)
+             {
+                 try { packetBuffer?.Dispose(); }
+                 finally { CompleteActiveSend(key); }
+             }
+         }
+     }
 
+     private async Task SendPreparedResponseAsync(ResponseTask responseTask, int processorId, long startTime,
+         IMemoryOwner<byte> packetBuffer, int bytesWritten, object key)
+     {
+         try
+         {
+             using var ownedPacket = packetBuffer;
              // 通过会话管理器发送响应到客户端
              var session = _sessionManager.GetChannel(responseTask.ConnectionId);
              var sent = false;
@@ -630,7 +639,17 @@ internal sealed class ResponseProcessor : IResponseProcessor
                   ReferenceEquals(session, responseTask.ExpectedChannel)))
              {
                  // 发送完整的消息包（包括头长度、头数据和payload数据）
-                 sent = await session.SendAsync(packetBuffer.Memory[..bytesWritten], _shutdownCts.Token);
+                 using var sendCancellation = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token);
+                 sendCancellation.CancelAfter(_options.SendTimeout);
+                 try
+                 {
+                     sent = await session.SendAsync(ownedPacket.Memory[..bytesWritten], sendCancellation.Token).ConfigureAwait(false);
+                 }
+                 finally
+                 {
+                     if (sendCancellation.IsCancellationRequested && !_shutdownCts.IsCancellationRequested)
+                         session.Dispose();
+                 }
                  _logger.LogDebug("[响应发送] 连接={ConnectionId}, 消息ID={MessageId}, 数据大小={BytesWritten} bytes", responseTask.ConnectionId, responseTask.MessageId, bytesWritten);
              }
              else
@@ -664,17 +683,37 @@ internal sealed class ResponseProcessor : IResponseProcessor
              var metrics = GetLocalMetrics();
              metrics.ResponseErrors++;
 
-             _logger.LogError(ex, "响应处理失败: 连接={ConnectionId}, 消息ID={MessageId}, 处理器={ProcessorId}",
-                 responseTask.ConnectionId,
-                 responseTask.MessageId,
-                 processorId);
+             try
+             {
+                 _logger.LogError(ex, "响应处理失败: 连接={ConnectionId}, 消息ID={MessageId}, 处理器={ProcessorId}",
+                     responseTask.ConnectionId,
+                     responseTask.MessageId,
+                     processorId);
+             }
+             catch { }
          }
+         finally { CompleteActiveSend(key); }
     }
+
+     private void CompleteActiveSend(object key)
+     {
+         try { _responses.CompleteSend(key); }
+         catch (Exception ex)
+         {
+             try { _logger.LogError(ex, "响应连接队列释放失败"); }
+             catch { }
+         }
+         finally
+         {
+             if (Interlocked.Decrement(ref _activeSends) == 0)
+                 Volatile.Read(ref _sendsDrained)?.TrySetResult();
+         }
+     }
 
    /// <summary>
    /// 序列化成功响应
    /// </summary>
-   private Task<ReadOnlyMemory<byte>> SerializeResponseAsync(object? result, ushort protocolId)
+   private ReadOnlyMemory<byte> SerializeResponse(object? result, ushort protocolId, ArrayBufferWriter<byte> buffer)
    {
        if (protocolId == 0)
        {
@@ -691,12 +730,11 @@ internal sealed class ResponseProcessor : IResponseProcessor
        {
            // 既有自定义/void serializer 未声明 typed-null 能力时保持空 payload，
            // 避免升级后首次把 null 传入其非空调用契约。
-           return Task.FromResult(ReadOnlyMemory<byte>.Empty);
+           return ReadOnlyMemory<byte>.Empty;
        }
 
-       var buffer = new ArrayBufferWriter<byte>();
        protocolSerializer.Serialize(result!, buffer);
-       return Task.FromResult(buffer.WrittenMemory);
+       return buffer.WrittenMemory;
    }
 
     /// <summary>
@@ -708,7 +746,7 @@ internal sealed class ResponseProcessor : IResponseProcessor
     /// 确保正向 RPC（客户端→服务端）的 <see cref="MessageType.Error"/> 响应能被客户端正确解析并转换为异常，
     /// 而不是让等待中的请求一直超时（见 §11 回归发现：两个方向此前各用一套互不兼容的错误负载类型）。
     /// </remarks>
-    private Task<ReadOnlyMemory<byte>> SerializeErrorResponseAsync(Exception exception)
+    private ReadOnlyMemory<byte> SerializeErrorResponse(Exception exception, ArrayBufferWriter<byte> buffer)
     {
         var errorDetails = exception.GetType().FullName;
         if (_options.IncludeStackTrace && !string.IsNullOrEmpty(exception.StackTrace))
@@ -723,10 +761,9 @@ internal sealed class ResponseProcessor : IResponseProcessor
 
         // 序列化错误响应
         var serializer = GetCachedSerializer("__error__");
-        var buffer = new ArrayBufferWriter<byte>();
         serializer.Serialize(buffer, errorResponse);
 
-        return Task.FromResult(buffer.WrittenMemory);
+        return buffer.WrittenMemory;
     }
 
      /// <summary>
@@ -845,6 +882,7 @@ internal sealed class ResponseProcessorSettings
     public int ProcessorThreadCount { get; set; } = Math.Max(1, Environment.ProcessorCount / 2);
     public int ChannelCapacity { get; set; } = 50000;
     public bool IncludeStackTrace { get; set; }
+    public TimeSpan SendTimeout { get; set; } = TimeSpan.FromSeconds(10);
 }
 
 /// <summary>

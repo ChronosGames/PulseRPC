@@ -64,6 +64,10 @@ services.AddPulseServer(options =>
 
 可通过 `RuntimeQueueMetrics` 观察真实 capacity、depth、high watermark、saturation 和 rejected enqueue，再用相同 workload 调整 shard 数或容量。
 
+响应处理使用固定数量的序列化 worker。报文复制完成后，异步网络发送不继续占用该 worker；每条物理连接仍只允许一个活跃发送，以保持顺序。响应总容量同时计算排队项和活跃发送，单连接最多占用 `min(64, max(1, 总容量 / 2))` 个名额。配额不足时异步等待，不能提前占住其他连接的全局名额；总容量耗尽时仍会向上游施加背压。总容量为 1 时只有单槽，不提供连接间容量隔离。
+
+取消帧只发起取消，不在网络接收路径等待业务取消回调。重复取消复用同一任务，回调异常会记录；停止消息引擎时会等待这些任务完成。响应缓冲同样保留至传输真正结束，停止响应处理器会等待全部活跃发送完成。
+
 ## 客户端黄金路径
 
 客户端使用 `PulseClientBuilder` 创建一个生命周期明确的 `IPulseClient`，再显式建立 `IClientChannel`：
