@@ -278,10 +278,14 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
         {
             slot.Status = MessageStatus.Failed;
             Interlocked.Increment(ref _dropped);
-            SafeLog(() => _logger.LogWarning(ex,
-                "消息 shard 处理失败: ShardId={ShardId}, MessageId={MessageId}",
-                _shardId,
-                slot.MessageId));
+            try
+            {
+                _logger.LogWarning(ex,
+                    "消息 shard 处理失败: ShardId={ShardId}, MessageId={MessageId}",
+                    _shardId,
+                    slot.MessageId);
+            }
+            catch { }
         }
         finally
         {
@@ -298,10 +302,14 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            SafeLog(() => _logger.LogError(ex,
-                "归还消息载荷失败: ShardId={ShardId}, MessageId={MessageId}",
-                _shardId,
-                slot.MessageId));
+            try
+            {
+                _logger.LogError(ex,
+                    "归还消息载荷失败: ShardId={ShardId}, MessageId={MessageId}",
+                    _shardId,
+                    slot.MessageId);
+            }
+            catch { }
         }
 
         try
@@ -310,10 +318,14 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            SafeLog(() => _logger.LogError(ex,
-                "执行消息终结清理失败: ShardId={ShardId}, MessageId={MessageId}",
-                _shardId,
-                slot.MessageId));
+            try
+            {
+                _logger.LogError(ex,
+                    "执行消息终结清理失败: ShardId={ShardId}, MessageId={MessageId}",
+                    _shardId,
+                    slot.MessageId);
+            }
+            catch { }
         }
 
         try
@@ -322,10 +334,14 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            SafeLog(() => _logger.LogError(ex,
-                "释放连接消息租约失败: ShardId={ShardId}, MessageId={MessageId}",
-                _shardId,
-                slot.MessageId));
+            try
+            {
+                _logger.LogError(ex,
+                    "释放连接消息租约失败: ShardId={ShardId}, MessageId={MessageId}",
+                    _shardId,
+                    slot.MessageId);
+            }
+            catch { }
         }
     }
 

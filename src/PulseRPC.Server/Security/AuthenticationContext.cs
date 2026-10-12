@@ -10,7 +10,7 @@ namespace PulseRPC.Server.Security;
 public class AuthenticationContext : IAuthenticationContext
 {
     private readonly object _syncLock = new object();
-    private readonly ConcurrentDictionary<string, object> _properties = new ConcurrentDictionary<string, object>();
+    private ConcurrentDictionary<string, object>? _properties;
 
     private PulseRPC.Authentication.AuthenticationType _type = PulseRPC.Authentication.AuthenticationType.None;
     private string? _identity;
@@ -119,7 +119,7 @@ public class AuthenticationContext : IAuthenticationContext
     }
 
     /// <inheritdoc />
-    public IDictionary<string, object> Properties => _properties;
+    public IDictionary<string, object> Properties => LazyInitializer.EnsureInitialized(ref _properties);
 
     /// <inheritdoc />
     public string[]? Scopes
@@ -182,7 +182,7 @@ public class AuthenticationContext : IAuthenticationContext
             _authenticationTime = null;
             _principal = null;
             _scopes = null;
-            _properties.Clear();
+            Volatile.Read(ref _properties)?.Clear();
         }
     }
 

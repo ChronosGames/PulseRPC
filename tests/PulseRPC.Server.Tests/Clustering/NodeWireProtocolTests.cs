@@ -17,11 +17,140 @@ using PulseRPC.Server.Security;
 using PulseRPC.Server.Services.Management;
 using PulseRPC.Server.Transport;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace PulseRPC.Server.Tests.Clustering;
 
 public sealed class NodeWireProtocolTests
 {
+    private readonly ITestOutputHelper _output;
+
+    public NodeWireProtocolTests(ITestOutputHelper output) => _output = output;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TransportBackedNodeLink_V2_AllocatesAtMostFourPayloadCopies(bool ask)
+    {
+        const int iterations = 128;
+        var transport = new CapturingVersionedTransport(NodeWireProtocol.SupportedCapabilities);
+        var link = new TransportBackedNodeLink(transport);
+        var small = new byte[1024];
+        var large = new byte[16 * 1024];
+        using var scope = PulseContext.SetContext(PulseContextData.CreateServiceContext("allocation", "node-a"));
+        // Warm both sizes before measuring: MemoryPack's reusable scratch storage
+        // and formatter initialization must not be charged to either payload.
+        for (var index = 0; index < 64; index++)
+        {
+            InvokeVersionedActorSynchronously(link, ask, small);
+            InvokeVersionedActorSynchronously(link, ask, large);
+        }
+
+        var smallBytes = MeasureVersionedActorAllocations(link, ask, small, iterations);
+        var largeBytes = MeasureVersionedActorAllocations(link, ask, large, iterations);
+        var copies = (double)(largeBytes - smallBytes) / (iterations * (large.Length - small.Length));
+        _output.WriteLine($"{(ask ? "Ask" : "Send")}: small={smallBytes / iterations} B/call, large={largeBytes / iterations} B/call, copies={copies:F6}");
+
+        copies.Should().BeLessThanOrEqualTo(4.5,
+            "V2 needs the body snapshot, owned envelope, encoded argument and frame, but not another envelope clone; " +
+            $"small={smallBytes / iterations} B/call, large={largeBytes / iterations} B/call");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TransportBackedNodeLink_V2_PreservesWireEncodingAndFrameOwnership(bool ask)
+    {
+        var transport = new CapturingVersionedTransport(NodeWireProtocol.SupportedCapabilities);
+        var link = new TransportBackedNodeLink(transport);
+        var input = new byte[] { 99, 1, 2, 3, 88 };
+        var messageId = Guid.NewGuid();
+        using var scope = PulseContext.SetContext(PulseContextData.CreateUserContext(
+            "user-owned", "client-owned", new HashSet<string> { "room.write" }, new HashSet<string> { "player" }));
+        if (ask)
+            await link.AskActorAsync("node-b", "RoomHub", "room-1", 0x4321, input.AsMemory(1, 3),
+                sourceNodeId: "gateway-a", replyTo: "conn-9", leaseId: "lease-owned");
+        else
+            await link.SendActorAsync("node-b", "RoomHub", "room-1", 0x4321, input.AsMemory(1, 3),
+                sourceNodeId: "gateway-a", replyTo: "conn-9", messageId: messageId, leaseId: "lease-owned");
+
+        var firstFrame = transport.LastFrame;
+        var firstBytes = firstFrame.ToArray();
+        EnvelopeRelay.TryReadHeader(firstFrame, out var header, out var methodBody).Should().BeTrue();
+        header.Type.Should().Be(MessageType.Request);
+        header.Hub.Should().Be(NodeWireProtocol.ClusterInternalHubName);
+        header.MethodId.Should().Be(ask ? NodeWireProtocol.AskActorV2ProtocolId : NodeWireProtocol.SendActorV2ProtocolId);
+        header.Flags.Should().HaveFlag(MessageFlags.RequireResponse);
+        var encodedEnvelope = NodeWireProtocol.ParseByteArrayResult(methodBody.Span);
+        var invocation = NodeWireProtocol.ParseActorInvocation(encodedEnvelope);
+        invocation.Hub.Should().Be("RoomHub");
+        invocation.Key.Should().Be("room-1");
+        invocation.ProtocolId.Should().Be(0x4321);
+        invocation.Body.Should().Equal(1, 2, 3);
+        invocation.SourceNodeId.Should().Be("gateway-a");
+        invocation.ReplyTo.Should().Be("conn-9");
+        invocation.LeaseId.Should().Be("lease-owned");
+        invocation.MessageId.Should().NotBe(Guid.Empty);
+        if (!ask) invocation.MessageId.Should().Be(messageId);
+        invocation.Caller!.UserId.Should().Be("user-owned");
+        invocation.Caller.Permissions.Should().Equal("room.write");
+        invocation.Caller.Roles.Should().Equal("player");
+        methodBody.ToArray().Should().Equal(NodeWireProtocol.SerializeByteArrayArgument(encodedEnvelope),
+            "the optimized owned-array path must produce exactly the existing Span helper's wire bytes");
+
+        Array.Fill(input, (byte)0xFF);
+        InvokeVersionedActorSynchronously(link, ask, new byte[16 * 1024]);
+        firstFrame.ToArray().Should().Equal(firstBytes,
+            "the transport may retain its owned frame after caller mutation and later requests");
+        transport.AskCount.Should().Be(2);
+        transport.SendCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task TransportBackedNodeLink_V2_SendWaitsForExecutionAcknowledgement()
+    {
+        var acknowledgement = new TaskCompletionSource<ReadOnlyMemory<byte>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transport = new CapturingVersionedTransport(NodeWireProtocol.SupportedCapabilities)
+        {
+            ResponseTask = acknowledgement.Task,
+        };
+        var link = new TransportBackedNodeLink(transport);
+        var pending = link.SendActorAsync("node-b", "RoomHub", "room-1", 0x4321, new byte[] { 1, 2, 3 },
+            messageId: Guid.NewGuid(), leaseId: "lease-ack");
+
+        pending.IsCompleted.Should().BeFalse("writing the owned request frame is not the execution ACK");
+        transport.AskCount.Should().Be(1);
+        transport.SendCount.Should().Be(0);
+        acknowledgement.SetResult(ReadOnlyMemory<byte>.Empty);
+        await pending.AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    private static long MeasureVersionedActorAllocations(TransportBackedNodeLink link, bool ask, byte[] body, int iterations)
+    {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var index = 0; index < iterations; index++)
+            InvokeVersionedActorSynchronously(link, ask, body);
+        return GC.GetAllocatedBytesForCurrentThread() - before;
+    }
+
+    private static void InvokeVersionedActorSynchronously(TransportBackedNodeLink link, bool ask, ReadOnlyMemory<byte> body)
+    {
+        if (ask)
+        {
+            var pending = link.AskActorAsync("node-b", "RoomHub", "room-1", 0x4321, body,
+                sourceNodeId: "gateway-a", replyTo: "conn-9", leaseId: "lease-allocation");
+            if (!pending.IsCompletedSuccessfully) throw new InvalidOperationException("Allocation probe must remain synchronous.");
+            pending.GetAwaiter().GetResult();
+        }
+        else
+        {
+            var pending = link.SendActorAsync("node-b", "RoomHub", "room-1", 0x4321, body,
+                sourceNodeId: "gateway-a", replyTo: "conn-9", messageId: Guid.NewGuid(), leaseId: "lease-allocation");
+            if (!pending.IsCompletedSuccessfully) throw new InvalidOperationException("Allocation probe must remain synchronous.");
+            pending.GetAwaiter().GetResult();
+        }
+    }
+
     [Fact]
     public void ActorEnvelope_RoundTripsDuplicateClaimsAndClaimMetadata()
     {
@@ -464,6 +593,7 @@ public sealed class NodeWireProtocolTests
         public ReadOnlyMemory<byte> LastFrame { get; private set; }
         public int SendCount { get; private set; }
         public int AskCount { get; private set; }
+        public Task<ReadOnlyMemory<byte>>? ResponseTask { get; init; }
 
         public ValueTask<NodeTransportSession> GetSessionAsync(
             string targetNodeId,
@@ -490,7 +620,9 @@ public sealed class NodeWireProtocolTests
         {
             LastFrame = framedPacket;
             AskCount++;
-            return new ValueTask<ReadOnlyMemory<byte>>(ReadOnlyMemory<byte>.Empty);
+            return ResponseTask is null
+                ? new ValueTask<ReadOnlyMemory<byte>>(ReadOnlyMemory<byte>.Empty)
+                : new ValueTask<ReadOnlyMemory<byte>>(ResponseTask);
         }
     }
 }

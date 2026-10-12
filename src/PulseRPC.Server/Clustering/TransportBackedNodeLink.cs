@@ -58,7 +58,7 @@ public sealed class TransportBackedNodeLink : INodeLink
                 MessageType.Request,
                 NodeWireProtocol.ClusterInternalHubName,
                 NodeWireProtocol.AskActorV2ProtocolId,
-                NodeWireProtocol.SerializeByteArrayArgument(wirePayload),
+                MemoryPackSerializer.Serialize(wirePayload),
                 MessageFlags.RequireResponse);
             var versionedResponse = await _transport.AskFrameAsync(targetNodeId, versionedFrame, cancellationToken).ConfigureAwait(false);
             return UnwrapByteArrayResponse(versionedResponse);
@@ -115,7 +115,7 @@ public sealed class TransportBackedNodeLink : INodeLink
                 MessageType.Request,
                 NodeWireProtocol.ClusterInternalHubName,
                 NodeWireProtocol.SendActorV2ProtocolId,
-                NodeWireProtocol.SerializeByteArrayArgument(wirePayload),
+                MemoryPackSerializer.Serialize(wirePayload),
                 MessageFlags.RequireResponse);
 
             // V2 Send 必须等待执行端 ACK。仅等待 socket write 不能支撑 AtLeastOnce/ExactlyOnce：
