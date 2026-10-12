@@ -13,6 +13,7 @@ internal sealed class ActorLeaseState
     private long _expiresAtUtcTicks;
     private long _observedAt;
     private TimeSpan _remainingAtObservation;
+    private bool _isMigrating;
     private int _lost;
 
     internal ActorLeaseState(string hub, string key, ActorPlacement placement,
@@ -24,6 +25,7 @@ internal sealed class ActorLeaseState
         LeaseId = placement.LeaseId;
         _time = time;
         _onLost = onLost;
+        _isMigrating = placement.IsMigrating;
         SetDeadline(placement.ExpiresAtUtcTicks);
     }
 
@@ -59,15 +61,22 @@ internal sealed class ActorLeaseState
             throw new InvalidOperationException($"Actor lease is no longer valid: {Hub}:{Key} ({LeaseId}).");
     }
 
-    internal bool Refresh(ActorPlacement placement)
+    internal bool Refresh(ActorPlacement placement, bool allowMigrationTransition = false)
     {
         bool valid;
         lock (_sync)
         {
             valid = !IsLost && !HasExpired()
                 && placement.NodeId == NodeId && placement.LeaseId == LeaseId;
-            if (valid && placement.ExpiresAtUtcTicks > _expiresAtUtcTicks)
-                SetDeadline(placement.ExpiresAtUtcTicks);
+            if (valid && (_isMigrating == placement.IsMigrating || allowMigrationTransition))
+            {
+                // Only a coordinator confirmation may replace the reserved deadline with
+                // a committed finite lease. Late renewals and ordinary Track calls cannot
+                // move a generation between migration phases.
+                if ((_isMigrating && !placement.IsMigrating) || placement.ExpiresAtUtcTicks > _expiresAtUtcTicks)
+                    SetDeadline(placement.ExpiresAtUtcTicks);
+                _isMigrating = placement.IsMigrating;
+            }
         }
         if (!valid) Revoke();
         return valid;

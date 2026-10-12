@@ -3,6 +3,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Options;
 using PulseRPC.Clustering;
+using PulseRPC.Abstractions.Clustering;
 
 namespace PulseRPC.Server.Clustering;
 
@@ -34,7 +35,7 @@ public sealed class LeaseActorDirectoryOptions
 /// Redis/Etcd/数据库实现。
 /// </para>
 /// </remarks>
-public sealed class LeaseActorDirectory : IActorDirectory
+public sealed class LeaseActorDirectory : IActorDirectory, IActorLeaseMigration
 {
     private readonly IActorLeaseStore _leaseStore;
     private readonly TimeSpan _leaseDuration;
@@ -62,4 +63,29 @@ public sealed class LeaseActorDirectory : IActorDirectory
     /// <inheritdoc/>
     public ValueTask ReleaseAsync(string hub, string key, string nodeId, string leaseId, CancellationToken cancellationToken = default)
         => _leaseStore.ReleaseAsync(hub, key, nodeId, leaseId, cancellationToken);
+
+    /// <inheritdoc/>
+    public ValueTask<bool> ReserveMigrationAsync(string hub, string key, string sourceNodeId, string sourceLeaseId,
+        string targetNodeId, string migrationId, CancellationToken cancellationToken = default)
+        => MigrationStore.ReserveMigrationAsync(hub, key, sourceNodeId, sourceLeaseId, targetNodeId, migrationId, cancellationToken);
+
+    /// <inheritdoc/>
+    public ValueTask<bool> ValidateMigrationAsync(string hub, string key, string targetNodeId, string migrationId,
+        CancellationToken cancellationToken = default)
+        => MigrationStore.ValidateMigrationAsync(hub, key, targetNodeId, migrationId, cancellationToken);
+
+    /// <inheritdoc/>
+    public ValueTask<ActorPlacement?> TransferMigrationAsync(string hub, string key, string migrationId, CancellationToken cancellationToken = default)
+        => MigrationStore.TransferMigrationAsync(hub, key, migrationId, cancellationToken);
+
+    /// <inheritdoc/>
+    public ValueTask<ActorPlacement?> CompleteMigrationAsync(string hub, string key, string migrationId, CancellationToken cancellationToken = default)
+        => MigrationStore.CompleteMigrationAsync(hub, key, migrationId, cancellationToken);
+
+    /// <inheritdoc/>
+    public ValueTask<ActorPlacement?> RollbackMigrationAsync(string hub, string key, string migrationId, CancellationToken cancellationToken = default)
+        => MigrationStore.RollbackMigrationAsync(hub, key, migrationId, cancellationToken);
+
+    private IActorLeaseMigration MigrationStore => _leaseStore as IActorLeaseMigration
+        ?? throw new NotSupportedException("The Actor lease store does not support atomic migration.");
 }

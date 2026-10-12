@@ -686,6 +686,7 @@ public sealed class ClusterInternalHub : IClusterInternalHub
             invocation.Key,
             cancellationToken).ConfigureAwait(false);
         if (placement is null ||
+            placement.Value.IsMigrating ||
             !placement.Value.IsValidAt(DateTime.UtcNow) ||
             !string.Equals(placement.Value.NodeId, _localNodeId, StringComparison.Ordinal) ||
             !string.Equals(placement.Value.LeaseId, invocation.LeaseId, StringComparison.Ordinal))

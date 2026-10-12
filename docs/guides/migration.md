@@ -4,7 +4,9 @@
 
 ## 迁移到安全的 Actor 交接与客户端回调
 
+- Actor 迁移传输应实现 `PulseRPC.Abstractions.Clustering.IActorMigrationTransport` 的 Prepare / Complete / Abort，并通过已认证节点 RPC 调用目标协调器的对应入口。仅发送快照的旧传输及直接 `MigrateInAsync` 导入会明确拒绝。使用共享迁移租约存储、正常服务工厂和带 `PulseServiceManager` 的协调器，详见[Actor 迁移接线](client-server.md#l3-actor-状态迁移)。
 - 自定义 `IClientChannel` 若承接重新生成的 Receiver 事件，应实现可选的 `PulseRPC.Abstractions.Channels.IAsyncEventClientChannel`。内置通道默认等待异步事件按顺序完成；Unity 中在主线程注册 Receiver，以捕获正确的线程上下文。
+- `AtMostOnce` 与 `Ask` 不再在结果不明时自动换属主重投。需要主动重试的业务应使用幂等键；路由总期限通过 `ClusterTopologyOptions.CallTimeout` 配置。
 
 ## 迁移到统一 IPulseHub
 

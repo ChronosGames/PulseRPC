@@ -28,11 +28,12 @@ public interface IActorStateSnapshot
 }
 
 /// <summary>
-/// Actor 状态快照的跨节点搬运通道（L3）—— 把迁出节点捕获的快照发送到迁入节点并触发其恢复+激活。
+/// 兼容旧版本的 Actor 快照搬运契约。安全迁移实现还须支持
+/// <see cref="PulseRPC.Abstractions.Clustering.IActorMigrationTransport"/> 的准备、确认与中止操作。
 /// </summary>
 /// <remarks>
-/// 生产实现基于 <see cref="INodeLink"/>（新增一个集群内部 Hub 方法用于接收快照）；本抽象使迁移协调器与
-/// 具体传输解耦，便于单元测试与将来替换。
+/// 单次发送无法证明共享租约已经交接及目标实例已经发布，因此协调器不再使用本方法编排迁移。
+/// 生产实现必须通过经过节点认证的内部 RPC 调用目标协调器。
 /// </remarks>
 public interface IActorStateTransport
 {

@@ -21,12 +21,22 @@ public readonly struct ActorPlacement : IEquatable<ActorPlacement>
     /// <summary>租约到期的 UTC 时间戳（<see cref="DateTime.Ticks"/>）；到期未续租视为释放。</summary>
     public long ExpiresAtUtcTicks { get; }
 
+    /// <summary>Whether the lease is reserved for migration and unavailable to normal Actor routing.</summary>
+    public bool IsMigrating { get; }
+
     /// <summary>创建放置信息。</summary>
     public ActorPlacement(string nodeId, string leaseId, long expiresAtUtcTicks)
+        : this(nodeId, leaseId, expiresAtUtcTicks, false)
+    {
+    }
+
+    /// <summary>Creates a placement, optionally reserved for migration.</summary>
+    public ActorPlacement(string nodeId, string leaseId, long expiresAtUtcTicks, bool isMigrating)
     {
         NodeId = nodeId ?? string.Empty;
         LeaseId = leaseId ?? string.Empty;
         ExpiresAtUtcTicks = expiresAtUtcTicks;
+        IsMigrating = isMigrating;
     }
 
     /// <summary>租约是否相对给定 UTC 时间仍然有效。</summary>
@@ -36,7 +46,8 @@ public readonly struct ActorPlacement : IEquatable<ActorPlacement>
     public bool Equals(ActorPlacement other)
         => string.Equals(NodeId, other.NodeId, StringComparison.Ordinal)
            && string.Equals(LeaseId, other.LeaseId, StringComparison.Ordinal)
-           && ExpiresAtUtcTicks == other.ExpiresAtUtcTicks;
+           && ExpiresAtUtcTicks == other.ExpiresAtUtcTicks
+           && IsMigrating == other.IsMigrating;
 
     /// <inheritdoc/>
     public override bool Equals(object? obj) => obj is ActorPlacement other && Equals(other);
@@ -46,7 +57,7 @@ public readonly struct ActorPlacement : IEquatable<ActorPlacement>
         => HashCode.Combine(
             NodeId is null ? 0 : StringComparer.Ordinal.GetHashCode(NodeId),
             LeaseId is null ? 0 : StringComparer.Ordinal.GetHashCode(LeaseId),
-            ExpiresAtUtcTicks);
+            ExpiresAtUtcTicks, IsMigrating);
 }
 
 /// <summary>

@@ -1,6 +1,8 @@
 using System.Text;
+using System.Diagnostics;
 using Microsoft.Extensions.Options;
 using PulseRPC.Clustering;
+using PulseRPC.Abstractions.Clustering;
 using StackExchange.Redis;
 
 namespace PulseRPC.Backplane.Redis;
@@ -18,7 +20,7 @@ namespace PulseRPC.Backplane.Redis;
 /// 共享同一个连接实例及其重连、故障转移配置。
 /// </para>
 /// </remarks>
-public sealed class RedisActorLeaseStore : IActorLeaseStore
+public sealed class RedisActorLeaseStore : IActorLeaseStore, IActorLeaseMigration
 {
     private const string ResolveScript = """
         local lease = redis.call('HMGET', KEYS[1], 'node', 'lease')
@@ -27,22 +29,24 @@ public sealed class RedisActorLeaseStore : IActorLeaseStore
         end
 
         local ttl = redis.call('PTTL', KEYS[1])
-        if ttl <= 0 then
+        if ttl <= 0 and not (ttl == -1 and redis.call('HEXISTS', KEYS[1], 'migration') == 1) then
             return {}
         end
 
-        return { lease[1], lease[2], ttl }
+        if ttl == -1 then ttl = tonumber(redis.call('HGET', KEYS[1], 'duration')) end
+        return { lease[1], lease[2], ttl, redis.call('HEXISTS', KEYS[1], 'migration') }
         """;
 
     private const string ActivateScript = """
         local lease = redis.call('HMGET', KEYS[1], 'node', 'lease')
         local ttl = redis.call('PTTL', KEYS[1])
-        if lease[1] and lease[2] and ttl > 0 then
-            return { lease[1], lease[2], ttl }
+        if lease[1] and lease[2] and (ttl > 0 or (ttl == -1 and redis.call('HEXISTS', KEYS[1], 'migration') == 1)) then
+            if ttl == -1 then ttl = tonumber(redis.call('HGET', KEYS[1], 'duration')) end
+            return { lease[1], lease[2], ttl, redis.call('HEXISTS', KEYS[1], 'migration') }
         end
 
         redis.call('DEL', KEYS[1])
-        redis.call('HSET', KEYS[1], 'node', ARGV[1], 'lease', ARGV[2])
+        redis.call('HSET', KEYS[1], 'node', ARGV[1], 'lease', ARGV[2], 'duration', ARGV[3])
         redis.call('PEXPIRE', KEYS[1], ARGV[3])
         return { ARGV[1], ARGV[2], redis.call('PTTL', KEYS[1]) }
         """;
@@ -50,7 +54,10 @@ public sealed class RedisActorLeaseStore : IActorLeaseStore
     private const string RenewScript = """
         local lease = redis.call('HMGET', KEYS[1], 'node', 'lease')
         local ttl = redis.call('PTTL', KEYS[1])
+        if lease[1] == ARGV[1] and lease[2] == ARGV[2]
+            and redis.call('HEXISTS', KEYS[1], 'migration') == 1 then return 1 end
         if lease[1] == ARGV[1] and lease[2] == ARGV[2] and ttl > 0 then
+            redis.call('HSET', KEYS[1], 'duration', ARGV[3])
             return redis.call('PEXPIRE', KEYS[1], ARGV[3])
         end
 
@@ -60,11 +67,51 @@ public sealed class RedisActorLeaseStore : IActorLeaseStore
     private const string ReleaseScript = """
         local lease = redis.call('HMGET', KEYS[1], 'node', 'lease')
         local ttl = redis.call('PTTL', KEYS[1])
-        if lease[1] == ARGV[1] and lease[2] == ARGV[2] and ttl > 0 then
+        if lease[1] == ARGV[1] and lease[2] == ARGV[2] and ttl > 0
+            and redis.call('HEXISTS', KEYS[1], 'migration') == 0 then
             return redis.call('DEL', KEYS[1])
         end
 
         return 0
+        """;
+
+    private const string MigrationScript = """
+        local state = redis.call('HMGET', KEYS[1], 'node', 'lease', 'migration', 'source', 'target')
+        local ttl = redis.call('PTTL', KEYS[1])
+        local operation = ARGV[1]
+        local id = ARGV[2]
+        if not state[1] or not state[2] or (ttl <= 0 and not (ttl == -1 and state[3])) then
+            if operation == 'reserve' or operation == 'validate' then return 0 else return {} end
+        end
+        if operation == 'validate' then
+            if state[3] == id and state[5] == ARGV[3] and state[2] ~= id .. ':rollback' then return 1 else return 0 end
+        end
+        if operation == 'reserve' then
+            if state[1] ~= ARGV[3] or state[2] ~= ARGV[4]
+                or (state[3] and (state[3] ~= id or state[5] ~= ARGV[5])) then return 0 end
+            redis.call('HSET', KEYS[1], 'migration', id, 'source', ARGV[3], 'target', ARGV[5])
+            if not redis.call('HGET', KEYS[1], 'duration') then redis.call('HSET', KEYS[1], 'duration', ttl) end
+            redis.call('PERSIST', KEYS[1])
+            return 1
+        end
+        if operation == 'complete' then
+            if (state[3] and state[3] ~= id) or (state[2] ~= id and state[2] ~= id .. ':rollback') then return {} end
+            if state[3] then redis.call('PEXPIRE', KEYS[1], redis.call('HGET', KEYS[1], 'duration')) end
+            redis.call('HDEL', KEYS[1], 'migration', 'source', 'target')
+            return { state[1], state[2], redis.call('PTTL', KEYS[1]), 0 }
+        end
+        if state[3] ~= id then return {} end
+        if ttl == -1 then ttl = tonumber(redis.call('HGET', KEYS[1], 'duration')) end
+        if operation == 'transfer' then
+            if state[2] == id .. ':rollback' then return {} end
+            redis.call('HSET', KEYS[1], 'node', state[5], 'lease', id)
+            return { state[5], id, ttl, 1 }
+        end
+        if operation == 'rollback' then
+            redis.call('HSET', KEYS[1], 'node', state[4], 'lease', id .. ':rollback')
+            return { state[4], id .. ':rollback', ttl, 1 }
+        end
+        return {}
         """;
 
     private readonly IDatabase _database;
@@ -101,12 +148,13 @@ public sealed class RedisActorLeaseStore : IActorLeaseStore
     {
         ValidateIdentity(hub, key);
 
+        var startedAt = Stopwatch.GetTimestamp();
         var result = await EvaluateAsync(
             ResolveScript,
             BuildRedisKey(hub, key),
             Array.Empty<RedisValue>(),
             cancellationToken).ConfigureAwait(false);
-        return ParsePlacement(result, allowEmpty: true);
+        return ParsePlacement(result, allowEmpty: true, startedAt);
     }
 
     /// <inheritdoc/>
@@ -122,12 +170,13 @@ public sealed class RedisActorLeaseStore : IActorLeaseStore
         var leaseMilliseconds = GetLeaseMilliseconds(leaseDuration);
         var candidateLeaseId = Guid.NewGuid().ToString("N");
 
+        var startedAt = Stopwatch.GetTimestamp();
         var result = await EvaluateAsync(
             ActivateScript,
             BuildRedisKey(hub, key),
             new RedisValue[] { candidateNodeId, candidateLeaseId, leaseMilliseconds },
             cancellationToken).ConfigureAwait(false);
-        return ParsePlacement(result, allowEmpty: false)
+        return ParsePlacement(result, allowEmpty: false, startedAt)
             ?? throw new InvalidOperationException("Redis 激活脚本未返回 Actor 租约。");
     }
 
@@ -189,6 +238,55 @@ public sealed class RedisActorLeaseStore : IActorLeaseStore
         return await operation.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    /// <inheritdoc/>
+    public async ValueTask<bool> ReserveMigrationAsync(string hub, string key, string sourceNodeId, string sourceLeaseId,
+        string targetNodeId, string migrationId, CancellationToken cancellationToken = default)
+    {
+        ValidateIdentity(hub, key);
+        ValidateRequired(sourceNodeId, nameof(sourceNodeId));
+        ValidateRequired(sourceLeaseId, nameof(sourceLeaseId));
+        ValidateRequired(targetNodeId, nameof(targetNodeId));
+        ValidateRequired(migrationId, nameof(migrationId));
+        var result = await EvaluateAsync(MigrationScript, BuildRedisKey(hub, key),
+            new RedisValue[] { "reserve", migrationId, sourceNodeId, sourceLeaseId, targetNodeId }, cancellationToken).ConfigureAwait(false);
+        return ParseBooleanResult(result, "预留迁移");
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask<bool> ValidateMigrationAsync(string hub, string key, string targetNodeId, string migrationId,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateIdentity(hub, key);
+        ValidateRequired(targetNodeId, nameof(targetNodeId));
+        ValidateRequired(migrationId, nameof(migrationId));
+        var result = await EvaluateAsync(MigrationScript, BuildRedisKey(hub, key),
+            new RedisValue[] { "validate", migrationId, targetNodeId }, cancellationToken).ConfigureAwait(false);
+        return ParseBooleanResult(result, "验证迁移");
+    }
+
+    /// <inheritdoc/>
+    public ValueTask<ActorPlacement?> TransferMigrationAsync(string hub, string key, string migrationId, CancellationToken cancellationToken = default)
+        => ChangeMigrationAsync("transfer", hub, key, migrationId, cancellationToken);
+
+    /// <inheritdoc/>
+    public ValueTask<ActorPlacement?> CompleteMigrationAsync(string hub, string key, string migrationId, CancellationToken cancellationToken = default)
+        => ChangeMigrationAsync("complete", hub, key, migrationId, cancellationToken);
+
+    /// <inheritdoc/>
+    public ValueTask<ActorPlacement?> RollbackMigrationAsync(string hub, string key, string migrationId, CancellationToken cancellationToken = default)
+        => ChangeMigrationAsync("rollback", hub, key, migrationId, cancellationToken);
+
+    private async ValueTask<ActorPlacement?> ChangeMigrationAsync(string operation, string hub, string key,
+        string migrationId, CancellationToken cancellationToken)
+    {
+        ValidateIdentity(hub, key);
+        ValidateRequired(migrationId, nameof(migrationId));
+        var startedAt = Stopwatch.GetTimestamp();
+        var result = await EvaluateAsync(MigrationScript, BuildRedisKey(hub, key),
+            new RedisValue[] { operation, migrationId }, cancellationToken).ConfigureAwait(false);
+        return ParsePlacement(result, allowEmpty: true, startedAt);
+    }
+
     private RedisKey BuildRedisKey(string hub, string key)
         => $"{_keyPrefix}:actor-leases:{EncodeKeyPart(hub)}:{EncodeKeyPart(key)}";
 
@@ -198,7 +296,7 @@ public sealed class RedisActorLeaseStore : IActorLeaseStore
             .Replace('+', '-')
             .Replace('/', '_');
 
-    private static ActorPlacement? ParsePlacement(RedisResult result, bool allowEmpty)
+    private static ActorPlacement? ParsePlacement(RedisResult result, bool allowEmpty, long startedAt)
     {
         if (result.IsNull || result.Length == 0)
         {
@@ -225,7 +323,7 @@ public sealed class RedisActorLeaseStore : IActorLeaseStore
             throw new InvalidOperationException("Redis Actor 租约脚本返回值不是数组。");
         }
 
-        if (values.Length != 3)
+        if (values.Length is not 3 and not 4)
         {
             throw new InvalidOperationException($"Redis Actor 租约脚本返回了 {values.Length} 个字段，预期为 3 个。");
         }
@@ -233,6 +331,7 @@ public sealed class RedisActorLeaseStore : IActorLeaseStore
         var nodeId = (string?)values[0];
         var leaseId = (string?)values[1];
         var ttlMilliseconds = (long)values[2];
+        var migrating = values.Length == 4 && (long)values[3] != 0;
         if (string.IsNullOrWhiteSpace(nodeId)
             || string.IsNullOrWhiteSpace(leaseId)
             || ttlMilliseconds <= 0)
@@ -240,7 +339,18 @@ public sealed class RedisActorLeaseStore : IActorLeaseStore
             throw new InvalidOperationException("Redis Actor 租约脚本返回了无效的 owner、lease 或 TTL。");
         }
 
-        return new ActorPlacement(nodeId, leaseId, GetExpiryTicks(ttlMilliseconds));
+        // Redis reports TTL at script execution, not at response receipt. Deduct the
+        // entire round trip conservatively so a delayed response never extends ownership.
+        var observedAtUtcTicks = DateTime.UtcNow.Ticks;
+        var remainingTicks = Math.Min(ttlMilliseconds, long.MaxValue / TimeSpan.TicksPerMillisecond)
+            * TimeSpan.TicksPerMillisecond - Stopwatch.GetElapsedTime(startedAt).Ticks;
+        if (remainingTicks <= 0)
+        {
+            if (allowEmpty) return null;
+            throw new TimeoutException("The Redis Actor lease expired before its response was received.");
+        }
+        var expiresAt = observedAtUtcTicks + Math.Min(remainingTicks, DateTime.MaxValue.Ticks - observedAtUtcTicks);
+        return new ActorPlacement(nodeId, leaseId, expiresAt, migrating);
     }
 
     private static bool ParseBooleanResult(RedisResult result, string operation)
@@ -282,18 +392,6 @@ public sealed class RedisActorLeaseStore : IActorLeaseStore
         }
 
         return milliseconds;
-    }
-
-    private static long GetExpiryTicks(long ttlMilliseconds)
-    {
-        var nowTicks = DateTime.UtcNow.Ticks;
-        var maxRemainingTicks = DateTime.MaxValue.Ticks - nowTicks;
-        if (ttlMilliseconds > maxRemainingTicks / TimeSpan.TicksPerMillisecond)
-        {
-            return DateTime.MaxValue.Ticks;
-        }
-
-        return nowTicks + ttlMilliseconds * TimeSpan.TicksPerMillisecond;
     }
 
     private static void ValidateIdentity(string hub, string key)
