@@ -25,9 +25,9 @@ public class TransportChannelOptions
     public int MessageQueueCapacity { get; set; } = 1000;
 
     /// <summary>
-    /// 消息处理并发数
+    /// Receiver 回调并发数，默认 1，按连接顺序等待回调完成；RPC 响应与心跳独立处理。
     /// </summary>
-    public int MessageProcessingConcurrency { get; set; } = 4;
+    public int MessageProcessingConcurrency { get; set; } = 1;
 
     /// <summary>
     /// 消息处理超时时间

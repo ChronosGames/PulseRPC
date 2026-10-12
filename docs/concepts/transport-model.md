@@ -126,6 +126,7 @@ KCP 的有效接收窗口至少为 128 个分片，单条 wire 消息最多 128 
 `KcpTransportOptions.SendQueueCapacity` 限制待发送和未确认分片的总数，默认 1024。
 达到上限时 `SendAsync` 返回 `false`；数据被确认后释放容量，后续发送可继续。
 窗口恢复通知与零窗口探测负责恢复被接收窗口暂停的发送，不代表远端业务已处理消息。
+客户端 RPC 和单向命令遇到传输拒绝会立即抛出 `IOException`；RPC 默认期限也覆盖发送等待。
 
 服务端通过 `AddTcp` / `AddKcp` 配置 listener；客户端通过 `ConnectToServerAsync(..., transport: TransportType.TCP/KCP)` 选择传输。两者最终进入相同的 Channel Registry 和固定 shard 消息路径。
 

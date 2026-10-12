@@ -2,6 +2,10 @@
 
 本文记录当前推荐迁移方向。历史设计文档中的 `BaseService`、`ConcurrentServiceBase`、旧 ServiceDiscovery 包名和旧 Receiver 模型不再作为新代码入口。
 
+## 迁移到安全的 Actor 交接与客户端回调
+
+- 自定义 `IClientChannel` 若承接重新生成的 Receiver 事件，应实现可选的 `PulseRPC.Abstractions.Channels.IAsyncEventClientChannel`。内置通道默认等待异步事件按顺序完成；Unity 中在主线程注册 Receiver，以捕获正确的线程上下文。
+
 ## 迁移到统一 IPulseHub
 
 1. 把服务契约收敛到继承 `IPulseHub` 的接口。

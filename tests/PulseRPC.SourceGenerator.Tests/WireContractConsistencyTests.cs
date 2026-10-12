@@ -120,7 +120,7 @@ public class WireContractConsistencyTests
         serverGeneratedText.Should().NotContain("MemoryPackSerializer.Serialize((query, cancellationToken))");
 
         clientGeneratedText.Should().Contain("MemoryPackSerializer.Deserialize<string>(__data__.Span)");
-        clientGeneratedText.Should().Contain("_implementation.OnMessageAsync(__arg__, System.Threading.CancellationToken.None)");
+        clientGeneratedText.Should().Contain("await _implementation.OnMessageAsync(__arg__, __ct__)");
         clientGeneratedText.Should().Contain("_implementation.QueryAsync(__arg__, __ct__)");
         clientGeneratedText.Should().Contain("await DispatchOnMessageAsyncAsync(message, System.Threading.CancellationToken.None);");
         clientGeneratedText.Should().NotContain("Deserialize<(string, System.Threading.CancellationToken)>");
@@ -233,6 +233,18 @@ public class WireContractConsistencyTests
         var changedText = await changedSolution.GetDocument(document.Id)!.GetTextAsync();
 
         changedText.ToString().Should().Contain("[Protocol(\"0x2345\")]");
+    }
+
+    [Fact]
+    public void ReceiverCallbacks_MustAwaitEventsAndCaptureRegistrationContext()
+    {
+        var compilation = ProtocolIdConsistencyTestsHelpers.CreateCompilation(CancellableReceiverSource);
+        var generated = ProtocolIdConsistencyTestsHelpers.RunClientGenerator(compilation);
+
+        generated.Should().Contain("channel.RegisterEventHandlerAsync(");
+        generated.Should().Contain("System.Threading.SynchronizationContext.Current");
+        generated.Should().Contain("synchronizationContext: __context__");
+        generated.Should().NotContain("_ = _implementation.");
     }
 
     [Fact]

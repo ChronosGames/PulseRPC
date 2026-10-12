@@ -1,3 +1,4 @@
+using PulseRPC.Abstractions.Channels;
 using System.Buffers;
 using MemoryPack;
 using PulseRPC.Gateway;
@@ -42,7 +43,7 @@ public static class GatewayClientChannelExtensions
 /// <summary>
 /// 把普通业务 Stub 的原始调用包装为 Gateway Front Hub 调用的轻量通道视图。
 /// </summary>
-internal sealed class GatewayActorChannel : IHubAddressedClientChannel
+internal sealed class GatewayActorChannel : IHubAddressedClientChannel, IAsyncEventClientChannel
 {
     private const byte DefaultHopLimit = 4;
     private const string GatewayFrontHub = "GatewayFrontHub";
@@ -143,6 +144,11 @@ internal sealed class GatewayActorChannel : IHubAddressedClientChannel
         ushort protocolId,
         Action<ReadOnlyMemory<byte>> deserializeAndInvoke)
         => _inner.RegisterEventHandler(protocolId, deserializeAndInvoke);
+
+    public ISubscriptionToken RegisterAsyncEventHandler(
+        ushort protocolId,
+        Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> handler)
+        => _inner.RegisterEventHandlerAsync(protocolId, handler);
 
     public ISubscriptionToken RegisterRequestHandler(
         ushort protocolId,

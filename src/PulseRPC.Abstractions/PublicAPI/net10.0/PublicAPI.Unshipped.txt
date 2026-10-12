@@ -24,3 +24,5 @@ PulseRPC.Shared.KcpTransportOptions.SendQueueCapacity.get -> int
 PulseRPC.Shared.KcpTransportOptions.SendQueueCapacity.set -> void
 PulseRPC.Shared.TcpTransportOptions.SendTimeout.get -> System.TimeSpan
 PulseRPC.Shared.TcpTransportOptions.SendTimeout.set -> void
+PulseRPC.Abstractions.Channels.IAsyncEventClientChannel
+PulseRPC.Abstractions.Channels.IAsyncEventClientChannel.RegisterAsyncEventHandler(ushort protocolId, System.Func<System.ReadOnlyMemory<byte>, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! handler) -> PulseRPC.ISubscriptionToken!

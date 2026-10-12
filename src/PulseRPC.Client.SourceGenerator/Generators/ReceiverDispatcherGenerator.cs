@@ -175,6 +175,7 @@ public static class ReceiverDispatcherGenerator
         sb.AppendLine($"{memberIndent}{{");
         sb.AppendLine($"{bodyIndent}if (channel == null) throw new ArgumentNullException(nameof(channel));");
         sb.AppendLine($"{bodyIndent}if (_disposed) throw new ObjectDisposedException(nameof({GetDispatcherClassName(interfaceSymbol.Name)}));");
+        sb.AppendLine($"{bodyIndent}var __context__ = System.Threading.SynchronizationContext.Current;");
         sb.AppendLine();
 
         // 为每个方法注册处理器
@@ -212,17 +213,17 @@ public static class ReceiverDispatcherGenerator
 
         // 判断返回类型是否为 void - void 不能赋值给 discard
         var isVoidReturn = methodSymbol.ReturnsVoid;
-        var callPrefix = isVoidReturn ? "" : "_ = ";
+        var callPrefix = isVoidReturn ? "" : "await ";
 
         sb.AppendLine($"{bodyIndent}// 注册 {methodName} 事件处理器");
-        sb.AppendLine($"{bodyIndent}_subscriptions.Add(channel.RegisterEventHandler(");
+        sb.AppendLine($"{bodyIndent}_subscriptions.Add(channel.RegisterEventHandlerAsync(");
         sb.AppendLine($"{innerIndent}protocolId: {constName},");
-        sb.AppendLine($"{innerIndent}deserializeAndInvoke: (ReadOnlyMemory<byte> __data__) =>");
+        sb.AppendLine($"{innerIndent}deserializeAndInvoke: {(isVoidReturn ? "" : "async ")}(ReadOnlyMemory<byte> __data__, System.Threading.CancellationToken __ct__) =>");
         sb.AppendLine($"{innerIndent}{{");
 
         if (wireParameters.Length == 0)
         {
-            var argList = BuildInvocationArgumentList(parameters, "System.Threading.CancellationToken.None", useTuple: false);
+            var argList = BuildInvocationArgumentList(parameters, "__ct__", useTuple: false);
             sb.AppendLine($"{deepIndent}{callPrefix}_implementation.{methodName}({argList});");
         }
         else if (wireParameters.Length == 1)
@@ -230,7 +231,7 @@ public static class ReceiverDispatcherGenerator
             // 单参数方法
             var param = wireParameters[0];
             sb.AppendLine($"{deepIndent}var __arg__ = MemoryPackSerializer.Deserialize<{param.Type.ToDisplayString()}>(__data__.Span)!;");
-            var argList = BuildInvocationArgumentList(parameters, "System.Threading.CancellationToken.None", useTuple: false);
+            var argList = BuildInvocationArgumentList(parameters, "__ct__", useTuple: false);
             sb.AppendLine($"{deepIndent}{callPrefix}_implementation.{methodName}({argList});");
         }
         else
@@ -239,11 +240,12 @@ public static class ReceiverDispatcherGenerator
             var tupleType = "(" + string.Join(", ", wireParameters.Select(p => p.Type.ToDisplayString())) + ")";
             sb.AppendLine($"{deepIndent}var __args__ = MemoryPackSerializer.Deserialize<{tupleType}>(__data__.Span)!;");
 
-            var argList = BuildInvocationArgumentList(parameters, "System.Threading.CancellationToken.None", useTuple: true);
+            var argList = BuildInvocationArgumentList(parameters, "__ct__", useTuple: true);
             sb.AppendLine($"{deepIndent}{callPrefix}_implementation.{methodName}({argList});");
         }
 
-        sb.AppendLine($"{innerIndent}}}));");
+        if (isVoidReturn) sb.AppendLine($"{deepIndent}return default;");
+        sb.AppendLine($"{innerIndent}}}, synchronizationContext: __context__));");
         sb.AppendLine();
     }
 
@@ -329,7 +331,7 @@ public static class ReceiverDispatcherGenerator
         }
 
         sb.AppendLine($"{deepIndent}return MemoryPackSerializer.Serialize<{responseType.ToDisplayString()}>(__result__);");
-        sb.AppendLine($"{innerIndent}}}));");
+        sb.AppendLine($"{innerIndent}}}, synchronizationContext: __context__));");
         sb.AppendLine();
     }
 
