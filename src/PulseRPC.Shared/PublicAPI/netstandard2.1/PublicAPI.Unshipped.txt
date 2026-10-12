@@ -30,3 +30,4 @@ static PulseRPC.Diagnostics.RuntimeQueueMetrics.GetSnapshots() -> System.Collect
 static PulseRPC.Diagnostics.RuntimeQueueMetrics.Register(string! queueName, string! instanceId, int capacity, System.Func<int>! getDepth) -> PulseRPC.Diagnostics.IRuntimeQueueMetricsRegistration!
 const PulseRPC.Shared.Tcp.FrameHeader.FlagEncrypted = 16 -> ushort
 PulseRPC.Shared.Tcp.FrameHeader.IsEncrypted.get -> bool
+PulseRPC.Shared.Kcp.KcpCore.SetSendQueueCapacity(int capacity) -> int

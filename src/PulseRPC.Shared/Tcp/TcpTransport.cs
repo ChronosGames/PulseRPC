@@ -112,6 +112,7 @@ internal readonly struct TcpSendItem
     public readonly ushort MessageId;
     /// <summary>帧头标志位。</summary>
     public readonly ushort Flags;
+    public readonly CancellationToken CancellationToken;
     private readonly ArrayPool<byte> _bufferPool;
     private readonly TaskCompletionSource<bool> _completion;
 
@@ -122,12 +123,14 @@ internal readonly struct TcpSendItem
         int bodyLength,
         ArrayPool<byte> bufferPool,
         ushort messageId = 0,
-        ushort flags = FrameHeader.FlagNone)
+        ushort flags = FrameHeader.FlagNone,
+        CancellationToken cancellationToken = default)
     {
         Buffer = buffer;
         BodyLength = bodyLength;
         MessageId = messageId;
         Flags = flags;
+        CancellationToken = cancellationToken;
         _bufferPool = bufferPool;
         _completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -162,6 +165,8 @@ public abstract class TcpTransport : ITransport
     private readonly Channel<TcpSendItem> _sendQueue;
     private readonly ArrayPool<byte> _sendBufferPool;
     private Task? _sendTask;
+    private int _sendAborted;
+    private int _sendAbortNotified;
     private readonly IRuntimeQueueMetricsRegistration _sendQueueMetrics;
 
     protected Socket? _socket;
@@ -212,6 +217,8 @@ public abstract class TcpTransport : ITransport
         ArrayPool<byte> sendBufferPool)
     {
         _options = options ?? new TcpTransportOptions();
+        if (_options.SendTimeout <= TimeSpan.Zero || _options.SendTimeout.TotalMilliseconds > int.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(options), "TCP SendTimeout must be positive and at most Int32.MaxValue milliseconds.");
         TransportWireNegotiator.ValidateOptions(_options);
         _logger = logger ?? NullLogger.Instance;
         _sendBufferPool = sendBufferPool ?? throw new ArgumentNullException(nameof(sendBufferPool));
@@ -256,15 +263,18 @@ public abstract class TcpTransport : ITransport
     /// </summary>
     public virtual async Task<bool> SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default)
     {
-        if (!IsConnected || _stream == null)
+        if (cancellationToken.IsCancellationRequested || !IsConnected || _stream == null)
         {
             return false;
         }
 
+        using var sendCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cts.Token);
+        sendCancellation.CancelAfter(_options.SendTimeout);
+
         // 如果发送任务尚未启动（握手阶段），使用直接发送
         if (_sendTask == null)
         {
-            return await SendDirectAsync(data, cancellationToken);
+            return await SendDirectAsync(data, sendCancellation.Token);
         }
 
         // 单包最大尺寸上限校验：拒绝超大消息，避免接收端因超限而断开连接
@@ -293,7 +303,9 @@ public abstract class TcpTransport : ITransport
             else
                 data.Span.CopyTo(buffer.AsSpan(FrameHeader.Size));
             var frameFlags = transformed ? ToFrameFlags(wirePayload.Flags) : FrameHeader.FlagNone;
-            var item = new TcpSendItem(buffer, bodyLength, _sendBufferPool, flags: frameFlags);
+            var item = new TcpSendItem(buffer, bodyLength, _sendBufferPool, flags: frameFlags,
+                cancellationToken: sendCancellation.Token);
+            sendCancellation.Token.ThrowIfCancellationRequested();
 
             // 尝试同步入队（避免异步开销）
             if (_sendQueue.Writer.TryWrite(item))
@@ -305,16 +317,18 @@ public abstract class TcpTransport : ITransport
             {
                 // 队列满时异步等待。只有成功入队后才转移缓冲区所有权。
                 _sendQueueMetrics.Observe();
-                using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cts.Token);
                 var waitStart = Stopwatch.GetTimestamp();
-                await _sendQueue.Writer.WriteAsync(item, linkedCts.Token);
+                await _sendQueue.Writer.WriteAsync(item, sendCancellation.Token);
                 _sendQueueMetrics.RecordEnqueueWait(TimeSpan.FromSeconds(
                     (double)(Stopwatch.GetTimestamp() - waitStart) / Stopwatch.Frequency));
                 buffer = null;
             }
 
             // true 表示底层 NetworkStream 写入已完成，而不只是进入发送队列。
-            return await item.Completion.ConfigureAwait(false);
+            // An accepted frame may already be partially written. Cancellation retires the
+            // whole connection and the sender retains buffer ownership until the write ends.
+            using var abort = sendCancellation.Token.Register(AbortPendingSends);
+            return await item.Completion.ConfigureAwait(false) && !sendCancellation.IsCancellationRequested;
         }
         catch (OperationCanceledException)
         {
@@ -331,6 +345,21 @@ public abstract class TcpTransport : ITransport
             {
                 _sendBufferPool.Return(buffer);
             }
+            if (Volatile.Read(ref _sendAborted) != 0 && Interlocked.Exchange(ref _sendAbortNotified, 1) == 0)
+                ChangeState(ConnectionState.Disconnected, "TCP send was cancelled or failed");
+        }
+    }
+
+    private void AbortPendingSends()
+    {
+        if (Interlocked.Exchange(ref _sendAborted, 1) != 0) return;
+        _sendQueue.Writer.TryComplete();
+        try { _cts.Cancel(); }
+        catch (ObjectDisposedException) { }
+        finally
+        {
+            // Socket close also interrupts platform writes that have not observed cancellation.
+            _socket?.Dispose();
         }
     }
 
@@ -339,7 +368,8 @@ public abstract class TcpTransport : ITransport
     /// </summary>
     private async Task<bool> SendDirectAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
     {
-        if (_stream == null) return false;
+        if (cancellationToken.IsCancellationRequested || _stream == null) return false;
+        using var abort = cancellationToken.Register(AbortPendingSends);
 
         try
         {
@@ -348,8 +378,14 @@ public abstract class TcpTransport : ITransport
                 var plainHeader = new FrameHeader(data.Length, 0, FrameHeader.FlagNone);
                 var plainSuccess = await AsyncSpanHelper.SendSmallPacketAsync(
                     _stream, _headerBuffer, data, plainHeader, cancellationToken);
+                plainSuccess &= !cancellationToken.IsCancellationRequested;
                 if (plainSuccess)
                     Interlocked.Add(ref _totalBytesSent, FrameHeader.Size + data.Length);
+                else
+                {
+                    AbortPendingSends();
+                    ChangeState(ConnectionState.Disconnected, "TCP direct send failed");
+                }
                 return plainSuccess;
             }
 
@@ -357,20 +393,30 @@ public abstract class TcpTransport : ITransport
             var header = new FrameHeader(wirePayload.Data.Length, 0, ToFrameFlags(wirePayload.Flags));
             var success = await AsyncSpanHelper.SendSmallPacketAsync(
                 _stream, _headerBuffer, wirePayload.Data, header, cancellationToken);
+            success &= !cancellationToken.IsCancellationRequested;
 
             if (success)
             {
                 Interlocked.Add(ref _totalBytesSent, FrameHeader.Size + wirePayload.Data.Length);
             }
+            else
+            {
+                AbortPendingSends();
+                ChangeState(ConnectionState.Disconnected, "TCP direct send failed");
+            }
             return success;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || _cts.IsCancellationRequested)
         {
+            AbortPendingSends();
+            ChangeState(ConnectionState.Disconnected, "TCP direct send was cancelled");
             return false;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "直接发送数据失败");
+            AbortPendingSends();
+            ChangeState(ConnectionState.Disconnected, "TCP direct send failed", ex);
             return false;
         }
     }
@@ -412,9 +458,9 @@ public abstract class TcpTransport : ITransport
                 }
                 finally
                 {
-                    item.Complete(sent);
                     // 归还缓冲区
                     item.ReturnBuffer();
+                    item.Complete(sent);
                 }
             }
         }
@@ -426,8 +472,8 @@ public abstract class TcpTransport : ITransport
         {
             while (_sendQueue.Reader.TryRead(out var pendingItem))
             {
-                pendingItem.Complete(false);
                 pendingItem.ReturnBuffer();
+                pendingItem.Complete(false);
             }
         }
 
@@ -453,7 +499,7 @@ public abstract class TcpTransport : ITransport
             var totalLength = FrameHeader.Size + item.BodyLength;
 
             // 一次性写出整帧（header+body 合并，减少 TCP 分段；不再逐包 Flush）
-            await _stream.WriteAsync(new ReadOnlyMemory<byte>(item.Buffer, 0, totalLength), _cts.Token);
+            await _stream.WriteAsync(new ReadOnlyMemory<byte>(item.Buffer, 0, totalLength), item.CancellationToken);
 
             Interlocked.Add(ref _totalBytesSent, totalLength);
             return true;
@@ -461,6 +507,7 @@ public abstract class TcpTransport : ITransport
         catch (Exception ex)
         {
             _logger.LogError(ex, "发送帧数据失败");
+            AbortPendingSends();
             return false;
         }
     }
@@ -909,7 +956,7 @@ public abstract class TcpTransport : ITransport
         var totalRead = 0;
         while (totalRead < count)
         {
-            var read = await _stream.ReadAsync(buffer, offset + totalRead, count - totalRead, _cts.Token);
+            var read = await _stream.ReadAsync(buffer.AsMemory(offset + totalRead, count - totalRead), _cts.Token);
             if (read == 0)
             {
                 return false; // 连接关闭
@@ -970,8 +1017,8 @@ public abstract class TcpTransport : ITransport
 
             while (_sendQueue.Reader.TryRead(out var pendingItem))
             {
-                pendingItem.Complete(false);
                 pendingItem.ReturnBuffer();
+                pendingItem.Complete(false);
             }
 
             _stream?.Dispose();

@@ -11,6 +11,9 @@ namespace PulseRPC.Shared.Kcp;
 /// </summary>
 public sealed class KcpCore : IDisposable
 {
+    private const int MinimumReceiveWindow = 128;
+    private const uint ProbeInterval = 7000;
+    private const uint MaximumProbeInterval = 120000;
     private readonly uint _conv;
     private readonly Action<byte[], int> _output;
     private readonly ILogger _logger;
@@ -47,7 +50,9 @@ public sealed class KcpCore : IDisposable
     private uint _updated;
     private uint _tsProbe;
     private uint _probeWait;
+    private bool _windowUpdatePending;
     private uint _incr;
+    private int _sendQueueCapacity = 1024;
 
     // RTT计算
     private int _rxSrtt;
@@ -90,6 +95,7 @@ public sealed class KcpCore : IDisposable
     /// <summary>
     /// 发送数据
     /// </summary>
+    /// <returns>0 表示已入队；-1 表示已释放或空消息；-2 表示超过 128 个分片；-3 表示待发和未确认分片已达容量上限。</returns>
     public int Send(ReadOnlySpan<byte> buffer)
     {
         lock (_syncRoot)
@@ -98,11 +104,13 @@ public sealed class KcpCore : IDisposable
                 return -1;
 
             var count = buffer.Length <= _mss ? 1 : (int)((buffer.Length + _mss - 1) / _mss);
-            if (count >= 255)
+            // 所有接收端至少提供 128 个槽位。单条消息不能超过该保证，
+            // 否则接收端等整条消息、发送端等窗口释放会互相等待。
+            if (count > MinimumReceiveWindow)
                 return -2;
 
-            if (count == 0)
-                count = 1;
+            if (count > _sendQueueCapacity - _sndQueue.Count - _sndBuf.Count)
+                return -3;
 
             var offset = 0;
             for (var i = 0; i < count; i++)
@@ -164,12 +172,11 @@ public sealed class KcpCore : IDisposable
                     break;
             }
 
-            // 移动数据
+            MoveReceiveBuffer();
+
             if (_rcvQueue.Count < _rcvWnd && fastRecover)
             {
-                // 快速恢复，立即发送窗口更新
-                _probeWait = 0;
-                _tsProbe = _current + _probeWait;
+                _windowUpdatePending = true;
             }
 
             return len;
@@ -281,9 +288,7 @@ public sealed class KcpCore : IDisposable
             }
             else if (segment.Header.Cmd == (byte)KcpCommand.WindowsProbe)
             {
-                // 窗口探测包
-                _probeWait = 0;
-                _tsProbe = _current + _probeWait;
+                _windowUpdatePending = true;
             }
             else if (segment.Header.Cmd == (byte)KcpCommand.WindowsResponse)
             {
@@ -500,7 +505,7 @@ public sealed class KcpCore : IDisposable
     }
 
     /// <summary>
-    /// 设置窗口大小
+    /// 设置窗口大小。接收窗口至少为 128 个分片，且不超过 wire 字段的 ushort 上限。
     /// </summary>
     public int SetWindowSize(int sndwnd, int rcvwnd)
     {
@@ -512,7 +517,24 @@ public sealed class KcpCore : IDisposable
             if (sndwnd > 0)
                 _sndWnd = (uint)sndwnd;
             if (rcvwnd > 0)
-                _rcvWnd = (uint)rcvwnd;
+                _rcvWnd = (uint)Math.Max(MinimumReceiveWindow, Math.Min(rcvwnd, ushort.MaxValue));
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// 设置待发与未确认分片的总容量。缩小容量不会丢弃已接受的数据；达到上限后 Send 返回 -3。
+    /// </summary>
+    /// <param name="capacity">正整数分片数，默认 1024。</param>
+    /// <returns>成功返回 0，已释放或容量非正数返回 -1。</returns>
+    public int SetSendQueueCapacity(int capacity)
+    {
+        lock (_syncRoot)
+        {
+            if (_disposed || capacity <= 0)
+                return -1;
+
+            _sendQueueCapacity = capacity;
             return 0;
         }
     }
@@ -590,6 +612,39 @@ public sealed class KcpCore : IDisposable
             }
         }
         _ackList.Clear();
+
+        // 零窗口必须周期性探测，窗口恢复通知本身可能丢失。
+        if (_rmtWnd == 0)
+        {
+            if (_probeWait == 0)
+            {
+                _probeWait = ProbeInterval;
+                _tsProbe = current + _probeWait;
+            }
+            else if (TimeDiff(current, _tsProbe) >= 0)
+            {
+                _probeWait = Math.Min(_probeWait + _probeWait / 2, MaximumProbeInterval);
+                _tsProbe = current + _probeWait;
+                seg.Header.Cmd = (byte)KcpCommand.WindowsProbe;
+                seg.Header.Sn = 0;
+                seg.Header.Ts = 0;
+                OutputSeg(seg, outputs);
+            }
+        }
+        else
+        {
+            _probeWait = 0;
+            _tsProbe = 0;
+        }
+
+        if (_windowUpdatePending)
+        {
+            seg.Header.Cmd = (byte)KcpCommand.WindowsResponse;
+            seg.Header.Sn = 0;
+            seg.Header.Ts = 0;
+            OutputSeg(seg, outputs);
+            _windowUpdatePending = false;
+        }
 
         KcpSegment.Return(seg);
 
@@ -717,6 +772,10 @@ public sealed class KcpCore : IDisposable
 
     private void AckPush(uint sn, uint ts)
     {
+        // ACK 可通过后续 UNA 或重传恢复；不能让重复包在两次 Flush 之间无限积压。
+        if (_ackList.Count >= _rcvWnd * 2)
+            return;
+
         _ackList.Add(sn);
         _ackList.Add(ts);
     }
@@ -769,6 +828,11 @@ public sealed class KcpCore : IDisposable
             KcpSegment.Return(newseg);
         }
 
+        MoveReceiveBuffer();
+    }
+
+    private void MoveReceiveBuffer()
+    {
         while (_rcvBuf.Count > 0)
         {
             var seg = _rcvBuf[0];

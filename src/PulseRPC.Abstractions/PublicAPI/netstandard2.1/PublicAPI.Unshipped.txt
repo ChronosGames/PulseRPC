@@ -20,3 +20,7 @@ PulseRPC.Shared.TransportOptions.EncryptionKeyProvider.get -> PulseRPC.Abstracti
 PulseRPC.Shared.TransportOptions.EncryptionKeyProvider.set -> void
 readonly PulseRPC.Shared.HandshakeResponse.Extensions -> string!
 static PulseRPC.Shared.HandshakeResponse.WithExtensions(bool accepted, byte serverProtocolVersion, string? reason, string? extensions) -> PulseRPC.Shared.HandshakeResponse
+PulseRPC.Shared.KcpTransportOptions.SendQueueCapacity.get -> int
+PulseRPC.Shared.KcpTransportOptions.SendQueueCapacity.set -> void
+PulseRPC.Shared.TcpTransportOptions.SendTimeout.get -> System.TimeSpan
+PulseRPC.Shared.TcpTransportOptions.SendTimeout.set -> void

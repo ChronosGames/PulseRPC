@@ -107,6 +107,26 @@ finally
 - TCP 提供可靠、有序字节流，是 HelloRPC 和一般业务的默认选择。
 - KCP 面向需要低延迟、可调 UDP 可靠性的场景；部署前需要验证 MTU、拥塞参数和网络策略。
 
+`TcpTransportOptions.SendTimeout` 默认 10 秒，覆盖等待入队与 socket 写入。
+入队前取消不会关闭连接；成功入队后取消或超时会关闭物理连接，并使该连接尚未完成的发送
+返回 `false`，避免半帧写入后继续复用已经损坏的字节流。
+
+`KcpTransportOptions.ConversationId` 默认每份配置随机生成一个 32 位会话 ID，不使用固定的 `1`。
+每个客户端连接应创建独立配置；复用配置或显式指定 ID 时，需要避免同一监听器上的活跃会话冲突。
+随机 ID 不保证绝对唯一；服务端仍拒绝其他端点接管已有 ID，发生冲突时应创建新连接和新配置。
+同一 UDP 端点完成协商的合法新 ID 视为新会话，替换旧会话；被其他端点占用的 ID 仍拒绝。
+现有 wire 没有会话 epoch，无法保证识别所有迟到的合法旧握手；旧数据帧与合法新会话握手的处理不同。
+
+KCP 的有效接收窗口至少为 128 个分片，单条 wire 消息最多 128 个分片。内置 MTU 为 1400，
+每分片载荷最多 1376 字节；未压缩、未加密时，扣除 1 字节 wire 标志后，传输消息最多
+176127 字节（其中还包含 RPC 消息头）。压缩、加密后的 wire 消息也受分片上限约束；
+超过上限的发送会立即返回 `false`，不会进入一个无法完成的发送队列。较大的业务数据应拆成
+有业务边界的多个请求，或使用 TCP。
+
+`KcpTransportOptions.SendQueueCapacity` 限制待发送和未确认分片的总数，默认 1024。
+达到上限时 `SendAsync` 返回 `false`；数据被确认后释放容量，后续发送可继续。
+窗口恢复通知与零窗口探测负责恢复被接收窗口暂停的发送，不代表远端业务已处理消息。
+
 服务端通过 `AddTcp` / `AddKcp` 配置 listener；客户端通过 `ConnectToServerAsync(..., transport: TransportType.TCP/KCP)` 选择传输。两者最终进入相同的 Channel Registry 和固定 shard 消息路径。
 
 ## Standard、Named 与 Factory

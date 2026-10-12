@@ -30,6 +30,7 @@ public abstract class KcpTransport : ITransport
     protected bool _disposed;
     private TransportWireOffer _wireOffer;
     private TransportWireSession? _wireSession;
+    private readonly SemaphoreSlim _receiveReady = new SemaphoreSlim(0, 1);
 
     // KCP时间戳管理
     protected readonly System.Diagnostics.Stopwatch _stopwatch = System.Diagnostics.Stopwatch.StartNew();
@@ -49,6 +50,8 @@ public abstract class KcpTransport : ITransport
     {
         _options = options ?? new KcpTransportOptions();
         TransportWireNegotiator.ValidateOptions(_options);
+        if (_options.SendQueueCapacity <= 0)
+            throw new ArgumentOutOfRangeException(nameof(options), "KCP SendQueueCapacity must be positive.");
         _logger = logger ?? NullLogger.Instance;
 
         _socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
@@ -60,6 +63,7 @@ public abstract class KcpTransport : ITransport
         _kcp.NoDelay(_options.NoDelay ? 1 : 0, _options.Interval, _options.Resend, _options.DisableFlowControl);
         _kcp.SetWindowSize(_options.SendWindow, _options.RecvWindow);
         _kcp.SetMtu(1400); // UDP推荐MTU
+        _kcp.SetSendQueueCapacity(_options.SendQueueCapacity);
     }
 
     /// <summary>
@@ -174,10 +178,10 @@ public abstract class KcpTransport : ITransport
                         // 更新KCP
                         _kcp.Update(currentTime);
                         nextUpdateTime = _kcp.Check(currentTime);
-
-                        // 处理接收数据
-                        ProcessKcpReceive();
                     }
+
+                    // 完整消息由输入通知唤醒，仍由唯一更新 worker 串行交付。
+                    ProcessKcpReceive();
 
                     // 等待下次更新
                     var sleepTime = (int)(nextUpdateTime - currentTime);
@@ -186,7 +190,7 @@ public abstract class KcpTransport : ITransport
                         // 使用更安全的延迟方式，避免 CancellationTokenSource 被释放的问题
                         try
                         {
-                            await Task.Delay(Math.Min(sleepTime, 5), _cts.Token); // 减少到5ms以提高实时性
+                            await _receiveReady.WaitAsync(Math.Min(sleepTime, 5), _cts.Token);
                         }
                         catch (ObjectDisposedException) when (_disposed)
                         {
@@ -198,7 +202,7 @@ public abstract class KcpTransport : ITransport
                     {
                         try
                         {
-                            await Task.Delay(1, _cts.Token); // 防止100%CPU占用
+                            await _receiveReady.WaitAsync(1, _cts.Token);
                         }
                         catch (ObjectDisposedException) when (_disposed)
                         {
@@ -258,6 +262,11 @@ public abstract class KcpTransport : ITransport
                 {
                     _remoteEndpoint ??= sender;
                     _kcp.Input(new Span<byte>(buffer, 0, recvSize));
+                    if (_kcp.PeekSize() > 0 && _receiveReady.CurrentCount == 0)
+                    {
+                        try { _receiveReady.Release(); }
+                        catch (SemaphoreFullException) { }
+                    }
                 }
             }
 
@@ -413,6 +422,17 @@ public abstract class KcpTransport : ITransport
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "等待KCP更新任务完成时发生异常");
+            }
+
+            // worker 退出后才释放输入通知；超时的同步 Dispose 不抢先释放等待中的信号。
+            if (_updateTask is { IsCompleted: false } updateTask)
+            {
+                _ = updateTask.ContinueWith(_ => _receiveReady.Dispose(),
+                    CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
+            else
+            {
+                _receiveReady.Dispose();
             }
 
             // 释放 Socket 资源

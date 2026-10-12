@@ -28,6 +28,7 @@ public class KcpServerTransport : IServerTransport
     private bool _disposed;
     private readonly System.Diagnostics.Stopwatch _stopwatch = System.Diagnostics.Stopwatch.StartNew();
     private readonly object _sendSync = new();
+    private readonly SemaphoreSlim _receiveReady = new(0, 1);
     private readonly TransportWireSession _wireSession;
     internal byte[] HandshakeConfirmation { get; }
 
@@ -82,6 +83,8 @@ public class KcpServerTransport : IServerTransport
         _sharedSocket = sharedSocket;
         _remoteEndpoint = remoteEndpoint;
         _options = options ?? new KcpTransportOptions();
+        if (_options.SendQueueCapacity <= 0)
+            throw new ArgumentOutOfRangeException(nameof(options), "KCP SendQueueCapacity must be positive.");
         ConversationId = conv;
         _logger = logger ?? NullLogger.Instance;
         _connectedAt = DateTime.UtcNow;
@@ -96,6 +99,7 @@ public class KcpServerTransport : IServerTransport
         _kcp.NoDelay(_options.NoDelay ? 1 : 0, _options.Interval, _options.Resend, _options.DisableFlowControl);
         _kcp.SetWindowSize(_options.SendWindow, _options.RecvWindow);
         _kcp.SetMtu(1400);
+        _kcp.SetSendQueueCapacity(_options.SendQueueCapacity);
 
         _logger.LogInformation("创建KCP服务端连接: {ConnectionId} 从 {RemoteEndPoint}",
             _id, remoteEndpoint);
@@ -134,6 +138,9 @@ public class KcpServerTransport : IServerTransport
     /// </summary>
     public virtual Task<bool> SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default)
     {
+        if (cancellationToken.IsCancellationRequested)
+            return Task.FromResult(false);
+
         if (!IsConnected || _disposed)
         {
             _logger.LogWarning("KCP连接 {ConnectionId} 无法发送数据: IsConnected={IsConnected}, Disposed={Disposed}",
@@ -225,20 +232,21 @@ public class KcpServerTransport : IServerTransport
                         // 更新KCP
                         _kcp.Update(currentTime);
                         nextUpdateTime = _kcp.Check(currentTime);
-
-                        // 处理接收数据
-                        ProcessKcpReceive();
                     }
+
+                    // 输入完整消息时唤醒此唯一 worker，不在共享 UDP 接收线程交付回调。
+                    ProcessKcpReceive();
+                    if (_kcp.PeekSize() > 0) continue;
 
                     // 等待下次更新
                     int sleepTime = (int)(nextUpdateTime - currentTime);
                     if (sleepTime > 0)
                     {
-                        await Task.Delay(Math.Min(sleepTime, 5), cancellationToken); // 减少到5ms以提高实时性
+                        await _receiveReady.WaitAsync(Math.Min(sleepTime, 5), cancellationToken);
                     }
                     else
                     {
-                        await Task.Delay(1, cancellationToken); // 防止100%CPU占用
+                        await _receiveReady.WaitAsync(1, cancellationToken);
                     }
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -323,10 +331,6 @@ public class KcpServerTransport : IServerTransport
                 DataReceived?.Invoke(this, new TransportDataEventArgs(decoded));
             }
 
-            if (receiveAttempts >= maxReceiveAttempts)
-            {
-                _logger.LogWarning("[KCP应用层] {ConnectionId} 达到最大接收尝试次数限制: {MaxAttempts}", _id, maxReceiveAttempts);
-            }
         }
         catch (Exception ex)
         {
@@ -345,6 +349,12 @@ public class KcpServerTransport : IServerTransport
             if (!_disposed && _state == PulseRPC.Shared.ConnectionState.Connected)
             {
                 _kcp.Input(new Span<byte>(buffer, 0, size));
+                if (_kcp.PeekSize() > 0 && _receiveReady.CurrentCount == 0)
+                {
+                    try { _receiveReady.Release(); }
+                    catch (SemaphoreFullException) { }
+                    catch (ObjectDisposedException) when (_disposed) { }
+                }
             }
             else
             {
@@ -458,6 +468,17 @@ public class KcpServerTransport : IServerTransport
             // 释放KCP资源
             _kcp?.Dispose();
 
+            // CloseAsync 已等待 worker；直接 Dispose 时也必须等 worker 退出后才释放通知。
+            if (_updateTask is { IsCompleted: false } updateTask)
+            {
+                _ = updateTask.ContinueWith(_ => _receiveReady.Dispose(),
+                    CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
+            else
+            {
+                _receiveReady.Dispose();
+            }
+
             // 释放其他资源
             _cts.Dispose();
             _stopwatch.Stop();
@@ -468,6 +489,11 @@ public class KcpServerTransport : IServerTransport
         catch (Exception ex)
         {
             _logger.LogError(ex, "释放KCP连接资源异常: {ConnectionId}", _id);
+        }
+        finally
+        {
+            // 通道超时等直接 Dispose 路径也必须让监听器释放连接与会话 ID。
+            ChangeState(PulseRPC.Shared.ConnectionState.Disconnected, "连接已释放");
         }
     }
 }
@@ -487,7 +513,7 @@ public class KcpServerListener : IServerListener
     private readonly IPAddress _listenAddress;
     private readonly ConcurrentDictionary<string, KcpServerTransport> _connections = new();
     private readonly ConcurrentDictionary<uint, string> _conversationOwners = new();
-    private readonly ConcurrentDictionary<string, Task> _connectionCloseTasks = new();
+    private readonly ConcurrentDictionary<Task, byte> _connectionCloseTasks = new();
     private readonly object _lifecycleLock = new();
     private Task? _failureStopTask;
 
@@ -511,6 +537,8 @@ public class KcpServerListener : IServerListener
         _listenAddress = listenAddress;
         _port = port;
         _options = options ?? new KcpTransportOptions();
+        if (_options.SendQueueCapacity <= 0)
+            throw new ArgumentOutOfRangeException(nameof(options), "KCP SendQueueCapacity must be positive.");
         _logger = logger ?? NullLogger.Instance;
         _socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
     }
@@ -608,20 +636,16 @@ public class KcpServerListener : IServerListener
 
         while (true)
         {
-            var closeTasks = _connectionCloseTasks.ToArray();
+            var closeTasks = _connectionCloseTasks.Keys.ToArray();
             if (closeTasks.Length == 0)
             {
                 break;
             }
 
-            await Task.WhenAll(closeTasks.Select(item => item.Value)).ConfigureAwait(false);
+            await Task.WhenAll(closeTasks).ConfigureAwait(false);
             foreach (var closeTask in closeTasks)
             {
-                if (_connectionCloseTasks.TryGetValue(closeTask.Key, out var current) &&
-                    ReferenceEquals(current, closeTask.Value))
-                {
-                    _connectionCloseTasks.TryRemove(closeTask.Key, out _);
-                }
+                _connectionCloseTasks.TryRemove(closeTask, out _);
             }
         }
 
@@ -726,10 +750,12 @@ public class KcpServerListener : IServerListener
                         if (KcpWireHandshake.TryParseRequest(
                                 buffer.AsSpan(0, recvSize),
                                 out var handshakeConv,
-                                out _) &&
-                            handshakeConv == connection.ConversationId)
+                                out var extensions))
                         {
-                            SendHandshakeConfirmation(clientEp, connection.HandshakeConfirmation);
+                            if (handshakeConv == connection.ConversationId)
+                                SendHandshakeConfirmation(clientEp, connection.HandshakeConfirmation);
+                            else
+                                HandleNewHandshake(clientId, clientEp, handshakeConv, extensions);
                         }
                         else
                         {
@@ -789,6 +815,9 @@ public class KcpServerListener : IServerListener
     /// </summary>
     private void HandleNewHandshake(string clientId, IPEndPoint clientEp, uint conv, string extensions)
     {
+        TransportWireSession? pendingSession = null;
+        KcpServerTransport? candidate = null;
+        var published = false;
         try
         {
             _logger.LogDebug("收到KCP握手包: ClientId={ClientId}, Conv={Conv}, RemoteEndpoint={RemoteEndpoint}",
@@ -810,6 +839,7 @@ public class KcpServerListener : IServerListener
                     reason);
                 return;
             }
+            pendingSession = wireSession;
 
             if (_conversationOwners.TryGetValue(conv, out var existingOwner)
                 && !string.Equals(existingOwner, clientId, StringComparison.Ordinal))
@@ -839,9 +869,16 @@ public class KcpServerListener : IServerListener
                 confirmation,
                 _options,
                 _logger);
+            candidate = connection;
+            pendingSession = null;
+
+            // 同一 UDP 端点的新会话必须先完成协商和所有权检查，才能替换旧会话。
+            // Dispose 不发送无会话标识的断开包，避免迟到关闭误伤 replacement。
+            if (_connections.TryGetValue(clientId, out var previous)) previous.Dispose();
 
             if (_connections.TryAdd(clientId, connection))
             {
+                published = true;
                 // 订阅连接事件
                 connection.StateChanged += OnConnectionStateChanged;
 
@@ -879,6 +916,11 @@ public class KcpServerListener : IServerListener
             }
             _logger.LogError(ex, "处理KCP握手异常: ClientId={ClientId}, Conv={Conv}", clientId, conv);
         }
+        finally
+        {
+            pendingSession?.Dispose();
+            if (!published) candidate?.Dispose();
+        }
     }
 
     private void SendHandshakeConfirmation(IPEndPoint clientEndpoint, byte[] confirmation)
@@ -910,7 +952,14 @@ public class KcpServerListener : IServerListener
                 _logger.LogDebug("移除KCP连接: {ClientId}", clientId);
 
                 var closeTask = CloseRemovedConnectionAsync(clientId, connection);
-                _connectionCloseTasks[clientId] = closeTask;
+                if (!closeTask.IsCompleted)
+                {
+                    _connectionCloseTasks.TryAdd(closeTask, 0);
+                    _ = closeTask.ContinueWith(completedTask =>
+                    {
+                        _connectionCloseTasks.TryRemove(completedTask, out _);
+                    }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                }
             }
         }
         catch (Exception ex)

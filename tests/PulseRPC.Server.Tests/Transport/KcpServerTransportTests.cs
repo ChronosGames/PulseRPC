@@ -12,6 +12,134 @@ public sealed class KcpServerTransportTests
     private const uint ConversationId = 0x10203040;
 
     [Fact]
+    public async Task Listener_NewConversationAtSameEndpoint_MustReplaceOnlyAfterValidation()
+    {
+        const uint replacementId = ConversationId + 1;
+        const uint foreignId = ConversationId + 2;
+        using var listener = new KcpServerListener(0);
+        var accepted = System.Threading.Channels.Channel.CreateBounded<KcpServerTransport>(3);
+        var acceptedCount = 0;
+        listener.ConnectionAccepted += (_, args) =>
+        {
+            Interlocked.Increment(ref acceptedCount);
+            accepted.Writer.TryWrite(Assert.IsType<KcpServerTransport>(args.Transport));
+        };
+        await listener.StartAsync();
+        var endpoint = new IPEndPoint(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndPoint).Port);
+        using var peer = CreateBoundUdpSocket();
+        using var foreignPeer = CreateBoundUdpSocket();
+        peer.SendTo(CreateHandshake(ConversationId), endpoint);
+        var original = await accepted.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        ReceiveDatagram(peer);
+        foreignPeer.SendTo(CreateHandshake(foreignId), endpoint);
+        var foreign = await accepted.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+        ReceiveDatagram(foreignPeer);
+        var disconnected = 0;
+        original.StateChanged += (_, args) =>
+        {
+            if (args.CurrentState == ConnectionState.Disconnected) Interlocked.Increment(ref disconnected);
+        };
+
+        peer.SendTo(CreateHandshake(replacementId, "invalid-wire-offer"), endpoint);
+        peer.SendTo(CreateHandshake(foreignId), endpoint);
+        var originalReceived = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        original.DataReceived += (_, args) => originalReceived.TrySetResult(args.Data.ToArray());
+        SendMessage(ConversationId, 7);
+        Assert.Equal(new byte[] { 7 }, await originalReceived.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.True(original.IsConnected);
+        Assert.True(foreign.IsConnected);
+        Assert.Equal(2, Volatile.Read(ref acceptedCount));
+
+        peer.SendTo(CreateHandshake(replacementId), endpoint);
+        var replacement = await accepted.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromMilliseconds(500));
+        Assert.False(original.IsConnected);
+        Assert.Equal(1, Volatile.Read(ref disconnected));
+        Assert.True(foreign.IsConnected);
+        var replacementReceived = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        replacement.DataReceived += (_, args) => replacementReceived.TrySetResult(args.Data.ToArray());
+        // A stale data frame and a same-conversation handshake retry must not replace the new session.
+        SendMessage(ConversationId, 99);
+        peer.SendTo(CreateHandshake(replacementId), endpoint);
+        SendMessage(replacementId, 8);
+        Assert.Equal(new byte[] { 8 }, await replacementReceived.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal(3, Volatile.Read(ref acceptedCount));
+        Assert.True(replacement.IsConnected);
+        await listener.StopAsync();
+
+        void SendMessage(uint conv, byte value)
+        {
+            using var sender = new KcpCore(conv, (buffer, count) => peer.SendTo(buffer, 0, count, SocketFlags.None, endpoint));
+            sender.NoDelay(1, 10, 2, true);
+            Assert.Equal(0, sender.Send(new byte[] { 0, value }));
+            sender.Update(0);
+        }
+    }
+
+    [Fact]
+    public async Task CompleteInput_MustDeliverInOrderWithoutWaitingForUpdateInterval()
+    {
+        using var fixture = new TransportFixture(maxPacketSize: 4096, interval: 1000);
+        var messages = new List<byte>();
+        var completed = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var active = 0;
+        var overlap = 0;
+        fixture.Transport.DataReceived += (_, args) =>
+        {
+            if (Interlocked.Increment(ref active) != 1) Interlocked.Exchange(ref overlap, 1);
+            try
+            {
+                lock (messages)
+                {
+                    messages.Add(args.Data.Span[0]);
+                    if (messages.Count == 12) completed.TrySetResult(messages.ToArray());
+                }
+            }
+            finally { Interlocked.Decrement(ref active); }
+        };
+        fixture.Transport.Start();
+        fixture.SendMany(12);
+
+        Assert.Equal(Enumerable.Range(1, 12).Select(value => (byte)value),
+            await completed.Task.WaitAsync(TimeSpan.FromMilliseconds(500)));
+        Assert.Equal(0, Volatile.Read(ref overlap));
+    }
+
+    [Fact]
+    public void Listener_WithNonPositiveSendQueueCapacity_MustFailBeforeAcceptingConnections()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new KcpServerListener(0, new KcpTransportOptions { SendQueueCapacity = 0 }));
+    }
+
+    [Fact]
+    public async Task SendAsync_ExceedingFragmentLimit_ReturnsFalseWithoutBlockingNextMessage()
+    {
+        using var fixture = new TransportFixture(maxPacketSize: 4 * 1024 * 1024);
+
+        Assert.False(await fixture.Transport.SendAsync(new byte[200 * 1024]));
+        Assert.True(await fixture.Transport.SendAsync(new byte[] { 1 }));
+    }
+
+    [Fact]
+    public async Task SendAsync_WithUnacknowledgedMessages_RespectsConfiguredCapacity()
+    {
+        using var fixture = new TransportFixture(maxPacketSize: 4096, sendQueueCapacity: 2);
+
+        Assert.True(await fixture.Transport.SendAsync(new byte[] { 1 }));
+        Assert.True(await fixture.Transport.SendAsync(new byte[] { 2 }));
+        Assert.False(await fixture.Transport.SendAsync(new byte[] { 3 }));
+    }
+
+    [Fact]
+    public async Task SendAsync_WithPreCanceledToken_MustNotConsumeQueueCapacity()
+    {
+        using var fixture = new TransportFixture(maxPacketSize: 4096, sendQueueCapacity: 1);
+
+        Assert.False(await fixture.Transport.SendAsync(new byte[] { 1 }, new CancellationToken(true)));
+        Assert.True(await fixture.Transport.SendAsync(new byte[] { 2 }));
+    }
+
+    [Fact]
     public async Task Receive_MustDeliverMessageLargerThanLegacyFixedBuffer()
     {
         var payload = CreatePayload(16 * 1024);
@@ -124,9 +252,9 @@ public sealed class KcpServerTransportTests
         return payload;
     }
 
-    private static byte[] CreateHandshake(uint conversationId)
+    private static byte[] CreateHandshake(uint conversationId, string offer = "prpc-wire-v3|0|1024|0|")
     {
-        var extensions = System.Text.Encoding.UTF8.GetBytes("prpc-wire-v3|0|1024|0|");
+        var extensions = System.Text.Encoding.UTF8.GetBytes(offer);
         var handshake = new byte[8 + extensions.Length];
         BitConverter.GetBytes(conversationId).CopyTo(handshake, 0);
         handshake[4] = ProtocolConstants.CurrentProtocolVersion;
@@ -159,7 +287,7 @@ public sealed class KcpServerTransportTests
 
         public KcpServerTransport Transport { get; }
 
-        public TransportFixture(int maxPacketSize)
+        public TransportFixture(int maxPacketSize, int sendQueueCapacity = 1024, int interval = 5)
         {
             _serverSocket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
             _clientSocket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
@@ -173,8 +301,9 @@ public sealed class KcpServerTransportTests
                 ConversationId,
                 new KcpTransportOptions
                 {
-                    Interval = 5,
-                    MaxPacketSize = maxPacketSize
+                    Interval = interval,
+                    MaxPacketSize = maxPacketSize,
+                    SendQueueCapacity = sendQueueCapacity
                 });
 
             _sender = new KcpCore(
@@ -190,6 +319,12 @@ public sealed class KcpServerTransportTests
             var wirePayload = new byte[payload.Length + 1];
             payload.CopyTo(wirePayload, 1);
             Assert.Equal(0, _sender.Send(wirePayload));
+            _sender.Update(0);
+        }
+
+        public void SendMany(byte count)
+        {
+            for (byte index = 1; index <= count; index++) Assert.Equal(0, _sender.Send(new byte[] { 0, index }));
             _sender.Update(0);
         }
 

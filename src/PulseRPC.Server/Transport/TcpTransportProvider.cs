@@ -102,7 +102,8 @@ internal sealed class TcpTransportProvider : ITransportProvider
         {
             opts.EnableLinger = o.EnableLinger;
             opts.LingerTime = o.LingerTime;
-            // opts.SendTimeout = o.SendTimeout ?? 5000;
+            opts.SendTimeout = o.SendTimeout;
+            opts.SendQueueCapacity = o.SendQueueCapacity;
             // opts.RecvTimeout = source?.RecvTimeout ?? 0;
 
             // 继承其他选项
