@@ -192,7 +192,7 @@ dotnet run -c Release --project PulseRPC.Benchmark -- cluster-three-hop --smoke
 
 ### 4. 传输与 Actor 高并发架构基线
 
-该命令覆盖批处理传输的 `Block` 背压、热 Actor 查找、Actor mailbox 背压，以及并发创建/移除。两个背压场景使用固定 200 微秒的受限消费者来稳定制造队列压力，不代表真实网络 RTT。报告同时记录吞吐量、端到端 `p50/p95/p99/max`、进程级分配字节/操作，以及从提交到开始消费的等待分布。
+该命令覆盖批处理传输的 `Block` 背压、热 Actor 查找、Actor mailbox 背压、并发创建/移除，以及多个真实 Actor 共享 `object` 结果池的 Ask 调用。两个背压场景使用固定 200 微秒的受限消费者来稳定制造队列压力，不代表真实网络 RTT。Ask 场景经过 `PulseServiceBase` 邮箱并校验每次返回值，补充网络 soak 简化业务路由未覆盖的池化路径。报告同时记录吞吐量、端到端 `p50/p95/p99/max`、进程级分配字节/操作，以及从提交到开始消费的等待分布。报告 schema 已更新为 v3，与旧基线比较前需要使用相同负载重新采集。
 
 仓库参考负载固定为 2,000 次操作和 32 个 worker；正式模式默认重复 3 轮，并逐指标报告中位数：
 
@@ -213,7 +213,31 @@ dotnet run -c Release --project PulseRPC.Benchmark -- architecture-baseline \
 
 `--max-regression-percent` 可在同机重复跑稳定后启用门禁；默认值 `0` 只报告差异。命令会拒绝 workload 或 schema 不一致的比较，并禁止在 Runtime、OS、CPU、进程架构或 GC 模式不同的环境中启用百分比门禁。分配量使用 `GC.GetTotalAllocatedBytes`，包含并发调度驱动开销，因此适合观察同环境趋势，不应当解释为单个 API 的纯分配量。CI 使用 `--smoke` 验证场景可运行，不把共享 runner 的易波动性能数值设为硬门禁。
 
-### 5. 导出结果
+### 5. RPC 持续并发与故障恢复
+
+先以 Release 构建，再分别运行两条链路，避免同机负载互相干扰：
+
+```bash
+dotnet build PulseRPC.Benchmark/PulseRPC.Benchmark.csproj -c Release
+dotnet PulseRPC.Benchmark/bin/Release/net10.0/PulseRPC.Benchmark.dll rpc-soak client --duration 600 --connections 8 --size 1024 --output artifacts/soak/client
+dotnet PulseRPC.Benchmark/bin/Release/net10.0/PulseRPC.Benchmark.dll rpc-soak cluster --duration 600 --concurrency 32 --size 1024 --output artifacts/soak/cluster
+```
+
+客户端场景运行真实 TCP/KCP RPC，保持正常连接持续调用，同时向独立故障连接注入慢读、慢回调、UDP 丢包和断线重连。集群场景运行同一进程内三个独立 PulseServer，以真实节点 TCP、认证和路由执行 A→B 与 A→B→C 调用，对 C 注入停止/重启、连接重置、限速和双向黑洞。共享租约存储为进程内 CAS 存储；此场景不代表多进程崩溃或 Redis 网络分区验证。
+
+集群场景使用 `UseGameNodeProfile()`，并显式把单连接并发从该配置的默认 16 调整为 32；每 shard 并发仍有界为 32。默认 32 个 worker 中有 21 个访问故障目标，若保持 16 个执行槽，黑洞会占满 A→B 共享连接的执行预算，正常请求也可能排队超时。容量边界由回归测试保留，库的默认配置未调整。部署时应根据共享节点连接上的故障并发和请求期限配置预算，不能把并发上限理解成自动提供业务隔离。
+
+每 10 秒输出分类吞吐、成功与失败各自的延迟直方图，以及托管内存、进程内存、GC、线程和队列指标。正常连接与故障目标分开统计；故障期间允许的发送失败和超时不等同于正常连接成功。载荷错乱、重复执行、不符合预期的失败和超出期限的调用会明确记录，并使命令失败。
+
+集群故障失败同时校验异常类型、请求时间与有界故障窗口，窗口在首次业务恢复时关闭；跨节点丢失原始类型的错误需匹配同一操作的 B→C 转发失败记录。未知内部错误保持非预期，不能仅凭故障阶段或异常文本放行。转发记录使用固定 1024 槽，覆盖或缺失证据时保守分类。预期与非预期失败各按稳定诊断签名保留最多 64 条首例，重复错误不再占用样例额度；签名区分流量、阶段、故障 ID、分类原因、异常类型与代码、最多四层转发异常链和取消令牌状态，不包含请求 ID、时间或消息文本。每类结果另保留最多 256 个签名的累计计数及请求时间范围；超出容量的失败次数单列为 aggregate overflow，不能据此推断遗漏的不同签名数。聚合计数加 overflow 等于该类总失败数；保存样例数加 suppressed 也等于该类总失败数。时间关联不等于故障因果证明；失败延迟截至观测到异常时，不包含随后排空等待。
+
+客户端意外连接失败另保留每条连接前 10 条诊断，包含异常链、连接代次、会话 ID 和 UDP 代理端点，不受预期丢包错误的采样上限影响。KCP 重连以新会话 ID 协商；同端点合法新会话会替换旧会话，跨端点占用的 ID 仍被拒绝。现有 wire 没有会话 epoch，无法保证识别所有迟到的合法旧握手，详见[传输模型](../../docs/concepts/transport-model.md)。
+
+负载采用固定数量 worker，每次调用完成后发起下一次调用。延迟因此是该并发模型下的观测值，不能替代固定到达速率下的排队延迟或生产容量测试。直方图为固定容量，分位数近似；不会为每次请求保留样本。负载期间不强制 GC，预热、排空和清理后记录静默检查点。应结合后半程内存低点、GC 后存活量、队列和句柄数量判断保留增长，不能仅凭 Working Set 上升断言泄漏。
+
+`--duration` 最少 60 秒，默认 600 秒；客户端 `--connections` 表示每种协议的正常连接数，每连接两个 worker，故障连接另计。集群 `--concurrency` 默认 32，正常请求 `--size` 默认 1024 字节。正式对比时保持机器、运行时、参数和其他负载一致；10 分钟通过仅说明这段观测窗口内的行为。
+
+### 6. 导出结果
 
 添加 `--output` 参数将结果保存为 JSON 文件：
 

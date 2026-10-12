@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Sockets;
@@ -34,16 +35,18 @@ public sealed class ThreeNodeTcpTopology : IAsyncDisposable
     public const string TerminalHub = "ThreeHopTerminal";
     public const ushort EntryProtocolId = 0xE301;
     public const ushort TerminalProtocolId = 0xE302;
+    public const ushort HealthyProtocolId = 0xE303;
 
     private const string SharedSecret = "three-hop-loopback-test-secret";
 
     private readonly ThreeNodeTcpTopologyOptions _options;
     private readonly InMemoryActorLeaseStore _leaseStore = new();
     private readonly InProcessBackplane _backplane = new();
-    private readonly ThreeHopProbe _probe = new();
+    private readonly ThreeHopProbe _probe;
     private readonly Dictionary<string, int> _ports;
+    private readonly Dictionary<string, int> _advertisedPorts;
     private readonly string _entryKey;
-    private readonly Dictionary<string, NodeRuntime> _hosts = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, NodeRuntime> _hosts = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private ForwardingPause? _forwardingPause;
     private int _disposed;
@@ -51,7 +54,10 @@ public sealed class ThreeNodeTcpTopology : IAsyncDisposable
     private ThreeNodeTcpTopology(ThreeNodeTcpTopologyOptions options)
     {
         _options = options;
+        _probe = new ThreeHopProbe(options.OnBusinessExecution, options.OnTerminalForwardFailure);
         _ports = AllocateLoopbackPorts(NodeA, NodeB, NodeC);
+        _advertisedPorts = _ports.ToDictionary(endpoint => endpoint.Key,
+            endpoint => options.AdvertisePort?.Invoke(endpoint.Key, endpoint.Value) ?? endpoint.Value);
         _entryKey = FindKeyOwnedBy(NodeB);
     }
 
@@ -85,9 +91,16 @@ public sealed class ThreeNodeTcpTopology : IAsyncDisposable
     }
 
     /// <summary>以外部用户进入 A 的 Gateway Front，请求 B，并由 B 再经真实节点 TCP 请求 C。</summary>
-    public async ValueTask<string> InvokeAsync(
+    public ValueTask<string> InvokeAsync(
         string payload,
         CancellationToken cancellationToken = default)
+        => InvokeCoreAsync(payload, EntryProtocolId, cancellationToken);
+
+    /// <summary>Uses the same authenticated A→B node connection while avoiding fault-target C.</summary>
+    public ValueTask<string> InvokeHealthyAsync(string payload, CancellationToken cancellationToken = default)
+        => InvokeCoreAsync(payload, HealthyProtocolId, cancellationToken);
+
+    private async ValueTask<string> InvokeCoreAsync(string payload, ushort protocolId, CancellationToken cancellationToken)
     {
         ThrowIfDisposed();
         var body = MemoryPackSerializer.Serialize(payload ?? string.Empty);
@@ -121,7 +134,7 @@ public sealed class ThreeNodeTcpTopology : IAsyncDisposable
         var response = await gateway.RelayAskAsync(
             EntryHub,
             _entryKey,
-            EntryProtocolId,
+            protocolId,
             body,
             hopLimit: 3).ConfigureAwait(false);
 
@@ -161,7 +174,7 @@ public sealed class ThreeNodeTcpTopology : IAsyncDisposable
         await _lifecycleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (!_hosts.Remove(NodeC, out var host))
+            if (!_hosts.TryRemove(NodeC, out var host))
             {
                 return;
             }
@@ -218,18 +231,26 @@ public sealed class ThreeNodeTcpTopology : IAsyncDisposable
             logging.SetMinimumLevel(_options.MinimumLogLevel);
         });
 
-        services.AddSingleton<IMessageDispatcher, ThreeHopMessageDispatcher>();
+        if (!_options.UseProductionDispatcher)
+            services.AddSingleton<IMessageDispatcher, ThreeHopMessageDispatcher>();
         services.AddSingleton<IPulseBackplane>(_backplane);
         services.AddSingleton<IActorLeaseStore>(_leaseStore);
         services.AddPulseServer(server =>
         {
+            if (_options.UseProductionDispatcher)
+            {
+                server.UseGameNodeProfile();
+                if (_options.MaxConcurrentMessagesPerConnection is { } connectionConcurrency)
+                    server.MaxConcurrentMessagesPerConnection = connectionConcurrency;
+            }
             server.AddTcp($"cluster-{nodeId}", _ports[nodeId]);
         });
         services.AddPulseClustering(
             topology =>
             {
                 topology.LocalNodeId = nodeId;
-                foreach (var endpoint in _ports)
+                topology.CallTimeout = _options.CallTimeout;
+                foreach (var endpoint in _advertisedPorts)
                 {
                     topology.Members.Add(new ClusterNodeEndpoint
                     {
@@ -275,7 +296,8 @@ public sealed class ThreeNodeTcpTopology : IAsyncDisposable
         {
             var server = provider.GetRequiredService<PulseServer>();
             await server.StartAsync(cancellationToken).ConfigureAwait(false);
-            _hosts.Add(nodeId, new NodeRuntime(provider, server));
+            if (!_hosts.TryAdd(nodeId, new NodeRuntime(provider, server)))
+                throw new InvalidOperationException($"Node '{nodeId}' was already started.");
         }
         catch
         {
@@ -416,18 +438,46 @@ public sealed class ThreeNodeTcpTopologyOptions
     public TimeSpan RecoveryTtl { get; set; } = TimeSpan.FromMilliseconds(300);
     public TimeSpan LeaseDuration { get; set; } = TimeSpan.FromSeconds(2);
     public LogLevel MinimumLogLevel { get; set; } = LogLevel.Warning;
+    public TimeSpan CallTimeout { get; set; } = TimeSpan.FromSeconds(30);
+    public bool UseProductionDispatcher { get; set; }
+    public int? MaxConcurrentMessagesPerConnection { get; set; }
+    public Func<string, int, int>? AdvertisePort { get; set; }
+    public Action<string, string>? OnBusinessExecution { get; set; }
+    public Action<string, Exception, CancellationToken>? OnTerminalForwardFailure { get; set; }
 }
 
 internal sealed class ThreeHopProbe
 {
+    private readonly Action<string, string>? _onBusinessExecution;
+    private readonly Action<string, Exception, CancellationToken>? _onTerminalForwardFailure;
     private long _entryExecutionCount;
     private long _terminalExecutionCount;
 
     public long EntryExecutionCount => Interlocked.Read(ref _entryExecutionCount);
     public long TerminalExecutionCount => Interlocked.Read(ref _terminalExecutionCount);
 
+    public ThreeHopProbe(Action<string, string>? onBusinessExecution = null,
+        Action<string, Exception, CancellationToken>? onTerminalForwardFailure = null)
+    {
+        _onBusinessExecution = onBusinessExecution;
+        _onTerminalForwardFailure = onTerminalForwardFailure;
+    }
+
+    public void RecordForwardFailure(ReadOnlyMemory<byte> data, Exception exception, CancellationToken token)
+    {
+        if (_onTerminalForwardFailure is null) return;
+        // Diagnostics must neither change the original RPC failure nor retain its body.
+        try { _onTerminalForwardFailure(MemoryPackSerializer.Deserialize<string>(data.Span) ?? string.Empty, exception, token); }
+        catch { }
+    }
+
     public void RecordEntryExecution() => Interlocked.Increment(ref _entryExecutionCount);
-    public void RecordTerminalExecution() => Interlocked.Increment(ref _terminalExecutionCount);
+    public void RecordTerminalExecution(string payload)
+    {
+        Interlocked.Increment(ref _terminalExecutionCount);
+        _onBusinessExecution?.Invoke("fault-target", payload);
+    }
+    public void RecordHealthyExecution(string payload) => _onBusinessExecution?.Invoke("healthy", payload);
 }
 
 internal sealed class ThreeHopRoutingTable : IServiceRoutingTable
@@ -442,6 +492,7 @@ internal sealed class ThreeHopRoutingTable : IServiceRoutingTable
         NodeWireProtocol.SendActorV2ProtocolId,
         ThreeNodeTcpTopology.EntryProtocolId,
         ThreeNodeTcpTopology.TerminalProtocolId,
+        ThreeNodeTcpTopology.HealthyProtocolId,
     };
 
     private readonly string _nodeId;
@@ -467,7 +518,7 @@ internal sealed class ThreeHopRoutingTable : IServiceRoutingTable
                 or NodeWireProtocol.SendActorProtocolId
                 or NodeWireProtocol.SendActorV2ProtocolId)
            || (string.Equals(hub, ThreeNodeTcpTopology.EntryHub, StringComparison.Ordinal)
-            && protocolId == ThreeNodeTcpTopology.EntryProtocolId)
+            && protocolId is ThreeNodeTcpTopology.EntryProtocolId or ThreeNodeTcpTopology.HealthyProtocolId)
            || (string.Equals(hub, ThreeNodeTcpTopology.TerminalHub, StringComparison.Ordinal)
                && protocolId == ThreeNodeTcpTopology.TerminalProtocolId);
 
@@ -526,6 +577,7 @@ internal sealed class ThreeHopRoutingTable : IServiceRoutingTable
             NodeWireProtocol.SendActorV2ProtocolId => RouteSendActorV2Async(serviceProvider, data),
             ThreeNodeTcpTopology.EntryProtocolId => RouteEntryAsync(serviceProvider, data, cancellationToken),
             ThreeNodeTcpTopology.TerminalProtocolId => RouteTerminalAsync(data),
+            ThreeNodeTcpTopology.HealthyProtocolId => RouteHealthyAsync(data),
             _ => ValueTask.FromException<object?>(
                 new InvalidOperationException($"未知三跳协议号 0x{protocolId:X4}。")),
         };
@@ -626,14 +678,23 @@ internal sealed class ThreeHopRoutingTable : IServiceRoutingTable
         await _beforeTerminalForward(cancellationToken).ConfigureAwait(false);
 
         var router = serviceProvider.GetRequiredService<IPulseRouter>();
-        var response = await router.AskAsync(
-            PulseAddress.Actor(
-                ThreeNodeTcpTopology.TerminalHub,
-                "terminal",
-                ThreeNodeTcpTopology.NodeC),
-            ThreeNodeTcpTopology.TerminalProtocolId,
-            data,
-            cancellationToken).ConfigureAwait(false);
+        ReadOnlyMemory<byte> response;
+        try
+        {
+            response = await router.AskAsync(
+                PulseAddress.Actor(
+                    ThreeNodeTcpTopology.TerminalHub,
+                    "terminal",
+                    ThreeNodeTcpTopology.NodeC),
+                ThreeNodeTcpTopology.TerminalProtocolId,
+                data,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            _probe.RecordForwardFailure(data, exception, cancellationToken);
+            throw;
+        }
         return MemoryPackSerializer.Deserialize<string>(response.Span) ?? string.Empty;
     }
 
@@ -645,6 +706,25 @@ internal sealed class ThreeHopRoutingTable : IServiceRoutingTable
                 new InvalidOperationException("三跳终点只能在节点 C 执行。"));
         }
 
+        ValidateCaller();
+        var payload = MemoryPackSerializer.Deserialize<string>(data.Span) ?? string.Empty;
+        _probe.RecordTerminalExecution(payload);
+        return new ValueTask<object?>(
+            $"{payload}|{ThreeNodeTcpTopology.NodeA}>{ThreeNodeTcpTopology.NodeB}>{ThreeNodeTcpTopology.NodeC}");
+    }
+
+    private ValueTask<object?> RouteHealthyAsync(ReadOnlyMemory<byte> data)
+    {
+        if (_nodeId != ThreeNodeTcpTopology.NodeB)
+            throw new InvalidOperationException("Healthy-path business execution must remain on B.");
+        ValidateCaller();
+        var payload = MemoryPackSerializer.Deserialize<string>(data.Span) ?? string.Empty;
+        _probe.RecordHealthyExecution(payload);
+        return ValueTask.FromResult<object?>($"{payload}|{ThreeNodeTcpTopology.NodeA}>{ThreeNodeTcpTopology.NodeB}");
+    }
+
+    private static void ValidateCaller()
+    {
         var caller = PulseContext.Current
             ?? throw new UnauthorizedAccessException("三跳终点缺少外部调用者上下文。");
         if (caller.SourceType != CallSourceType.ExternalUser ||
@@ -660,10 +740,6 @@ internal sealed class ThreeHopRoutingTable : IServiceRoutingTable
             throw new UnauthorizedAccessException("三跳终点收到的 claims/角色/权限快照不完整或携带了 bearer token。");
         }
 
-        _probe.RecordTerminalExecution();
-        var payload = MemoryPackSerializer.Deserialize<string>(data.Span) ?? string.Empty;
-        return new ValueTask<object?>(
-            $"{payload}|{ThreeNodeTcpTopology.NodeA}>{ThreeNodeTcpTopology.NodeB}>{ThreeNodeTcpTopology.NodeC}");
     }
 
     private void EnsureProtocol(string hub, ushort protocolId)
@@ -690,6 +766,7 @@ internal sealed class ThreeHopResponseSerializerRegistry : IResponseSerializerRe
         new MemoryPackResponseSerializer<byte[]>(NodeWireProtocol.SendActorV2ProtocolId),
         new MemoryPackResponseSerializer<string>(ThreeNodeTcpTopology.EntryProtocolId),
         new MemoryPackResponseSerializer<string>(ThreeNodeTcpTopology.TerminalProtocolId),
+        new MemoryPackResponseSerializer<string>(ThreeNodeTcpTopology.HealthyProtocolId),
     };
 
     private ThreeHopResponseSerializerRegistry()

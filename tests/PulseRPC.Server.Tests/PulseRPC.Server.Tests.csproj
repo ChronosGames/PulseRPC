@@ -39,6 +39,12 @@
   <ItemGroup>
     <Compile Include="..\..\perf\BenchmarkApp\PulseRPC.Benchmark\Clustering\ThreeNodeTcpTopology.cs"
              Link="Clustering\ThreeNodeTcpTopology.cs" />
+    <Compile Include="..\..\perf\BenchmarkApp\PulseRPC.Benchmark\Soak\ClusterTcpFaultProxy.cs"
+             Link="Clustering\ClusterTcpFaultProxy.cs" />
+    <Compile Include="..\..\perf\BenchmarkApp\PulseRPC.Benchmark\Soak\ClusterRpcSoak.cs" Link="Soak\ClusterRpcSoak.cs" />
+    <Compile Include="..\..\perf\BenchmarkApp\PulseRPC.Benchmark\Soak\SoakOptions.cs" Link="Soak\SoakOptions.cs" />
+    <Compile Include="..\..\perf\BenchmarkApp\PulseRPC.Benchmark\Soak\SoakMetrics.cs" Link="Soak\SoakMetrics.cs" />
+    <Compile Include="..\..\perf\BenchmarkApp\PulseRPC.Benchmark\Soak\SoakFailurePolicy.cs" Link="Soak\SoakFailurePolicy.cs" />
   </ItemGroup>
 
 </Project>
