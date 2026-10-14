@@ -181,6 +181,10 @@ internal sealed class SoakMetrics : IAsyncDisposable
                 return;
             }
             count++;
+            // Only bounded unexpected examples need an origin stack; never add this
+            // work to successful calls or retain the exception object itself.
+            var stackTrace = decision.Expected ? null : exception.StackTrace;
+            if (stackTrace is { Length: > 4096 }) stackTrace = stackTrace[..4096];
             var example = new
             {
                 traffic, operationId, startPhase, endPhase, startedTimestamp, endedTimestamp,
@@ -201,7 +205,7 @@ internal sealed class SoakMetrics : IAsyncDisposable
                     requestTokenIsCancellationRequested = requestToken.IsCancellationRequested,
                     exceptionTokenEqualsRequestToken = cancelled.CancellationToken == requestToken
                 } : null,
-                message = Limit(exception.Message), decision.Reason, decision.Fault, decision.ForwardFailure
+                message = Limit(exception.Message), stackTrace, decision.Reason, decision.Fault, decision.ForwardFailure
             };
             _failureExamples.Add(example);
             Write(new { type = "failure-example", example });

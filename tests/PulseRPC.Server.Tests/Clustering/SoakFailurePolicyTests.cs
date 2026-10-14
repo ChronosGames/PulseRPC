@@ -110,19 +110,25 @@ public sealed class SoakFailurePolicyTests
     }
 
     [Fact]
-    public void BoundedEvidence_CollisionAndLateWriterCannotAuthorizeAnotherOperation()
+    public void BoundedEvidence_CollidingIdsAndDuplicateMustRetainTheirOwnFirstEvidence()
     {
         var policy = new SoakFailurePolicy();
         var started = Stopwatch.GetTimestamp();
         policy.BeginFault(1, "blackhole", started, long.MaxValue);
         policy.RecordForwardFailure("1:payload", new IOException(), default);
         policy.RecordForwardFailure($"{1 + SoakFailurePolicy.EvidenceCapacity}:payload", new TimeoutException(), default);
-        policy.RecordForwardFailure("1:late", new IOException(), default);
+        policy.RecordForwardFailure("1:late", new NullReferenceException(), default);
         var ended = Stopwatch.GetTimestamp();
-        Assert.False(policy.Classify(new InvalidOperationException(), false, "fault", 1, started, ended, default).Expected);
-        Assert.True(policy.Classify(new InvalidOperationException(), false, "fault",
-            1 + SoakFailurePolicy.EvidenceCapacity, started, ended, default).Expected);
-        Assert.Equal(2, policy.OverwrittenEvidence);
+        Assert.False(policy.Classify(new InvalidOperationException(), false, "fault",
+            1 + 2 * SoakFailurePolicy.EvidenceCapacity, started, ended, default).Expected);
+        var first = policy.Classify(new InvalidOperationException(), false, "fault", 1, started, ended, default);
+        Assert.True(first.Expected);
+        Assert.Equal("System.IO.IOException", first.ForwardFailure!.Value.ExceptionType);
+        var second = policy.Classify(new InvalidOperationException(), false, "fault",
+            1 + SoakFailurePolicy.EvidenceCapacity, started, ended, default);
+        Assert.True(second.Expected);
+        Assert.Equal("System.TimeoutException", second.ForwardFailure!.Value.ExceptionType);
+        Assert.Equal(1, policy.OverwrittenEvidence);
     }
 
     [Fact]
@@ -173,16 +179,14 @@ public sealed class SoakFailurePolicyTests
         Assert.True(policy.Classify(outer, false, "fault", 43, started, ended, default).Expected);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void OutOfRequestForwardEvidence_MustFailClosedEvenForKnownOuterTimeout(bool evidenceAfterEnd)
+    [Fact]
+    public void ForwardEvidenceBeforeRequest_MustFailClosedEvenForKnownOuterTimeout()
     {
         var policy = new SoakFailurePolicy();
         var now = Stopwatch.GetTimestamp();
         policy.BeginFault(1, "blackhole", now - 2 * Stopwatch.Frequency, long.MaxValue);
         policy.RecordForwardFailure("42:payload", new IOException(), default);
-        var started = evidenceAfterEnd ? now - Stopwatch.Frequency : Stopwatch.GetTimestamp() + Stopwatch.Frequency;
+        var started = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
         var ended = started + Stopwatch.Frequency / 2;
         Assert.False(policy.Classify(new TimeoutException(), false, "fault", 42, started, ended, default).Expected);
     }

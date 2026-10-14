@@ -9,10 +9,12 @@ internal sealed class SoakFailurePolicy
 {
     internal const int EvidenceCapacity = 1024;
     private readonly object _gate = new();
-    private readonly SoakForwardFailure?[] _forwardFailures = new SoakForwardFailure?[EvidenceCapacity];
+    private readonly Dictionary<long, LinkedListNode<SoakForwardFailure>> _forwardFailures = new(EvidenceCapacity);
+    private readonly LinkedList<SoakForwardFailure> _evidenceOrder = new();
     private SoakFaultWindow? _fault;
     private long _overwritten;
 
+    // Discarded duplicate records or oldest unconsumed records evicted at capacity.
     public long OverwrittenEvidence => Interlocked.Read(ref _overwritten);
 
     public void BeginFault(int id, string name, long startedTimestamp, long deadlineTimestamp)
@@ -50,13 +52,21 @@ internal sealed class SoakFailurePolicy
             FailureKind(exception, cancellationToken, forwarding: true), chain.ToArray(), current is not null);
         lock (_gate)
         {
-            ref var slot = ref _forwardFailures[id & (EvidenceCapacity - 1)];
-            if (slot is { } previous)
+            // Operation IDs can be far apart even with few in-flight calls: healthy
+            // traffic continues while the fault target waits. Never alias by ID bits.
+            if (_forwardFailures.ContainsKey(id))
             {
                 Interlocked.Increment(ref _overwritten);
-                if (previous.OperationId >= id) return;
+                return; // Keep the first failure, including an unknown original cause.
             }
-            slot = evidence;
+            if (_forwardFailures.Count == EvidenceCapacity)
+            {
+                var oldest = _evidenceOrder.First!;
+                _forwardFailures.Remove(oldest.Value.OperationId);
+                _evidenceOrder.RemoveFirst();
+                Interlocked.Increment(ref _overwritten);
+            }
+            _forwardFailures.Add(id, _evidenceOrder.AddLast(evidence));
         }
     }
 
@@ -68,11 +78,10 @@ internal sealed class SoakFailurePolicy
         lock (_gate)
         {
             fault = _fault;
-            ref var slot = ref _forwardFailures[operationId & (EvidenceCapacity - 1)];
-            if (slot is { } found && found.OperationId == operationId)
+            if (_forwardFailures.Remove(operationId, out var found))
             {
-                evidence = found;
-                slot = null;
+                evidence = found.Value;
+                _evidenceOrder.Remove(found);
             }
         }
         // Phase names never authorize an error. A matching time window is correlation,
@@ -82,20 +91,32 @@ internal sealed class SoakFailurePolicy
             window.EndedTimestamp <= window.StartedTimestamp || endedTimestamp <= window.StartedTimestamp ||
             startedTimestamp >= window.EndedTimestamp)
             return new(false, "no-overlapping-fault", fault, evidence);
+        var kind = FailureKind(exception, requestToken, forwarding: false);
         if (evidence is { } observed)
         {
-            if (observed.Timestamp < startedTimestamp || observed.Timestamp > endedTimestamp ||
+            if (observed.Timestamp < startedTimestamp ||
                 observed.Timestamp < window.StartedTimestamp)
                 return new(false, "out-of-window-forward-evidence", fault, evidence);
             // A later timeout/reset must not hide an already observed internal error.
             if (observed.Kind == "unknown") return new(false, "unknown-forward-failure", fault, evidence);
+            if (observed.Timestamp > endedTimestamp)
+            {
+                // B's independent continuation may report after A captured its end.
+                // Keep that timestamp, but only the outer failure can authorize this case.
+                return kind != "unknown"
+                    ? new(true, "known-" + kind + "-with-fault-overlap-late-forward-evidence", fault, evidence)
+                    : new(false, "out-of-window-forward-evidence", fault, evidence);
+            }
         }
-        var kind = FailureKind(exception, requestToken, forwarding: false);
         if (kind != "unknown") return new(true, "known-" + kind + "-with-fault-overlap", fault, evidence);
-        // The node transport flattens remote errors to InvalidOperationException.
-        // Do not inspect its text: only the same operation's original B->C failure
-        // can recover attribution. Unrelated local exception types stay unexpected.
-        if (exception.GetType() == typeof(InvalidOperationException) && evidence is not null)
+        if (exception is PulseRemoteException { ErrorCode: "ACTOR_LEASE_FENCED" } &&
+            evidence is { Kind: "lease-fenced" })
+            return new(true, "matched-lease-fencing-with-fault-overlap", fault, evidence);
+        // A generic remote error needs the same operation's known B->C failure.
+        // Keep the legacy flattened form compatible; other structured codes and
+        // unrelated local exception types cannot borrow this attribution.
+        if (evidence is { Kind: not "lease-fenced" } && (exception.GetType() == typeof(InvalidOperationException) ||
+            exception is PulseRemoteException { ErrorCode: "INTERNAL_ERROR" }))
             return new(true, "matched-forward-failure-with-fault-overlap", fault, evidence);
         return new(false, "unrecognized-failure", fault, evidence);
     }
@@ -106,13 +127,24 @@ internal sealed class SoakFailurePolicy
         if (exception is OperationCanceledException cancelled && token.CanBeCanceled &&
             token.IsCancellationRequested && cancelled.CancellationToken == token) return "deadline-cancel";
         if (exception is PulseRemoteException { ErrorCode: "TIMEOUT" }) return "remote-timeout";
+        // A lease rejection is expected only when the same operation carried the
+        // exact framework code at both authenticated hops during a recorded fault.
+        if (forwarding && exception is PulseRemoteException { ErrorCode: "ACTOR_LEASE_FENCED" }) return "lease-fenced";
         if (exception is SocketException socket && IsConnectionFailure(socket.SocketErrorCode)) return "network";
-        // Plain I/O failures are trusted only at the instrumented B->C network await.
-        // Never allow IOException subclasses (including InvalidDataException), nor
-        // arbitrary inner exceptions which may describe protocol/programming errors.
-        if (forwarding && exception.GetType() == typeof(IOException) &&
-            (exception.InnerException is null || exception.InnerException is SocketException inner &&
-                IsConnectionFailure(inner.SocketErrorCode))) return "network";
+        // Only the instrumented B->C await can authorize I/O failures. The node
+        // reconnect/read paths wrap known failures; inspect at most three exact
+        // IOException wrappers, never subclasses or arbitrary inner exceptions.
+        if (forwarding && exception.GetType() == typeof(IOException))
+        {
+            if (exception.InnerException is null) return "network";
+            var inner = exception;
+            for (var depth = 0; depth < 3 && inner.GetType() == typeof(IOException) &&
+                inner.InnerException is not null; depth++)
+                inner = inner.InnerException;
+            if (inner.GetType() == typeof(TimeoutException)) return "timeout";
+            if (inner is SocketException wrappedSocket && IsConnectionFailure(wrappedSocket.SocketErrorCode))
+                return "network";
+        }
         return "unknown";
     }
 
