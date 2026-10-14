@@ -15,19 +15,10 @@ internal static class ClusterRpcSoak
         var audit = new ExecutionAudit(metrics);
         var payloadTail = new string('x', Math.Max(0, options.PayloadBytes - 17));
         long nextOperation = 0;
+        long warmupOperations = 0;
         var failures = new SoakFailurePolicy();
         var nodeStopped = false;
         var unfinished = new List<Task>();
-        async Task ObserveCompletionAsync(Task operation)
-        {
-            try { await operation.WaitAsync(options.RequestTimeout + TimeSpan.FromSeconds(1)).ConfigureAwait(false); }
-            catch { }
-            if (!operation.IsCompleted)
-            {
-                lock (unfinished) unfinished.Add(operation);
-                metrics.InvariantFailure("A cancelled underlying cluster Ask did not drain; quiescent checkpoints are withheld until it completes.");
-            }
-        }
         string Payload() => Interlocked.Increment(ref nextOperation).ToString("D16", CultureInfo.InvariantCulture) + ":" + payloadTail;
 
         try
@@ -55,6 +46,7 @@ internal static class ClusterRpcSoak
                 await topology.InvokeHealthyAsync(Payload(), timeout.Token).ConfigureAwait(false);
                 await topology.InvokeAsync(Payload(), timeout.Token).ConfigureAwait(false);
             }
+            warmupOperations = nextOperation;
             metrics.Event("topology", "3 in-process PulseServers; production MessageEngine/dispatcher/response queues, UseGameNodeProfile (32/shard, bounded queues/bytes) with explicit benchmark connection concurrency 32 (profile default 16); authenticated TCP links; shared in-memory CAS lease; local Gateway A ingress; custom stateless business probes validate claims and operation IDs, not generated Actor mailboxes; C alone passes through bounded TCP proxy.");
             metrics.CaptureCheckpoint("baseline", forceGc: true);
             metrics.CurrentPhase = "baseline";
@@ -89,7 +81,9 @@ internal static class ClusterRpcSoak
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
-                    await ObserveCompletionAsync(operation).ConfigureAwait(false);
+                    await ObserveShutdownCompletionAsync(operation, payload, healthy, traffic, phase,
+                        started, request.Token, metrics, unfinished,
+                        options.RequestTimeout + TimeSpan.FromSeconds(1)).ConfigureAwait(false);
                     return false;
                 }
                 catch (Exception exception)
@@ -101,7 +95,8 @@ internal static class ClusterRpcSoak
                         metrics.InvariantFailure("Cluster Ask remained pending beyond its caller deadline and watchdog.");
                         // Keep the one underlying operation observed. Do not generate
                         // unlimited replacement calls if cancellation is broken.
-                        await ObserveCompletionAsync(operation).ConfigureAwait(false);
+                        await ObserveCompletionAsync(operation, metrics, unfinished,
+                            options.RequestTimeout + TimeSpan.FromSeconds(1)).ConfigureAwait(false);
                         run.Cancel();
                     }
                     var operationId = long.Parse(payload.AsSpan(0, 16), CultureInfo.InvariantCulture);
@@ -194,14 +189,11 @@ internal static class ClusterRpcSoak
             catch (OperationCanceledException) when (run.IsCancellationRequested) { }
             finally
             {
-                await run.CancelAsync().ConfigureAwait(false);
-                proxy!.DisconnectAll();
-                proxy.SetDelay(TimeSpan.Zero);
-                proxy.SetBlackhole(false);
-                await Task.WhenAll(workers).WaitAsync(options.RequestTimeout + TimeSpan.FromSeconds(5), CancellationToken.None).ConfigureAwait(false);
+                await StopWorkersAsync(run, workers, proxy!, options.RequestTimeout + TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             }
             metrics.CurrentPhase = "drained";
             if (unfinished.All(task => task.IsCompleted)) metrics.CaptureCheckpoint("drained", forceGc: true);
+            metrics.RecordClusterOperationAccounting(nextOperation, warmupOperations);
             metrics.Event("cluster-audit", $"issued={nextOperation}; healthyEffects={audit.Healthy}; terminalEffects={audit.Terminal}; duplicates={audit.Duplicates}; proxyAccepted={proxy!.AcceptedConnections}; proxyBytes={proxy.ForwardedBytes}; boundedAuditSlots=1048576");
             metrics.Event("cluster-failure-diagnostics", $"forwardEvidenceCapacity={SoakFailurePolicy.EvidenceCapacity}; overwrittenOrLate={failures.OverwrittenEvidence}; expected failures require known types and fault-window overlap, not proven causation");
         }
@@ -218,6 +210,83 @@ internal static class ClusterRpcSoak
             }
             if (unfinished.All(task => task.IsCompleted)) metrics.CaptureCheckpoint("cleanup", forceGc: true);
             else metrics.InvariantFailure("Cluster resources still have unfinished calls after cleanup.");
+        }
+    }
+
+    internal static async Task ObserveShutdownCompletionAsync(
+        Task<string> operation, string payload, bool healthy, string traffic, string startPhase,
+        long startedTimestamp, CancellationToken requestToken, SoakMetrics metrics,
+        List<Task> unfinished, TimeSpan timeout)
+    {
+        var stopObservedTimestamp = Stopwatch.GetTimestamp();
+        var stopPhase = metrics.CurrentPhase;
+        try { await operation.WaitAsync(timeout).ConfigureAwait(false); }
+        catch { }
+
+        // The cancelled caller wait is not the underlying task's terminal state.
+        // Re-observe a completed task even if completion raced the bounded wait.
+        string state;
+        bool? payloadMatches = null;
+        Exception? failure = null;
+        if (!operation.IsCompleted)
+        {
+            state = "pending";
+            lock (unfinished) unfinished.Add(operation);
+        }
+        else
+        {
+            try
+            {
+                var response = await operation.ConfigureAwait(false);
+                state = "succeeded";
+                payloadMatches = response == payload + (healthy ? "|node-a>node-b" : "|node-a>node-b>node-c");
+            }
+            catch (Exception exception)
+            {
+                state = operation.IsCanceled ? "cancelled" : "faulted";
+                failure = exception;
+            }
+        }
+
+        var observedTimestamp = Stopwatch.GetTimestamp();
+        var operationId = long.Parse(payload.AsSpan(0, 16), CultureInfo.InvariantCulture);
+        metrics.RecordShutdownTerminal(operationId, traffic, startPhase, stopPhase, metrics.CurrentPhase,
+            startedTimestamp, stopObservedTimestamp, observedTimestamp, state, payloadMatches, failure, requestToken);
+        if (state == "pending")
+            metrics.InvariantFailure("A cancelled underlying cluster Ask did not drain; quiescent checkpoints are withheld until it completes.");
+        else if (state == "faulted")
+            metrics.InvariantFailure("An underlying cluster Ask faulted during global shutdown; see its independent shutdown terminal record.");
+        else if (payloadMatches == false)
+            metrics.InvariantFailure("A cluster reply observed during global shutdown did not match its unique operation or route.");
+    }
+
+    private static async Task ObserveCompletionAsync(
+        Task operation, SoakMetrics metrics, List<Task> unfinished, TimeSpan timeout)
+    {
+        try { await operation.WaitAsync(timeout).ConfigureAwait(false); }
+        catch { }
+        if (!operation.IsCompleted)
+        {
+            lock (unfinished) unfinished.Add(operation);
+            metrics.InvariantFailure("A cancelled underlying cluster Ask did not drain; quiescent checkpoints are withheld until it completes.");
+        }
+    }
+
+    internal static async Task StopWorkersAsync(
+        CancellationTokenSource run, Task[] workers, ClusterTcpFaultProxy proxy, TimeSpan timeout)
+    {
+        try
+        {
+            await run.CancelAsync().ConfigureAwait(false);
+            // CancelAfter may still be notifying callbacks when CancelAsync returns.
+            // Join the workers before teardown can turn cancellation into a network failure.
+            await Task.WhenAll(workers).WaitAsync(timeout, CancellationToken.None).ConfigureAwait(false);
+        }
+        finally
+        {
+            proxy.DisconnectAll();
+            proxy.SetDelay(TimeSpan.Zero);
+            proxy.SetBlackhole(false);
         }
     }
 

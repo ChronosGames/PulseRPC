@@ -51,6 +51,12 @@ internal sealed class SoakMetrics : IAsyncDisposable
     private long _suppressedUnexpectedFailureExamples;
     private long _overflowExpectedFailureAggregates;
     private long _overflowUnexpectedFailureAggregates;
+    private const int MaximumShutdownExamples = 64;
+    private readonly List<object> _shutdownExamples = new();
+    private long _shutdownSucceeded, _shutdownCancelled, _shutdownFaulted, _shutdownPending;
+    private long _suppressedShutdownExamples;
+    private long _shutdownMinimumOperationId = long.MaxValue, _shutdownMaximumOperationId;
+    private object? _clusterOperationAccounting;
 
     public SoakMetrics(string scenario, SoakOptions options)
     {
@@ -133,6 +139,89 @@ internal sealed class SoakMetrics : IAsyncDisposable
 
     public void Event(string name, string? detail = null)
         => Write(new { type = "event", utc = DateTimeOffset.UtcNow, elapsedSeconds = ElapsedSeconds, phase = CurrentPhase, name, detail });
+
+    public void RecordShutdownTerminal(long operationId, string traffic, string startPhase,
+        string stopPhase, string observedPhase, long startedTimestamp, long stopObservedTimestamp,
+        long observedTimestamp, string state, bool? payloadMatches, Exception? exception,
+        CancellationToken requestToken)
+    {
+        // Only the bounded global-stop path uses this group. It never changes the
+        // ordinary RPC histograms or their success/failure latency denominators.
+        lock (_outputGate)
+        {
+            switch (state)
+            {
+                case "succeeded": _shutdownSucceeded++; break;
+                case "cancelled": _shutdownCancelled++; break;
+                case "faulted": _shutdownFaulted++; break;
+                case "pending": _shutdownPending++; break;
+                default: throw new ArgumentOutOfRangeException(nameof(state));
+            }
+            _shutdownMinimumOperationId = Math.Min(_shutdownMinimumOperationId, operationId);
+            _shutdownMaximumOperationId = Math.Max(_shutdownMaximumOperationId, operationId);
+            if (_shutdownExamples.Count >= MaximumShutdownExamples)
+            {
+                _suppressedShutdownExamples++;
+                return;
+            }
+            var example = new
+            {
+                operationId, traffic, startPhase, stopPhase, observedPhase,
+                startedTimestamp, stopObservedTimestamp, observedTimestamp,
+                stopwatchFrequency = Stopwatch.Frequency, state, payloadMatches,
+                exceptionType = exception?.GetType().FullName,
+                errorCode = exception is PulseRemoteException remote ? Limit(remote.ErrorCode) : null,
+                socketErrorCode = exception is System.Net.Sockets.SocketException socket ? (int?)socket.SocketErrorCode : null,
+                objectName = exception is ObjectDisposedException disposed ? Limit(disposed.ObjectName) : null,
+                cancellation = exception is OperationCanceledException cancelled ? new
+                {
+                    exceptionTokenCanBeCanceled = cancelled.CancellationToken.CanBeCanceled,
+                    exceptionTokenIsCancellationRequested = cancelled.CancellationToken.IsCancellationRequested,
+                    requestTokenCanBeCanceled = requestToken.CanBeCanceled,
+                    requestTokenIsCancellationRequested = requestToken.IsCancellationRequested,
+                    exceptionTokenEqualsRequestToken = cancelled.CancellationToken == requestToken
+                } : null
+            };
+            _shutdownExamples.Add(example);
+            Write(new { type = "shutdown-terminal", example });
+        }
+    }
+
+    public void RecordClusterOperationAccounting(long issued, long warmupOperations)
+    {
+        // Call only after workers drain; reuse existing counters instead of adding
+        // another shared atomic operation to every successful RPC.
+        var recordedOutcomes = _groups.Values.Sum(counters => counters.Sum(counter => Interlocked.Read(ref counter.Count)));
+        lock (_outputGate)
+        {
+            var shutdownObserved = _shutdownSucceeded + _shutdownCancelled + _shutdownFaulted + _shutdownPending;
+            var accounted = warmupOperations + recordedOutcomes + shutdownObserved;
+            var valid = issued == accounted;
+            _clusterOperationAccounting = new
+            {
+                issued, warmupOperations, recordedOutcomes, shutdownObserved, accounted,
+                unaccounted = issued - accounted, valid,
+                interpretation = "Recorded outcomes include recovery probes. Shutdown observations are separate; pending is not a completed terminal and fails the run. This equation accounts issued operations, not business-effect exactly-once semantics."
+            };
+            Write(new { type = "cluster-operation-accounting", accounting = _clusterOperationAccounting });
+            if (!valid) InvariantFailure("Cluster issued operations do not equal warmup, recorded RPC outcomes and independent shutdown observations.");
+        }
+    }
+
+    private object SnapshotShutdownTerminals()
+    {
+        var total = _shutdownSucceeded + _shutdownCancelled + _shutdownFaulted + _shutdownPending;
+        return new
+        {
+            total, succeeded = _shutdownSucceeded, cancelled = _shutdownCancelled,
+            faulted = _shutdownFaulted, pending = _shutdownPending,
+            exampleLimit = MaximumShutdownExamples, suppressedExamples = _suppressedShutdownExamples,
+            minimumOperationId = total == 0 ? (long?)null : _shutdownMinimumOperationId,
+            maximumOperationId = total == 0 ? (long?)null : _shutdownMaximumOperationId,
+            examples = _shutdownExamples,
+            interpretation = "Underlying Task state observed after the global-stop caller wait; timestamps are observation times, not exact Task completion times. Faults, pending work and invalid successful payloads fail independently of ordinary business histograms. Examples retain no payload, exception object, message or stack."
+        };
+    }
 
     public void RecordFailure(string traffic, string startPhase, string endPhase,
         long startedTimestamp, long endedTimestamp, long operationId, Exception exception,
@@ -378,6 +467,8 @@ internal sealed class SoakMetrics : IAsyncDisposable
                 options = _options, hasFailures = HasFailures,
                 unexpectedFailures = UnexpectedFailureCount, dataMismatches = DataMismatchCount,
                 invariantFailures = InvariantFailureCount, traffic = SnapshotTraffic(window: false),
+                shutdownTerminals = SnapshotShutdownTerminals(),
+                clusterOperationAccounting = _clusterOperationAccounting,
                 failureExamples = _failureExamples,
                 failureExampleLimitPerOutcome = MaximumFailureExamplesPerOutcome,
                 suppressedExpectedFailureExamples = _suppressedExpectedFailureExamples,
