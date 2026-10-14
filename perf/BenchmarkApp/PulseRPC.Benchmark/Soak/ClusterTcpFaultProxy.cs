@@ -11,6 +11,7 @@ public sealed class ClusterTcpFaultProxy : IAsyncDisposable
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
     private readonly ConcurrentDictionary<long, Connection> _connections = new();
+    private readonly Func<TcpListener, CancellationToken, ValueTask<TcpClient>> _accept;
     private readonly Task _acceptLoop;
     private TaskCompletionSource? _blackhole;
     private int _delayMilliseconds;
@@ -18,9 +19,14 @@ public sealed class ClusterTcpFaultProxy : IAsyncDisposable
     private long _accepted;
     private long _forwardedBytes;
 
-    public ClusterTcpFaultProxy(int targetPort)
+    public ClusterTcpFaultProxy(int targetPort) : this(targetPort, null)
+    {
+    }
+
+    internal ClusterTcpFaultProxy(int targetPort, Func<TcpListener, CancellationToken, ValueTask<TcpClient>>? accept)
     {
         _targetPort = targetPort;
+        _accept = accept ?? ((listener, token) => listener.AcceptTcpClientAsync(token));
         _listener.Start(64);
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
         _acceptLoop = AcceptAsync();
@@ -54,7 +60,16 @@ public sealed class ClusterTcpFaultProxy : IAsyncDisposable
         {
             while (!_stop.IsCancellationRequested)
             {
-                var incoming = await _listener.AcceptTcpClientAsync(_stop.Token).ConfigureAwait(false);
+                TcpClient incoming;
+                try
+                {
+                    incoming = await _accept(_listener, _stop.Token).ConfigureAwait(false);
+                }
+                catch (SocketException exception) when (!_stop.IsCancellationRequested &&
+                    exception.SocketErrorCode is SocketError.ConnectionReset or SocketError.ConnectionAborted)
+                {
+                    continue;
+                }
                 if (_connections.Count >= 64) { incoming.Dispose(); continue; }
                 incoming.NoDelay = true;
                 var id = Interlocked.Increment(ref _nextConnection);

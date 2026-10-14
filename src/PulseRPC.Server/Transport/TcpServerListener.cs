@@ -232,6 +232,7 @@ public class TcpServerTransport : TcpTransport, IServerTransport
 public class TcpServerListener : IServerListener
 {
     private readonly TcpListener _listener;
+    private readonly Func<TcpListener, CancellationToken, ValueTask<TcpClient>> _accept;
     private readonly TcpTransportOptions _options;
     private readonly ILogger _logger;
     private readonly CancellationTokenSource _cts = new CancellationTokenSource();
@@ -252,11 +253,18 @@ public class TcpServerListener : IServerListener
     }
 
     internal TcpServerListener(int port, TcpTransportOptions? options, ILogger? logger, IPAddress listenAddress)
+        : this(port, options, logger, listenAddress, null)
+    {
+    }
+
+    internal TcpServerListener(int port, TcpTransportOptions? options, ILogger? logger, IPAddress listenAddress,
+        Func<TcpListener, CancellationToken, ValueTask<TcpClient>>? accept)
     {
         _port = port;
         _options = options ?? new TcpTransportOptions();
         _logger = logger ?? NullLogger.Instance;
         _listener = new TcpListener(listenAddress ?? throw new ArgumentNullException(nameof(listenAddress)), port);
+        _accept = accept ?? ((listener, token) => listener.AcceptTcpClientAsync(token));
     }
 
     /// <summary>
@@ -329,7 +337,17 @@ public class TcpServerListener : IServerListener
             while (!cancellationToken.IsCancellationRequested)
             {
                 // 接受新连接
-                var tcpClient = await _listener.AcceptTcpClientAsync(cancellationToken);
+                TcpClient tcpClient;
+                try
+                {
+                    tcpClient = await _accept(_listener, cancellationToken);
+                }
+                catch (SocketException exception) when (!cancellationToken.IsCancellationRequested &&
+                    exception.SocketErrorCode is SocketError.ConnectionReset or SocketError.ConnectionAborted)
+                {
+                    // 尚未接受的客户端中止连接，不应终止整个监听循环。
+                    continue;
+                }
 
                 // 设置TCP选项
                 tcpClient.NoDelay = _options.NoDelay;
