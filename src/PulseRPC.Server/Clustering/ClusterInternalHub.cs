@@ -691,7 +691,7 @@ public sealed class ClusterInternalHub : IClusterInternalHub
             !string.Equals(placement.Value.NodeId, _localNodeId, StringComparison.Ordinal) ||
             !string.Equals(placement.Value.LeaseId, invocation.LeaseId, StringComparison.Ordinal))
         {
-            throw new InvalidOperationException(
+            throw new ActorLeaseFencingException(
                 $"Actor lease fencing rejected '{invocation.Hub}:{invocation.Key}' for local node '{_localNodeId}'.");
         }
 

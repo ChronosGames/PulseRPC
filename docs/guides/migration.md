@@ -124,6 +124,14 @@ services.AddPulseServer(options =>
 - 显式设置 `TcpNodeTransportOptions.SecurityMode`。生产选择 `ExternalMutualTls` 前必须先让节点端口实际处于 mTLS 保护层之后；本机测试才可使用 `InsecureDevelopment`。
 - wire v2 的 Send 现在等待远端执行 ACK。容量规划应重新测量延迟/吞吐；跨进程 exactly-once 仍需持久 inbox 或业务幂等，不能只依赖进程内去重窗口。
 
+### 节点 RPC 的远端错误
+
+节点调用收到合法 `ErrorResponse` 时现在抛出 `PulseRemoteException`，不再把远端失败包装为 `InvalidOperationException`。原先捕获后者的代码应改为捕获 `PulseRemoteException`，读取 `ErrorCode`、`Message` 和可空的 `ErrorDetails`；不要从消息文本推断错误类型。未知错误码会保留，协议帧格式不变。远端 `TIMEOUT` 仍属于远端执行失败，不是本地网络超时，也不会触发结果不明请求的自动重投。
+
+节点解码器保留收到的原始详情。中间节点转发该异常时保留错误码和消息；默认 `IncludeStackTrace=false` 会把不透明的远端详情置空，避免将其中的堆栈或敏感文本继续公开。启用该内部设置时原样转发详情，不追加中间节点堆栈。业务需要对外公开的错误信息应放入经过检查的错误码和消息中，不应依赖详情始终存在。
+
+执行节点在业务反序列化与调用前拒绝失效的 Actor 租约时，错误码为 `ACTOR_LEASE_FENCED`。它覆盖租约缺失或过期、迁移保留、属主或租约代次不匹配；具体原因不通过此错误码公开。调用方应读取 `PulseRemoteException.ErrorCode`，而非匹配 `INVALID_OPERATION` 或消息文本。该拒绝保留原有租约校验，不触发自动重投或节点健康降级。
+
 ## 相关文档
 
 - [RPC 模型](../concepts/rpc-model.md)

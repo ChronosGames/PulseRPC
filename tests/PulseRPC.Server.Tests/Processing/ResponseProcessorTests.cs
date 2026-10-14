@@ -26,6 +26,64 @@ namespace PulseRPC.Server.Tests.Processing;
 
 public class ResponseProcessorTests
 {
+    [Theory]
+    [InlineData("TIMEOUT", "original type", false)]
+    [InlineData("TIMEOUT", "original type\noriginal stack", true)]
+    [InlineData("SERVER_BUSY", null, false)]
+    [InlineData("UNAUTHORIZED", "original denial", true)]
+    [InlineData("GAME_CUSTOM_FAILURE", "opaque details", false)]
+    [InlineData("GAME_CUSTOM_FAILURE", "sensitive origin detail\norigin stack", false)]
+    [InlineData("FUTURE_CODE", null, true)]
+    public async Task RemoteError_MustPreserveCodeAndRespectDetailDisclosureWhenForwarded(string code, string? details, bool includeStackTrace)
+    {
+        var original = new PulseRemoteException("original message", code, details);
+        // Give the forwarding exception its own stack, which must not replace or append
+        // to details already supplied by the origin, even when local stacks are enabled.
+        try { throw original; }
+        catch (PulseRemoteException) { }
+        var error = await ProcessErrorAsync(original, includeStackTrace);
+        Assert.Equal(code, error.ErrorCode);
+        Assert.Equal(original.Message, error.ErrorMessage);
+        Assert.Equal(includeStackTrace ? details : null, error.ErrorDetails);
+    }
+
+    [Theory]
+    [InlineData("TIMEOUT")]
+    [InlineData("UNAUTHORIZED")]
+    [InlineData("INVALID_OPERATION")]
+    public async Task RemoteErrorChange_MustNotAlterLocalExceptionMapping(string code)
+    {
+        Exception local = code switch
+        {
+            "TIMEOUT" => new TimeoutException("local failure"),
+            "UNAUTHORIZED" => new UnauthorizedAccessException("local failure"),
+            _ => new InvalidOperationException("local failure")
+        };
+        var error = await ProcessErrorAsync(local, includeStackTrace: false);
+        Assert.Equal(code, error.ErrorCode);
+        Assert.Equal(local.GetType().FullName, error.ErrorDetails);
+    }
+
+    private static async Task<ErrorResponse> ProcessErrorAsync(Exception exception, bool includeStackTrace)
+    {
+        using var manager = new ServerChannelManager(NullLogger<ServerChannelManager>.Instance);
+        var transport = new MockServerTransport("error-forwarding");
+        manager.AddChannel(transport);
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { IncludeStackTrace = includeStackTrace },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(), routingTable: new TestRoutingTable());
+        await processor.StartAsync();
+        var requestId = Guid.NewGuid();
+        await processor.ProcessMessageResultAsync(new MessageProcessedEventArgs(
+            new ServiceCallContext(transport.Id, requestId, "Test", "Call", 0, null, MessageType.Request,
+                DateTime.UtcNow, 0, MessageFlags.None), null, TimeSpan.Zero, 0, false, exception));
+        await SpinUntilAsync(() => transport.SentFrames.Count == 1);
+        Assert.True(MessagePacket.TryReadFrom(transport.SentFrames[0], out var packet));
+        Assert.Equal(requestId, packet.Header.MessageId);
+        Assert.Equal(MessageType.Error, packet.Header.Type);
+        return MemoryPackSerializer.Deserialize<ErrorResponse>(packet.Payload)!;
+    }
+
     [Fact]
     public void SuccessfulSynchronousResponse_MustStayWithinAllocationBudget()
     {

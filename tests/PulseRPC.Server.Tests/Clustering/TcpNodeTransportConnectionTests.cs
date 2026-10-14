@@ -4,8 +4,11 @@ using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using FluentAssertions;
+using MemoryPack;
 using Microsoft.Extensions.Logging.Abstractions;
 using PulseRPC.Benchmark.Clustering;
+using PulseRPC.Clustering;
+using PulseRPC.Messaging;
 using PulseRPC.Server.Clustering;
 using PulseRPC.Shared;
 using PulseRPC.Shared.Tcp;
@@ -15,6 +18,87 @@ namespace PulseRPC.Server.Tests.Clustering;
 
 public sealed class TcpNodeTransportConnectionTests
 {
+    [Theory]
+    [InlineData("TIMEOUT", "origin type\norigin stack")]
+    [InlineData("GAME_CUSTOM_FAILURE", "opaque details")]
+    [InlineData("FUTURE_CODE", null)]
+    public async Task AskFrameAsync_RemoteErrorMustRetainReceivedCodeMessageAndDetails(string code, string? details)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var endpoint = (IPEndPoint)listener.LocalEndpoint;
+        using var client = CreateClient(TimeSpan.FromSeconds(3));
+        using var connection = new TcpNodeTransportConnection(client, TimeSpan.FromSeconds(3), 1, NullLogger.Instance);
+        var connect = client.ConnectAsync(endpoint.Address.ToString(), endpoint.Port, CancellationToken.None);
+        using var accepted = await listener.AcceptTcpClientAsync();
+        using var stream = accepted.GetStream();
+        await CompleteServerHandshakeAsync(stream);
+        await connect;
+
+        var request = NodeWireProtocol.BuildFrame(MessageType.Request, "Test", 1, ReadOnlyMemory<byte>.Empty, MessageFlags.RequireResponse);
+        var pending = connection.AskFrameAsync(request, CancellationToken.None).AsTask();
+        var sent = await ReadWirePayloadAsync(stream).WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.True(MessagePacket.TryReadFrom(sent, out var packet));
+        var response = new MessageHeader(MessageType.Error, "Test", "Call") { MessageId = packet.Header.MessageId };
+        const string message = "Original remote error; no prefix or error-code guessing.";
+        var payload = MemoryPackSerializer.Serialize(ErrorResponse.Create(code, message, details));
+        await WriteFrameAsync(stream, EnvelopeRelay.WriteFrame(ReadOnlyEnvelopeHeader.FromHeader(response), payload));
+
+        var failure = await Record.ExceptionAsync(() => pending);
+        var remote = Assert.IsType<PulseRemoteException>(failure);
+        Assert.Equal(code, remote.ErrorCode);
+        Assert.Equal(message, remote.Message);
+        Assert.Equal(details, remote.ErrorDetails);
+        await connection.CloseAsync().WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AskFrameAsync_MalformedRemoteErrorRemainsProtocolFailure_AndConnectionCanBeReused(bool nullPayload)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var endpoint = (IPEndPoint)listener.LocalEndpoint;
+        using var client = CreateClient(TimeSpan.FromSeconds(3));
+        using var connection = new TcpNodeTransportConnection(client, TimeSpan.FromSeconds(3), 1, NullLogger.Instance);
+        var connect = client.ConnectAsync(endpoint.Address.ToString(), endpoint.Port, CancellationToken.None);
+        using var accepted = await listener.AcceptTcpClientAsync();
+        using var stream = accepted.GetStream();
+        await CompleteServerHandshakeAsync(stream);
+        await connect;
+
+        var request = NodeWireProtocol.BuildFrame(MessageType.Request, "Test", 1, ReadOnlyMemory<byte>.Empty, MessageFlags.RequireResponse);
+        var pending = connection.AskFrameAsync(request, CancellationToken.None).AsTask();
+        var sent = await ReadWirePayloadAsync(stream).WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.True(MessagePacket.TryReadFrom(sent, out var packet));
+        var messageId = packet.Header.MessageId;
+        var invalidPayload = nullPayload ? MemoryPackSerializer.Serialize<ErrorResponse?>(null) : new byte[] { 4 };
+        var response = new MessageHeader(MessageType.Error, "Test", "Call") { MessageId = messageId };
+        await WriteFrameAsync(stream, EnvelopeRelay.WriteFrame(ReadOnlyEnvelopeHeader.FromHeader(response), invalidPayload));
+
+        var failure = await Record.ExceptionAsync(() => pending);
+        Assert.IsType<InvalidOperationException>(failure);
+        Assert.IsNotType<PulseRemoteException>(failure);
+        if (!nullPayload) Assert.NotNull(failure!.InnerException);
+
+        var next = connection.AskFrameAsync(request, CancellationToken.None).AsTask();
+        await ReadWirePayloadAsync(stream).WaitAsync(TimeSpan.FromSeconds(3));
+        var success = new MessageHeader(MessageType.Response, "Test", "Call") { MessageId = messageId };
+        await WriteFrameAsync(stream, EnvelopeRelay.WriteFrame(ReadOnlyEnvelopeHeader.FromHeader(success), new byte[] { 42 }));
+        Assert.Equal(new byte[] { 42 }, (await next.WaitAsync(TimeSpan.FromSeconds(3))).ToArray());
+        await connection.CloseAsync().WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    private static async Task<byte[]> ReadWirePayloadAsync(NetworkStream stream)
+    {
+        var header = new byte[FrameHeader.Size];
+        await ReadExactlyAsync(stream, header);
+        var payload = new byte[BinaryPrimitives.ReadInt32LittleEndian(header.AsSpan(2, 4))];
+        await ReadExactlyAsync(stream, payload);
+        return payload;
+    }
+
     [Fact]
     public async Task ConnectAsync_InternalHandshakeDeadline_MustSurfaceTimeoutException()
     {

@@ -672,9 +672,10 @@ internal sealed class TcpNodeTransportConnection : IDisposable
         {
             try
             {
-                var error = MemoryPackSerializer.Deserialize<ErrorResponse>(payload.Span);
-                completion.TrySetException(new InvalidOperationException(
-                    $"远端节点调用失败 [{error?.ErrorCode ?? "REMOTE_ERROR"}]: {error?.ErrorMessage ?? "未知错误"}"));
+                var error = MemoryPackSerializer.Deserialize<ErrorResponse>(payload.Span)
+                    ?? throw new InvalidDataException("远端节点返回了空错误响应。");
+                completion.TrySetException(new PulseRemoteException(
+                    error.ErrorMessage, error.ErrorCode, error.ErrorDetails));
             }
             catch (Exception ex)
             {

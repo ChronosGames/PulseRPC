@@ -3,22 +3,23 @@ using System;
 namespace PulseRPC;
 
 /// <summary>
-/// 客户端→服务端正向 RPC（Request/Response）失败异常。
+/// 客户端或集群节点收到远端 RPC 错误响应时抛出的异常。
 /// </summary>
 /// <remarks>
-/// 当服务端 Hub 方法执行抛出异常时，服务端以 <see cref="PulseRPC.Messaging.MessageType.Error"/>
-/// 回传 <see cref="PulseRPC.Messaging.ErrorResponse"/>；客户端据此在等待中的调用上抛出本异常，
-/// 而不是让调用方一直等到 <see cref="TimeoutException"/>（见 §11 回归发现）。
+/// 远端以 <see cref="PulseRPC.Messaging.MessageType.Error"/> 回传
+/// <see cref="PulseRPC.Messaging.ErrorResponse"/> 后，调用端保留收到的错误代码、消息和详情。
+/// 此异常表示已收到远端失败响应，不等同于本地连接超时或网络断开。
 /// </remarks>
 public sealed class PulseRemoteException : Exception
 {
     /// <summary>
-    /// 服务端回传的错误代码（通常为异常类型名或自定义错误码）。
+    /// 远端回传的错误代码（框架错误码或自定义错误码）。
     /// </summary>
     public string? ErrorCode { get; }
 
     /// <summary>
-    /// 服务端回传的错误详情（异常的完整类型名，可能附带堆栈信息，取决于服务端配置）。
+    /// 远端回传的错误详情，可能为异常类型、堆栈或自定义文本。
+    /// 中间节点未启用详细错误时会清除转发的详情，因此该值可以为空。
     /// </summary>
     public string? ErrorDetails { get; }
 

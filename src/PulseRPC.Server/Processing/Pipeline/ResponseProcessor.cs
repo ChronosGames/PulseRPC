@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using PulseRPC.Messaging;
 using PulseRPC.Serialization;
+using PulseRPC.Server.Clustering;
 using PulseRPC.Server.Processing.Engine;
 using PulseRPC.Server.Transport;
 using PulseRPC.Diagnostics;
@@ -748,10 +749,20 @@ internal sealed class ResponseProcessor : IResponseProcessor
     /// </remarks>
     private ReadOnlyMemory<byte> SerializeErrorResponse(Exception exception, ArrayBufferWriter<byte> buffer)
     {
-        var errorDetails = exception.GetType().FullName;
-        if (_options.IncludeStackTrace && !string.IsNullOrEmpty(exception.StackTrace))
+        string? errorDetails;
+        if (exception is PulseRemoteException remote)
         {
-            errorDetails = $"{errorDetails}\n{exception.StackTrace}";
+            // Remote details are opaque and may already contain a stack or sensitive data.
+            // Do not forward them through a boundary that disables detailed errors.
+            errorDetails = _options.IncludeStackTrace ? remote.ErrorDetails : null;
+        }
+        else
+        {
+            errorDetails = exception.GetType().FullName;
+            if (_options.IncludeStackTrace && !string.IsNullOrEmpty(exception.StackTrace))
+            {
+                errorDetails = $"{errorDetails}\n{exception.StackTrace}";
+            }
         }
 
         var errorResponse = PulseRPC.Messaging.ErrorResponse.Create(
@@ -782,6 +793,8 @@ internal sealed class ResponseProcessor : IResponseProcessor
      {
          return exception switch
          {
+             PulseRemoteException remote => remote.ErrorCode ?? "REMOTE_ERROR",
+             ActorLeaseFencingException => "ACTOR_LEASE_FENCED",
              RpcAdmissionException => "SERVER_BUSY",
              ArgumentNullException => "NULL_ARGUMENT",
              ArgumentException => "INVALID_ARGUMENT",
