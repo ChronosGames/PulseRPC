@@ -132,6 +132,12 @@ services.AddPulseServer(options =>
 
 执行节点在业务反序列化与调用前拒绝失效的 Actor 租约时，错误码为 `ACTOR_LEASE_FENCED`。它覆盖租约缺失或过期、迁移保留、属主或租约代次不匹配；具体原因不通过此错误码公开。调用方应读取 `PulseRemoteException.ErrorCode`，而非匹配 `INVALID_OPERATION` 或消息文本。该拒绝保留原有租约校验，不触发自动重投或节点健康降级。
 
+内置 TCP 传输的内部连接代次被关闭时，以 `IOException` 报告网络失败，并保留已记录的原始关闭原因。已释放的顶层 `TcpNodeTransport` 仍报告 `ObjectDisposedException`。连接关闭后只有后续显式调用可以建立新连接，已发送但缺少响应的请求不会自动重放。
+
+### 集群调用的取消来源
+
+集群 Ask、AtMostOnce Send 与内置 TCP 节点调用的期限转换边界，在自身创建的链接令牌被调用方取消时，会将 `OperationCanceledException.CancellationToken` 恢复为该边界收到的调用方令牌，并把原异常保留在 `InnerException`。只有异常携带本层拥有的链接令牌，且调用方令牌已取消时才做这一转换；这些边界不会仅因调用方或期限恰好已取消，就改写陌生令牌的取消和其他异常。自身期限触发的取消仍报告 `TimeoutException`。该调整不改变取消时机、请求重投或已经发送到远端的业务效果；缺少应答仍不能证明远端没有执行。
+
 ## 相关文档
 
 - [RPC 模型](../concepts/rpc-model.md)

@@ -132,7 +132,15 @@ public sealed class TcpNodeTransport : IVersionedNodeTransport, IDisposable, IAs
             cancellationToken,
             _lifetimeToken);
         var effectiveToken = linkedCts.Token;
-        await state.Gate.WaitAsync(effectiveToken).ConfigureAwait(false);
+        try
+        {
+            await state.Gate.WaitAsync(effectiveToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex)
+            when (ex.CancellationToken == effectiveToken && cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(ex.Message, ex, cancellationToken);
+        }
         try
         {
             ThrowIfDisposed();
@@ -179,6 +187,11 @@ public sealed class TcpNodeTransport : IVersionedNodeTransport, IDisposable, IAs
                 state.NextConnectAttemptUtcTicks = DateTime.UtcNow.Add(_options.ReconnectBackoff).Ticks;
                 throw;
             }
+        }
+        catch (OperationCanceledException ex)
+            when (ex.CancellationToken == effectiveToken && cancellationToken.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(ex.Message, ex, cancellationToken);
         }
         finally
         {

@@ -174,9 +174,13 @@ public sealed class ClusterPulseRouter : IPulseRouter, IDisposable
             await SendCoreAsync(address, protocolId, body, delivery, linked.Token, messageId)
                 .AsTask().WaitAsync(linked.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException ex) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (ex.CancellationToken == linked.Token)
         {
-            throw new TimeoutException($"Cluster call exceeded its total timeout of {_callTimeout}.", ex);
+            if (cancellationToken.IsCancellationRequested)
+                throw new OperationCanceledException(ex.Message, ex, cancellationToken);
+            if (deadline.IsCancellationRequested)
+                throw new TimeoutException($"Cluster call exceeded its total timeout of {_callTimeout}.", ex);
+            throw;
         }
     }
 
@@ -298,9 +302,13 @@ public sealed class ClusterPulseRouter : IPulseRouter, IDisposable
             return await AskCoreAsync(address, protocolId, body, linked.Token)
                 .AsTask().WaitAsync(linked.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException ex) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (ex.CancellationToken == linked.Token)
         {
-            throw new TimeoutException($"Cluster call exceeded its total timeout of {_callTimeout}.", ex);
+            if (cancellationToken.IsCancellationRequested)
+                throw new OperationCanceledException(ex.Message, ex, cancellationToken);
+            if (deadline.IsCancellationRequested)
+                throw new TimeoutException($"Cluster call exceeded its total timeout of {_callTimeout}.", ex);
+            throw;
         }
     }
 
