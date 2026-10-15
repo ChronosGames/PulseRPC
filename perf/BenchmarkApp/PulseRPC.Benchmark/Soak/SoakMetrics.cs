@@ -169,6 +169,9 @@ internal sealed class SoakMetrics : IAsyncDisposable
         string StartPhase, long? StartPhaseGeneration, string EndPhase, long? EndPhaseGeneration,
         long? OperationId, SoakFailurePolicy? Failures);
 
+    private sealed record SlowMaximum(string Traffic, string Phase, Completion Completion,
+        SoakOutcome Outcome, long ElapsedUs, bool TimedOut, SoakFaultWindow? Fault);
+
     private void RecordCompletion(string traffic, string phase, Completion completion, SoakOutcome outcome,
         long sentBytes, long receivedBytes, bool timedOut)
     {
@@ -189,7 +192,10 @@ internal sealed class SoakMetrics : IAsyncDisposable
         if (outcome == SoakOutcome.UnexpectedFailure) Interlocked.Increment(ref _unexpectedFailures);
         if (outcome == SoakOutcome.DataMismatch) Interlocked.Increment(ref _dataMismatches);
         if (elapsedUs >= SlowRequestThresholdMicroseconds)
+        {
+            counters[(int)outcome].RecordSlowMaximum(traffic, phase, completion, outcome, elapsedUs, timedOut);
             RecordSlowSample(traffic, phase, outcome, elapsedUs, timedOut, completion);
+        }
     }
 
     private void RecordSlowSample(string traffic, string phase, SoakOutcome outcome, long elapsedUs, bool timedOut,
@@ -327,6 +333,10 @@ internal sealed class SoakMetrics : IAsyncDisposable
         var outcome = decision.Expected ? SoakOutcome.ExpectedFailure : SoakOutcome.UnexpectedFailure;
         var elapsedUs = Math.Max(0, (long)(Stopwatch.GetElapsedTime(startedTimestamp, endedTimestamp).TotalMilliseconds * 1000));
         counters[(int)outcome].Record(elapsedUs, sentBytes, 0, exception is TimeoutException or OperationCanceledException);
+        if (elapsedUs >= SlowRequestThresholdMicroseconds)
+            counters[(int)outcome].RecordSlowMaximum(traffic, startPhase,
+                new(startedTimestamp, endedTimestamp, startPhase, null, endPhase, null, operationId, null),
+                outcome, elapsedUs, exception is TimeoutException or OperationCanceledException, decision.Fault);
         if (!decision.Expected) Interlocked.Increment(ref _unexpectedFailures);
         lock (_outputGate)
         {
@@ -547,6 +557,17 @@ internal sealed class SoakMetrics : IAsyncDisposable
         lock (_outputGate)
         {
             var firstGcCheckpoint = _checkpoints.FirstOrDefault(checkpoint => checkpoint.ForcedGc);
+            var maximumSlowSamples = 0;
+            foreach (var counters in _groups.Values)
+            {
+                foreach (var counter in counters)
+                {
+                    if (counter.MaximumSlowRequest is not { } maximum) continue;
+                    WriteSlowRequest("slow-request-maximum", maximum.Traffic, maximum.Phase,
+                        maximum.Outcome, maximum.ElapsedUs, maximum.TimedOut, maximum.Completion, maximum.Fault);
+                    maximumSlowSamples++;
+                }
+            }
             var report = new
             {
                 scenario = _scenario, utc = DateTimeOffset.UtcNow, elapsedSeconds = ElapsedSeconds,
@@ -584,6 +605,11 @@ internal sealed class SoakMetrics : IAsyncDisposable
                     written = Math.Min(Volatile.Read(ref _slowSamples), MaximumSlowSamples),
                     suppressed = Interlocked.Read(ref _suppressedSlowSamples),
                     perPhaseLimit = MaximumSlowSamplesPerPhase,
+                },
+                slowRequestMaximums = new
+                {
+                    written = maximumSlowSamples, limit = MaximumGroups * 4,
+                    interpretation = "One maximum slow completion per existing traffic/phase/outcome counter, independent of immediate sample budgets; overflow traffic shares the existing overflow counters. Equal maxima retain one winner. Emitted at completion as slow-request-maximum, with the original request boundaries and fault snapshot; this is not a complete tail trace."
                 },
                 interpretation = "Deltas compare explicitly named lifecycle checkpoints; warm topology and disposed topology are different baselines. Tail low points are observations, not a leak verdict. Histograms and metric groups are bounded; per-window counters may straddle a sampling boundary under concurrent writes. Record and RecordClusterCompletion retain outcomes spanning phase boundaries in transition, including a return to the same phase name. Cluster RecordFailure retains start-phase classification with separate fault-overlap evidence."
             };
@@ -688,6 +714,27 @@ internal sealed class SoakMetrics : IAsyncDisposable
         public long Count;
         private long _sentBytes, _receivedBytes, _timeouts, _maxUs;
         private long _windowSentBytes, _windowReceivedBytes, _windowTimeouts, _windowMaxUs;
+        private SlowMaximum? _slowMaximum;
+
+        public SlowMaximum? MaximumSlowRequest => Volatile.Read(ref _slowMaximum);
+
+        public void RecordSlowMaximum(string traffic, string phase, Completion completion, SoakOutcome outcome,
+            long elapsedUs, bool timedOut, SoakFaultWindow? fault = null)
+        {
+            if (MaximumSlowRequest is { } previous && previous.ElapsedUs >= elapsedUs) return;
+            // Only a new slow maximum locks/allocates. Publish all boundaries together;
+            // a delayed smaller contender must never overwrite the winning request.
+            lock (this)
+            {
+                if (_slowMaximum is { } current && current.ElapsedUs >= elapsedUs) return;
+                fault ??= completion.Failures?.FindOverlappingFault(completion.StartedTimestamp, completion.EndedTimestamp);
+                if (fault is { } window && (window.EndedTimestamp <= window.StartedTimestamp ||
+                    completion.EndedTimestamp <= window.StartedTimestamp || completion.StartedTimestamp >= window.EndedTimestamp))
+                    fault = null;
+                Volatile.Write(ref _slowMaximum, new(traffic, phase, completion with { Failures = null },
+                    outcome, elapsedUs, timedOut, fault));
+            }
+        }
 
         public void Record(long elapsedUs, long sentBytes, long receivedBytes, bool timedOut)
         {
