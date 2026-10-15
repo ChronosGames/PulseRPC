@@ -69,8 +69,7 @@ internal static class ClusterRpcSoak
                     // This guard observes a broken caller deadline without allowing a
                     // stuck request to silently reduce the configured concurrency.
                     var response = await operation.WaitAsync(options.RequestTimeout + TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
-                    var expected = payload + (healthy ? "|node-a>node-b" : "|node-a>node-b>node-c");
-                    if (response != expected)
+                    if (!ResponseMatches(response, payload, healthy))
                     {
                         metrics.Record(traffic, phase, started, SoakOutcome.DataMismatch, payload.Length, response.Length);
                         metrics.InvariantFailure("Cluster response payload or execution route did not match the unique operation.");
@@ -213,6 +212,14 @@ internal static class ClusterRpcSoak
         }
     }
 
+    internal static bool ResponseMatches(string? response, string payload, bool healthy)
+    {
+        var suffix = healthy ? "|node-a>node-b" : "|node-a>node-b>node-c";
+        return response is not null && response.Length == payload.Length + suffix.Length &&
+            response.AsSpan(0, payload.Length).SequenceEqual(payload) &&
+            response.AsSpan(payload.Length).SequenceEqual(suffix);
+    }
+
     internal static async Task ObserveShutdownCompletionAsync(
         Task<string> operation, string payload, bool healthy, string traffic, string startPhase,
         long startedTimestamp, CancellationToken requestToken, SoakMetrics metrics,
@@ -239,7 +246,7 @@ internal static class ClusterRpcSoak
             {
                 var response = await operation.ConfigureAwait(false);
                 state = "succeeded";
-                payloadMatches = response == payload + (healthy ? "|node-a>node-b" : "|node-a>node-b>node-c");
+                payloadMatches = ResponseMatches(response, payload, healthy);
             }
             catch (Exception exception)
             {

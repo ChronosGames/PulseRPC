@@ -777,8 +777,16 @@ internal sealed class ThreeHopResponseSerializerRegistry : IResponseSerializerRe
         ushort protocolId,
         [NotNullWhen(true)] out IResponseSerializer? serializer)
     {
-        serializer = _serializers.FirstOrDefault(candidate => candidate.ProtocolId == protocolId);
-        return serializer is not null;
+        foreach (var candidate in _serializers)
+        {
+            if (candidate.ProtocolId == protocolId)
+            {
+                serializer = candidate;
+                return true;
+            }
+        }
+        serializer = null;
+        return false;
     }
 
     public ReadOnlySpan<IResponseSerializer> EnumerateSerializers() => _serializers;
