@@ -31,6 +31,8 @@ public abstract class KcpTransport : ITransport
     private TransportWireOffer _wireOffer;
     private TransportWireSession? _wireSession;
     private readonly SemaphoreSlim _receiveReady = new SemaphoreSlim(0, 1);
+    internal Func<byte[], AsyncCallback, IAsyncResult>? BeginReceiveOverride { get; set; }
+    internal Func<IAsyncResult, SocketReceiveFromResult>? EndReceiveOverride { get; set; }
 
     // KCP时间戳管理
     protected readonly System.Diagnostics.Stopwatch _stopwatch = System.Diagnostics.Stopwatch.StartNew();
@@ -163,8 +165,7 @@ public abstract class KcpTransport : ITransport
             uint nextUpdateTime = 0;
 
             // 启动UDP接收
-            EndPoint remoteEp = new IPEndPoint(IPAddress.Any, 0);
-            _socket.BeginReceiveFrom(recvBuffer, 0, recvBuffer.Length, SocketFlags.None, ref remoteEp, OnUdpReceive, recvBuffer);
+            ReceiveUdpDatagrams(recvBuffer);
 
             // KCP更新循环
             while (!_disposed && !_cts.IsCancellationRequested && IsConnected)
@@ -236,45 +237,63 @@ public abstract class KcpTransport : ITransport
     /// </summary>
     protected void OnUdpReceive(IAsyncResult ar)
     {
+        // 同步完成由注册接收的循环处理，不能在 BeginReceiveFrom 内递归注册下一次接收。
+        if (!ar.CompletedSynchronously)
+            ReceiveUdpDatagrams((byte[])ar.AsyncState!, ar);
+    }
+
+    private void ContinueUdpReceive(object? state)
+    {
+        ReceiveUdpDatagrams((byte[])state!);
+    }
+
+    private void ReceiveUdpDatagrams(byte[] buffer, IAsyncResult? result = null)
+    {
         try
         {
-            // 检查对象是否已释放
-            if (_disposed || _cts.IsCancellationRequested)
-                return;
-
-            EndPoint remoteEp = new IPEndPoint(IPAddress.Any, 0);
-            var buffer = (byte[])ar.AsyncState!;
-
-            // 使用正确的结束方法
-            var recvSize = _socket.EndReceiveFrom(ar, ref remoteEp);
-
-            if (recvSize > 0 && IsConnected)
+            var synchronousReceives = 0;
+            while (!_disposed && !_cts.IsCancellationRequested)
             {
-                var sender = (IPEndPoint)remoteEp;
-                if (_remoteEndpoint is not null && !_remoteEndpoint.Equals(sender))
+                if (result == null)
                 {
-                    _logger.LogWarning(
-                        "忽略来自非协商端点的KCP数据包: Expected={Expected}, Actual={Actual}",
-                        _remoteEndpoint,
-                        sender);
+                    if (!IsConnected || !_socket.IsBound)
+                        return;
+                    result = BeginUdpReceive(buffer);
+                    if (!result.CompletedSynchronously)
+                        return;
                 }
-                else
+
+                var synchronous = result.CompletedSynchronously;
+                var received = EndUdpReceive(result);
+                result = null;
+                if (received.ReceivedBytes > 0 && IsConnected)
                 {
-                    _remoteEndpoint ??= sender;
-                    _kcp.Input(new Span<byte>(buffer, 0, recvSize));
-                    if (_kcp.PeekSize() > 0 && _receiveReady.CurrentCount == 0)
+                    var sender = (IPEndPoint)received.RemoteEndPoint;
+                    if (_remoteEndpoint is not null && !_remoteEndpoint.Equals(sender))
                     {
-                        try { _receiveReady.Release(); }
-                        catch (SemaphoreFullException) { }
+                        _logger.LogWarning(
+                            "忽略来自非协商端点的KCP数据包: Expected={Expected}, Actual={Actual}",
+                            _remoteEndpoint,
+                            sender);
+                    }
+                    else
+                    {
+                        _remoteEndpoint ??= sender;
+                        _kcp.Input(new Span<byte>(buffer, 0, received.ReceivedBytes));
+                        if (_kcp.PeekSize() > 0 && _receiveReady.CurrentCount == 0)
+                        {
+                            try { _receiveReady.Release(); }
+                            catch (SemaphoreFullException) { }
+                        }
                     }
                 }
-            }
 
-            // 继续接收
-            if (!_disposed && !_cts.IsCancellationRequested && IsConnected && _socket.IsBound)
-            {
-                EndPoint newRemoteEp = new IPEndPoint(IPAddress.Any, 0);
-                _socket.BeginReceiveFrom(buffer, 0, buffer.Length, SocketFlags.None, ref newRemoteEp, OnUdpReceive, buffer);
+                // 持续同步完成也要让更新循环启动；单次交接只排一个接收，无每包任务。
+                if (synchronous && ++synchronousReceives == 64)
+                {
+                    ThreadPool.QueueUserWorkItem(ContinueUdpReceive, buffer);
+                    return;
+                }
             }
         }
         catch (ObjectDisposedException)
@@ -296,6 +315,26 @@ public abstract class KcpTransport : ITransport
             _logger.LogError(ex, "UDP接收异常");
             ChangeState(ConnectionState.Disconnected, $"UDP接收异常: {ex.Message}", ex);
         }
+    }
+
+    private IAsyncResult BeginUdpReceive(byte[] buffer)
+    {
+        if (BeginReceiveOverride is { } receive)
+            return receive(buffer, OnUdpReceive);
+
+        EndPoint remoteEp = new IPEndPoint(IPAddress.Any, 0);
+        return _socket.BeginReceiveFrom(buffer, 0, buffer.Length, SocketFlags.None,
+            ref remoteEp, OnUdpReceive, buffer);
+    }
+
+    private SocketReceiveFromResult EndUdpReceive(IAsyncResult result)
+    {
+        if (EndReceiveOverride is { } receive)
+            return receive(result);
+
+        EndPoint remoteEp = new IPEndPoint(IPAddress.Any, 0);
+        var count = _socket.EndReceiveFrom(result, ref remoteEp);
+        return new SocketReceiveFromResult { ReceivedBytes = count, RemoteEndPoint = remoteEp };
     }
 
     /// <summary>
