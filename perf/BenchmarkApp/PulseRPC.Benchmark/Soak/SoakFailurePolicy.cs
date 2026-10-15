@@ -35,6 +35,14 @@ internal sealed class SoakFailurePolicy
                 _fault = fault with { EndedTimestamp = Math.Min(timestamp, fault.EndedTimestamp) };
     }
 
+    public SoakFaultWindow? FindOverlappingFault(long startedTimestamp, long endedTimestamp)
+    {
+        lock (_gate)
+            return _fault is { } fault && endedTimestamp > startedTimestamp &&
+                fault.EndedTimestamp > fault.StartedTimestamp && endedTimestamp > fault.StartedTimestamp &&
+                startedTimestamp < fault.EndedTimestamp ? fault : null;
+    }
+
     public void RecordForwardFailure(string payload, Exception exception, CancellationToken cancellationToken)
     {
         var separator = payload.IndexOf(':');

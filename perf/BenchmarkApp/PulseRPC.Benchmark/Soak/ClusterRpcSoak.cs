@@ -19,7 +19,11 @@ internal static class ClusterRpcSoak
         var failures = new SoakFailurePolicy();
         var nodeStopped = false;
         var unfinished = new List<Task>();
-        string Payload() => Interlocked.Increment(ref nextOperation).ToString("D16", CultureInfo.InvariantCulture) + ":" + payloadTail;
+        string Payload(out long operationId)
+        {
+            operationId = Interlocked.Increment(ref nextOperation);
+            return operationId.ToString("D16", CultureInfo.InvariantCulture) + ":" + payloadTail;
+        }
 
         try
         {
@@ -43,8 +47,8 @@ internal static class ClusterRpcSoak
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 timeout.CancelAfter(options.RequestTimeout);
-                await topology.InvokeHealthyAsync(Payload(), timeout.Token).ConfigureAwait(false);
-                await topology.InvokeAsync(Payload(), timeout.Token).ConfigureAwait(false);
+                await topology.InvokeHealthyAsync(Payload(out _), timeout.Token).ConfigureAwait(false);
+                await topology.InvokeAsync(Payload(out _), timeout.Token).ConfigureAwait(false);
             }
             warmupOperations = nextOperation;
             metrics.Event("topology", "3 in-process PulseServers; production MessageEngine/dispatcher/response queues, UseGameNodeProfile (32/shard, bounded queues/bytes) with explicit benchmark connection concurrency 32 (profile default 16); authenticated TCP links; shared in-memory CAS lease; local Gateway A ingress; custom stateless business probes validate claims and operation IDs, not generated Actor mailboxes; C alone passes through bounded TCP proxy.");
@@ -56,9 +60,9 @@ internal static class ClusterRpcSoak
 
             async Task<bool> InvokeAsync(bool healthy, string traffic, CancellationToken token)
             {
-                var started = Stopwatch.GetTimestamp();
-                var phase = metrics.CurrentPhase;
-                var payload = Payload();
+                var startPhase = metrics.CapturePhase(out var started);
+                var phase = startPhase.Name;
+                var payload = Payload(out var operationId);
                 using var request = CancellationTokenSource.CreateLinkedTokenSource(token);
                 request.CancelAfter(options.RequestTimeout);
                 var operation = healthy
@@ -69,13 +73,16 @@ internal static class ClusterRpcSoak
                     // This guard observes a broken caller deadline without allowing a
                     // stuck request to silently reduce the configured concurrency.
                     var response = await operation.WaitAsync(options.RequestTimeout + TimeSpan.FromSeconds(1), token).ConfigureAwait(false);
+                    var endPhase = metrics.CapturePhase(out var ended);
                     if (!ResponseMatches(response, payload, healthy))
                     {
-                        metrics.Record(traffic, phase, started, SoakOutcome.DataMismatch, payload.Length, response.Length);
+                        metrics.RecordClusterCompletion(traffic, startPhase, endPhase, started, ended, operationId,
+                            SoakOutcome.DataMismatch, failures, payload.Length, response.Length);
                         metrics.InvariantFailure("Cluster response payload or execution route did not match the unique operation.");
                         return false;
                     }
-                    metrics.Record(traffic, phase, started, SoakOutcome.Success, payload.Length, response.Length);
+                    metrics.RecordClusterCompletion(traffic, startPhase, endPhase, started, ended, operationId,
+                        SoakOutcome.Success, failures, payload.Length, response.Length);
                     return true;
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -98,7 +105,6 @@ internal static class ClusterRpcSoak
                             options.RequestTimeout + TimeSpan.FromSeconds(1)).ConfigureAwait(false);
                         run.Cancel();
                     }
-                    var operationId = long.Parse(payload.AsSpan(0, 16), CultureInfo.InvariantCulture);
                     var decision = failures.Classify(exception, healthy, phase, operationId, started, ended, request.Token);
                     metrics.RecordFailure(traffic, phase, endPhase, started, ended,
                         operationId, exception, decision, payload.Length, request.Token);

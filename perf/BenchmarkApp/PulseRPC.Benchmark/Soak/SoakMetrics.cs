@@ -31,8 +31,9 @@ internal sealed class SoakMetrics : IAsyncDisposable
     private Task? _sampling;
     private Task<string>? _completion;
     private bool _closed;
-    private string _phase = "warmup";
-    private long _phaseStarted = Stopwatch.GetTimestamp();
+    private PhaseSnapshot _phase = new("warmup", 0, Stopwatch.GetTimestamp());
+    private readonly long _clockTimestamp;
+    private readonly DateTimeOffset _clockUtc;
     private long _unexpectedFailures;
     private long _dataMismatches;
     private long _invariantFailures;
@@ -71,6 +72,10 @@ internal sealed class SoakMetrics : IAsyncDisposable
     {
         _scenario = scenario;
         _options = options;
+        var clockBefore = Stopwatch.GetTimestamp();
+        _clockUtc = DateTimeOffset.UtcNow;
+        var clockAfter = Stopwatch.GetTimestamp();
+        _clockTimestamp = clockBefore + (clockAfter - clockBefore) / 2;
         if (options.SampleInterval <= TimeSpan.Zero || options.SampleInterval > TimeSpan.FromSeconds(10))
             throw new ArgumentOutOfRangeException(nameof(options), "SampleInterval must be positive and at most 10 seconds.");
         Directory.CreateDirectory(options.OutputDirectory);
@@ -85,6 +90,8 @@ internal sealed class SoakMetrics : IAsyncDisposable
             os = RuntimeInformation.OSDescription, architecture = RuntimeInformation.ProcessArchitecture.ToString(),
             processorCount = Environment.ProcessorCount, serverGc = GCSettings.IsServerGC,
             gcLatencyMode = GCSettings.LatencyMode.ToString(), options,
+            clock = new { timestamp = _clockTimestamp, utc = _clockUtc, beforeTimestamp = clockBefore,
+                afterTimestamp = clockAfter, stopwatchFrequency = Stopwatch.Frequency },
             histogram = "1024 fixed logarithmic microsecond buckets; percentile upper bounds, at most about 2.2% bucket width",
             groupLimit = MaximumGroups,
             payloadInterpretation = "sentBytes is application payload offered by callers, not confirmed wire bytes; receivedBytes is returned application payload. Both exclude framing, serialization overhead and retransmissions.",
@@ -97,23 +104,35 @@ internal sealed class SoakMetrics : IAsyncDisposable
 
     public string CurrentPhase
     {
-        get => Volatile.Read(ref _phase);
+        get => Volatile.Read(ref _phase).Name;
         set
         {
             ArgumentException.ThrowIfNullOrEmpty(value);
             lock (_phaseGate)
             {
-                if (_phase == value) return;
+                if (_phase.Name == value) return;
                 var now = Stopwatch.GetTimestamp();
-                _phaseTicks[_phase] += now - _phaseStarted;
+                _phaseTicks[_phase.Name] += now - _phase.StartedTimestamp;
                 if (!_phaseTicks.ContainsKey(value))
                 {
                     if (_phaseTicks.Count >= MaximumGroups) value = "overflow";
                     else _phaseTicks.Add(value, 0);
                 }
-                Volatile.Write(ref _phase, value);
-                _phaseStarted = now;
+                Volatile.Write(ref _phase, new(value, _phase.Generation + 1, now));
             }
+        }
+    }
+    // Only phase changes allocate. A request captures a consistent phase/timestamp
+    // without locking or mistaking a later occurrence of the same name for its start.
+    internal sealed record PhaseSnapshot(string Name, long Generation, long StartedTimestamp);
+
+    public PhaseSnapshot CapturePhase(out long timestamp)
+    {
+        while (true)
+        {
+            var phase = Volatile.Read(ref _phase);
+            timestamp = Stopwatch.GetTimestamp();
+            if (ReferenceEquals(phase, Volatile.Read(ref _phase))) return phase;
         }
     }
     public long UnexpectedFailureCount => Interlocked.Read(ref _unexpectedFailures);
@@ -128,6 +147,31 @@ internal sealed class SoakMetrics : IAsyncDisposable
     public void Record(string traffic, string phase, long startedTimestamp, SoakOutcome outcome,
         long sentBytes = 0, long receivedBytes = 0, bool timedOut = false)
     {
+        var endPhase = CapturePhase(out var endedTimestamp);
+        var cohort = startedTimestamp < endPhase.StartedTimestamp ? "transition" : phase;
+        RecordCompletion(traffic, cohort, new(startedTimestamp, endedTimestamp, phase, null,
+            endPhase.Name, endPhase.Generation, null, null),
+            outcome, sentBytes, receivedBytes, timedOut);
+    }
+
+    public void RecordClusterCompletion(string traffic, PhaseSnapshot startPhase, PhaseSnapshot endPhase,
+        long startedTimestamp, long endedTimestamp, long operationId, SoakOutcome outcome,
+        SoakFailurePolicy failures, long sentBytes = 0, long receivedBytes = 0)
+    {
+        var cohort = ReferenceEquals(startPhase, endPhase) ? startPhase.Name : "transition";
+        RecordCompletion(traffic, cohort,
+            new(startedTimestamp, endedTimestamp, startPhase.Name, startPhase.Generation,
+                endPhase.Name, endPhase.Generation, operationId, failures),
+            outcome, sentBytes, receivedBytes, false);
+    }
+
+    private readonly record struct Completion(long StartedTimestamp, long EndedTimestamp,
+        string StartPhase, long? StartPhaseGeneration, string EndPhase, long? EndPhaseGeneration,
+        long? OperationId, SoakFailurePolicy? Failures);
+
+    private void RecordCompletion(string traffic, string phase, Completion completion, SoakOutcome outcome,
+        long sentBytes, long receivedBytes, bool timedOut)
+    {
         if (outcome is < SoakOutcome.Success or > SoakOutcome.DataMismatch) throw new ArgumentOutOfRangeException(nameof(outcome));
         if (!_groups.TryGetValue((traffic, phase), out var counters))
         {
@@ -140,14 +184,16 @@ internal sealed class SoakMetrics : IAsyncDisposable
                 }
             }
         }
-        var elapsedUs = Math.Max(0, (long)(Stopwatch.GetElapsedTime(startedTimestamp).TotalMilliseconds * 1000));
+        var elapsedUs = Math.Max(0, (long)(Stopwatch.GetElapsedTime(completion.StartedTimestamp, completion.EndedTimestamp).TotalMilliseconds * 1000));
         counters[(int)outcome].Record(elapsedUs, sentBytes, receivedBytes, timedOut);
         if (outcome == SoakOutcome.UnexpectedFailure) Interlocked.Increment(ref _unexpectedFailures);
         if (outcome == SoakOutcome.DataMismatch) Interlocked.Increment(ref _dataMismatches);
-        if (elapsedUs >= SlowRequestThresholdMicroseconds) RecordSlowSample(traffic, phase, outcome, elapsedUs, timedOut);
+        if (elapsedUs >= SlowRequestThresholdMicroseconds)
+            RecordSlowSample(traffic, phase, outcome, elapsedUs, timedOut, completion);
     }
 
-    private void RecordSlowSample(string traffic, string phase, SoakOutcome outcome, long elapsedUs, bool timedOut)
+    private void RecordSlowSample(string traffic, string phase, SoakOutcome outcome, long elapsedUs, bool timedOut,
+        Completion completion)
     {
         var perPhase = _slowSamplesByPhase.AddOrUpdate(phase, 1, static (_, count) => count + 1);
         if (perPhase > MaximumSlowSamplesPerPhase || Interlocked.Increment(ref _slowSamples) > MaximumSlowSamples)
@@ -156,13 +202,24 @@ internal sealed class SoakMetrics : IAsyncDisposable
             return;
         }
 
-        var endUtc = DateTimeOffset.UtcNow;
+        WriteSlowRequest("slow-request", traffic, phase, outcome, elapsedUs, timedOut, completion,
+            completion.Failures?.FindOverlappingFault(completion.StartedTimestamp, completion.EndedTimestamp));
+    }
+
+    private void WriteSlowRequest(string type, string traffic, string phase, SoakOutcome outcome,
+        long elapsedUs, bool timedOut, Completion completion, SoakFaultWindow? fault)
+    {
+        var endUtc = _clockUtc + Stopwatch.GetElapsedTime(_clockTimestamp, completion.EndedTimestamp);
         Write(new
         {
-            type = "slow-request", utc = endUtc, elapsedSeconds = ElapsedSeconds, phase, traffic,
+            type, utc = endUtc,
+            elapsedSeconds = Stopwatch.GetElapsedTime(_started, completion.EndedTimestamp).TotalSeconds, phase, traffic,
             outcome = outcome.ToString(), timedOut, elapsedMs = elapsedUs / 1000.0,
-            startedUtc = endUtc - TimeSpan.FromMicroseconds(elapsedUs),
-            interpretation = "Request wall time above 100 ms with UTC start/end for correlation against same-run GC pause and thread pool traces.",
+            startedUtc = _clockUtc + Stopwatch.GetElapsedTime(_clockTimestamp, completion.StartedTimestamp),
+            completion.OperationId, completion.StartedTimestamp, completion.EndedTimestamp,
+            stopwatchFrequency = Stopwatch.Frequency, completion.StartPhase,
+            completion.EndPhase, completion.StartPhaseGeneration, completion.EndPhaseGeneration, fault,
+            interpretation = "Captured request boundaries, before result validation/reporting for cluster RPC. UTC is mapped from the environment clock anchor. Transition includes any phase generation change, even a return to the same name. Fault overlap is correlation, not proof of causation.",
         });
     }
 
@@ -528,7 +585,7 @@ internal sealed class SoakMetrics : IAsyncDisposable
                     suppressed = Interlocked.Read(ref _suppressedSlowSamples),
                     perPhaseLimit = MaximumSlowSamplesPerPhase,
                 },
-                interpretation = "Deltas compare explicitly named lifecycle checkpoints; warm topology and disposed topology are different baselines. Tail low points are observations, not a leak verdict. Histograms and metric groups are bounded; per-window counters may straddle a sampling boundary under concurrent writes."
+                interpretation = "Deltas compare explicitly named lifecycle checkpoints; warm topology and disposed topology are different baselines. Tail low points are observations, not a leak verdict. Histograms and metric groups are bounded; per-window counters may straddle a sampling boundary under concurrent writes. Record and RecordClusterCompletion retain outcomes spanning phase boundaries in transition, including a return to the same phase name. Cluster RecordFailure retains start-phase classification with separate fault-overlap evidence."
             };
             File.WriteAllText(_reportPath, JsonSerializer.Serialize(report, new JsonSerializerOptions(JsonOptions) { WriteIndented = true }));
             Write(new { type = "complete", reportPath = _reportPath, hasFailures = HasFailures });
@@ -552,7 +609,7 @@ internal sealed class SoakMetrics : IAsyncDisposable
         lock (_phaseGate)
         {
             var durations = _phaseTicks.ToDictionary(pair => pair.Key, pair => (double)pair.Value / Stopwatch.Frequency, StringComparer.Ordinal);
-            durations[_phase] += (double)(Stopwatch.GetTimestamp() - _phaseStarted) / Stopwatch.Frequency;
+            durations[_phase.Name] += (double)(Stopwatch.GetTimestamp() - _phase.StartedTimestamp) / Stopwatch.Frequency;
             return durations;
         }
     }
