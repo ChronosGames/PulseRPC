@@ -57,6 +57,15 @@ internal sealed class SoakMetrics : IAsyncDisposable
     private long _suppressedShutdownExamples;
     private long _shutdownMinimumOperationId = long.MaxValue, _shutdownMaximumOperationId;
     private object? _clusterOperationAccounting;
+    // Bounded long-tail samples: a slow request is written with its UTC start/end so it can be
+    // correlated with external GC/thread-pool traces from the same run. Caps keep fault phases
+    // (where slow requests are expected) from crowding out steady-state tail observations.
+    private const long SlowRequestThresholdMicroseconds = 100_000;
+    private const int MaximumSlowSamplesPerPhase = 48;
+    private const int MaximumSlowSamples = 512;
+    private readonly ConcurrentDictionary<string, int> _slowSamplesByPhase = new(StringComparer.Ordinal);
+    private int _slowSamples;
+    private long _suppressedSlowSamples;
 
     public SoakMetrics(string scenario, SoakOptions options)
     {
@@ -135,6 +144,26 @@ internal sealed class SoakMetrics : IAsyncDisposable
         counters[(int)outcome].Record(elapsedUs, sentBytes, receivedBytes, timedOut);
         if (outcome == SoakOutcome.UnexpectedFailure) Interlocked.Increment(ref _unexpectedFailures);
         if (outcome == SoakOutcome.DataMismatch) Interlocked.Increment(ref _dataMismatches);
+        if (elapsedUs >= SlowRequestThresholdMicroseconds) RecordSlowSample(traffic, phase, outcome, elapsedUs, timedOut);
+    }
+
+    private void RecordSlowSample(string traffic, string phase, SoakOutcome outcome, long elapsedUs, bool timedOut)
+    {
+        var perPhase = _slowSamplesByPhase.AddOrUpdate(phase, 1, static (_, count) => count + 1);
+        if (perPhase > MaximumSlowSamplesPerPhase || Interlocked.Increment(ref _slowSamples) > MaximumSlowSamples)
+        {
+            Interlocked.Increment(ref _suppressedSlowSamples);
+            return;
+        }
+
+        var endUtc = DateTimeOffset.UtcNow;
+        Write(new
+        {
+            type = "slow-request", utc = endUtc, elapsedSeconds = ElapsedSeconds, phase, traffic,
+            outcome = outcome.ToString(), timedOut, elapsedMs = elapsedUs / 1000.0,
+            startedUtc = endUtc - TimeSpan.FromMicroseconds(elapsedUs),
+            interpretation = "Request wall time above 100 ms with UTC start/end for correlation against same-run GC pause and thread pool traces.",
+        });
     }
 
     public void Event(string name, string? detail = null)
@@ -492,6 +521,13 @@ internal sealed class SoakMetrics : IAsyncDisposable
                         histogramStorageBytesDelta = checkpoint.Resources.HistogramStorageBytes - firstGcCheckpoint.Resources.HistogramStorageBytes
                     }).ToArray(),
                 tailLowPoints = GetTailLowPoints(),
+                slowRequestSamples = new
+                {
+                    thresholdMs = SlowRequestThresholdMicroseconds / 1000.0,
+                    written = Math.Min(Volatile.Read(ref _slowSamples), MaximumSlowSamples),
+                    suppressed = Interlocked.Read(ref _suppressedSlowSamples),
+                    perPhaseLimit = MaximumSlowSamplesPerPhase,
+                },
                 interpretation = "Deltas compare explicitly named lifecycle checkpoints; warm topology and disposed topology are different baselines. Tail low points are observations, not a leak verdict. Histograms and metric groups are bounded; per-window counters may straddle a sampling boundary under concurrent writes."
             };
             File.WriteAllText(_reportPath, JsonSerializer.Serialize(report, new JsonSerializerOptions(JsonOptions) { WriteIndented = true }));
