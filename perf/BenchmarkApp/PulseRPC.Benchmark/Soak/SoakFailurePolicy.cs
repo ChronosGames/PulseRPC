@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Net.Sockets;
+using PulseRPC.Server.Clustering;
 
 namespace PulseRPC.Benchmark.Soak;
 
@@ -8,6 +9,11 @@ namespace PulseRPC.Benchmark.Soak;
 internal sealed class SoakFailurePolicy
 {
     internal const int EvidenceCapacity = 1024;
+    // The runtime type is internal and Benchmark is unsigned. Resolve it once from
+    // the trusted Server assembly; a missing/renamed type must fail visibly, never
+    // fall back to message or exception type-name matching.
+    private static readonly Type ConnectionWriteAbortedType = typeof(TcpNodeTransport).Assembly.GetType(
+        "PulseRPC.Server.Clustering.NodeConnectionWriteAbortedException", throwOnError: true)!;
     private readonly object _gate = new();
     private readonly Dictionary<long, LinkedListNode<SoakForwardFailure>> _forwardFailures = new(EvidenceCapacity);
     private readonly LinkedList<SoakForwardFailure> _evidenceOrder = new();
@@ -131,6 +137,7 @@ internal sealed class SoakFailurePolicy
         // exact framework code at both authenticated hops during a recorded fault.
         if (forwarding && exception is PulseRemoteException { ErrorCode: "ACTOR_LEASE_FENCED" }) return "lease-fenced";
         if (exception is SocketException socket && IsConnectionFailure(socket.SocketErrorCode)) return "network";
+        if (forwarding && exception.GetType() == ConnectionWriteAbortedType) return "connection-write-aborted";
         // Only the instrumented B->C await can authorize I/O failures. The node
         // reconnect/read paths wrap known failures; inspect at most three exact
         // IOException wrappers, never subclasses or arbitrary inner exceptions.
@@ -141,6 +148,7 @@ internal sealed class SoakFailurePolicy
             for (var depth = 0; depth < 3 && inner.GetType() == typeof(IOException) &&
                 inner.InnerException is not null; depth++)
                 inner = inner.InnerException;
+            if (inner.GetType() == ConnectionWriteAbortedType) return "connection-write-aborted";
             if (inner.GetType() == typeof(TimeoutException)) return "timeout";
             if (inner is SocketException wrappedSocket && IsConnectionFailure(wrappedSocket.SocketErrorCode))
                 return "network";

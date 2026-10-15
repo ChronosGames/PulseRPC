@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net.Sockets;
 using System.Reflection;
 using FluentAssertions;
 using PulseRPC.Benchmark.Clustering;
+using PulseRPC.Benchmark.Soak;
 using PulseRPC.Clustering;
 using PulseRPC.Messaging;
 using PulseRPC.Server.Clustering;
@@ -79,8 +81,9 @@ public sealed class TcpNodeWriteCancellationTests
         (await topology.InvokeAsync("after-write-cancellation", timeout.Token))
             .Should().Be("after-write-cancellation|node-a>node-b>node-c");
         topology.TerminalExecutionCount.Should().Be(executions + 1);
-        failure.Should().BeOfType<IOException>()
+        failure.Should().BeAssignableTo<IOException>()
             .Which.InnerException.Should().BeSameAs(stream.Failure, "the original owned cancellation must remain inspectable");
+        AssertOwnedWriteAttribution(failure!);
     }
 
     [Theory]
@@ -131,8 +134,70 @@ public sealed class TcpNodeWriteCancellationTests
         }
 
         failure.Should().BeSameAs(originalFailure, "token ownership cannot be inferred from another token's cancellation state");
+        ClassifyForward(failure!).Expected.Should().BeFalse("a different or unrequested token cannot establish connection ownership");
         (await topology.InvokeAsync("after-unrelated-cancellation", timeout.Token))
             .Should().Be("after-unrelated-cancellation|node-a>node-b>node-c");
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(3, false)]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    [InlineData(3, true)]
+    public void OrdinaryIoCancellation_WithSameMessageMustNotEstablishConnectionOwnership(int wrappers, bool cancelled)
+    {
+        using var unrelated = new CancellationTokenSource();
+        if (cancelled) unrelated.Cancel();
+        Exception failure = new IOException("节点 TCP 连接关闭，写入已中止。",
+            new OperationCanceledException(unrelated.Token));
+        for (var i = 0; i < wrappers; i++) failure = new IOException("outer I/O", failure);
+
+        var decision = ClassifyForward(failure);
+
+        decision.Expected.Should().BeFalse();
+        decision.ForwardFailure!.Value.Kind.Should().Be("unknown");
+    }
+
+    private static void AssertOwnedWriteAttribution(Exception failure)
+    {
+        // Exercise the original exception captured from a controlled production write,
+        // including the exact IOException wrappers used by disconnect/reconnect paths.
+        var wrapped = failure;
+        for (var depth = 0; depth <= 3; depth++)
+        {
+            var decision = ClassifyForward(wrapped);
+            decision.Expected.Should().BeTrue("this same-operation failure has a proven connection-owned write cancellation");
+            decision.ForwardFailure!.Value.Kind.Should().Be("connection-write-aborted");
+            wrapped = new IOException("outer I/O", wrapped);
+        }
+        ClassifyForward(wrapped).Expected.Should().BeFalse("wrapper inspection must remain bounded");
+        for (var invalidContext = 1; invalidContext <= 5; invalidContext++)
+            ClassifyForward(failure, invalidContext).Expected.Should().BeFalse("typed provenance alone cannot authorize unrelated traffic");
+
+        var policy = new SoakFailurePolicy();
+        var started = Stopwatch.GetTimestamp() - 1;
+        policy.BeginFault(1, "connection-reset", started, long.MaxValue);
+        policy.RecordForwardFailure("42:payload", new OperationCanceledException(), default);
+        policy.RecordForwardFailure("42:payload", failure, default);
+        policy.Classify(new PulseRemoteException("opaque", "INTERNAL_ERROR"), false,
+            "fault", 42, started, Stopwatch.GetTimestamp(), default).Expected.Should().BeFalse(
+                "a later known connection close must not overwrite the first unknown failure");
+    }
+
+    private static SoakFailureDecision ClassifyForward(Exception failure, int invalidContext = 0)
+    {
+        var policy = new SoakFailurePolicy();
+        var started = Stopwatch.GetTimestamp() - 1;
+        policy.BeginFault(1, "connection-reset", started, long.MaxValue);
+        if (invalidContext != 1)
+            policy.RecordForwardFailure(invalidContext == 2 ? "43:payload" : "42:payload", failure, default);
+        if (invalidContext == 3) started = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
+        var ended = invalidContext == 3 ? started + 1 : Stopwatch.GetTimestamp();
+        if (invalidContext == 4) policy.EndFault(started);
+        return policy.Classify(new PulseRemoteException("opaque", "INTERNAL_ERROR"),
+            invalidContext == 5, "fault", 42, started, ended, default);
     }
 
     private static async Task<ReadOnlyMemory<byte>> SendFrameAsync(

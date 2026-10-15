@@ -291,7 +291,7 @@ internal sealed class TcpNodeClient : TcpTransport
                             when (ex.CancellationToken == _connectionToken && _connectionToken.IsCancellationRequested)
                         {
                             // 连接关闭中止的是整条线路的写入，不是单次 RPC 的业务取消。
-                            throw new IOException("节点 TCP 连接关闭，写入已中止。", ex);
+                            throw new NodeConnectionWriteAbortedException(ex);
                         }
                         Interlocked.Add(ref _totalBytesSent, FrameHeader.Size + bodyLength);
                         return true;
