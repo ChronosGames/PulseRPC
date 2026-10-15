@@ -1,6 +1,8 @@
 using System;
-using System.Collections.Generic;
+using System.Buffers;
+using System.Buffers.Binary;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using MemoryPack;
@@ -53,12 +55,10 @@ public sealed class TransportBackedNodeLink : INodeLink
             var envelope = CreateActorEnvelope(
                 hub, key, protocolId, body, sourceNodeId, replyTo,
                 messageId: Guid.NewGuid(), leaseId, session!);
-            var wirePayload = NodeWireProtocol.SerializeActorInvocation(envelope);
-            var versionedFrame = NodeWireProtocol.BuildFrame(
+            var versionedFrame = BuildVersionedActorFrame(
                 MessageType.Request,
-                NodeWireProtocol.ClusterInternalHubName,
                 NodeWireProtocol.AskActorV2ProtocolId,
-                MemoryPackSerializer.Serialize(wirePayload),
+                envelope,
                 MessageFlags.RequireResponse);
             var versionedResponse = await _transport.AskFrameAsync(targetNodeId, versionedFrame, cancellationToken).ConfigureAwait(false);
             return UnwrapByteArrayResponse(versionedResponse);
@@ -110,12 +110,10 @@ public sealed class TransportBackedNodeLink : INodeLink
             var envelope = CreateActorEnvelope(
                 hub, key, protocolId, body, sourceNodeId, replyTo,
                 messageId, leaseId, session!);
-            var wirePayload = NodeWireProtocol.SerializeActorInvocation(envelope);
-            var versionedFrame = NodeWireProtocol.BuildFrame(
+            var versionedFrame = BuildVersionedActorFrame(
                 MessageType.Request,
-                NodeWireProtocol.ClusterInternalHubName,
                 NodeWireProtocol.SendActorV2ProtocolId,
-                MemoryPackSerializer.Serialize(wirePayload),
+                envelope,
                 MessageFlags.RequireResponse);
 
             // V2 Send 必须等待执行端 ACK。仅等待 socket write 不能支撑 AtLeastOnce/ExactlyOnce：
@@ -239,7 +237,7 @@ public sealed class TransportBackedNodeLink : INodeLink
             Hub = hub ?? string.Empty,
             Key = key ?? string.Empty,
             ProtocolId = protocolId,
-            Body = body.ToArray(),
+            Body = GetBodyArray(body),
             SourceNodeId = sourceNodeId ?? string.Empty,
             ReplyTo = replyTo ?? string.Empty,
             MessageId = messageId,
@@ -261,21 +259,20 @@ public sealed class TransportBackedNodeLink : INodeLink
                 RoleClaimType = identity.RoleClaimType,
                 Claims = identity.Claims.Select(claim =>
                 {
-                    var properties = new Dictionary<string, string>(StringComparer.Ordinal);
-                    foreach (var property in claim.Properties)
-                    {
-                        properties[property.Key] = property.Value;
-                    }
-
-                    return new NodeClaimSnapshot
+                    var snapshot = new NodeClaimSnapshot
                     {
                         Type = claim.Type,
                         Value = claim.Value,
                         ValueType = claim.ValueType,
                         Issuer = claim.Issuer,
                         OriginalIssuer = claim.OriginalIssuer,
-                        Properties = properties,
                     };
+                    foreach (var property in claim.Properties)
+                    {
+                        snapshot.Properties[property.Key] = property.Value;
+                    }
+
+                    return snapshot;
                 }).ToArray(),
             })
             .ToArray() ?? Array.Empty<NodeClaimsIdentitySnapshot>();
@@ -291,6 +288,57 @@ public sealed class TransportBackedNodeLink : INodeLink
         };
     }
 
+    /// <summary>
+    /// 信封只在组帧期间存活、且只被读取，所以当 <paramref name="body"/> 恰好覆盖整个数组时直接借用
+    /// 调用方的数组，省掉每跳一次与请求体等长的复制；切片仍按值复制。
+    /// </summary>
+    private static byte[] GetBodyArray(ReadOnlyMemory<byte> body)
+        => MemoryMarshal.TryGetArray(body, out var segment)
+           && segment.Array is { } array
+           && segment.Offset == 0
+           && segment.Count == array.Length
+            ? array
+            : body.ToArray();
+
+    [ThreadStatic]
+    private static EnvelopeFrameWriter? t_envelopeWriter;
+
+    /// <summary>
+    /// 把版本化信封组成 <c>ClusterInternalHub</c> 的 <c>byte[]</c> 参数帧。
+    /// </summary>
+    /// <remarks>
+    /// 线格式与 <c>BuildFrame(..., MemoryPackSerializer.Serialize(SerializeActorInvocation(envelope)), ...)</c>
+    /// 逐字节一致：MemoryPack 把 <c>byte[]</c> 编码为 <c>[int32 小端长度][原始字节]</c>。这里把长度前缀和信封
+    /// 直接写进线程复用的缓冲区，只在最终组帧时分配一次，避免中间信封数组与 <c>byte[]</c> 包装数组这两次复制。
+    /// </remarks>
+    private static byte[] BuildVersionedActorFrame(
+        MessageType type,
+        ushort protocolId,
+        NodeActorInvocationEnvelope envelope,
+        MessageFlags flags)
+    {
+        var writer = t_envelopeWriter ??= new EnvelopeFrameWriter();
+        try
+        {
+            writer.Reserve(EnvelopeFrameWriter.LengthPrefixSize);
+            MemoryPackSerializer.Serialize(writer, envelope);
+            writer.WriteLengthPrefix();
+            return NodeWireProtocol.BuildFrame(type, NodeWireProtocol.ClusterInternalHubName, protocolId, writer.WrittenMemory, flags);
+        }
+        finally
+        {
+            if (!writer.TryReset())
+            {
+                t_envelopeWriter = null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// 远端 Hub 的 <c>byte[]</c> 返回值在响应 payload 中编码为 <c>[int32 小端长度][原始字节]</c>。
+    /// 节点传输返回的响应内存由调用方独占（见 <see cref="PulseRPC.Shared.TransportDataEventArgs"/>），
+    /// 直接切片即可；格式不符时回退到 MemoryPack 以保留原有校验与异常语义。
+    /// </summary>
     private static ReadOnlyMemory<byte> UnwrapByteArrayResponse(ReadOnlyMemory<byte> response)
     {
         if (response.IsEmpty)
@@ -298,6 +346,93 @@ public sealed class TransportBackedNodeLink : INodeLink
             return ReadOnlyMemory<byte>.Empty;
         }
 
-        return MemoryPackSerializer.Deserialize<byte[]>(response.Span) ?? Array.Empty<byte>();
+        var span = response.Span;
+        if (span.Length >= EnvelopeFrameWriter.LengthPrefixSize)
+        {
+            var length = BinaryPrimitives.ReadInt32LittleEndian(span);
+            if (length == MemoryPackCode.NullCollection)
+            {
+                return ReadOnlyMemory<byte>.Empty;
+            }
+
+            if (length >= 0 && span.Length == EnvelopeFrameWriter.LengthPrefixSize + length)
+            {
+                return response.Slice(EnvelopeFrameWriter.LengthPrefixSize, length);
+            }
+        }
+
+        return MemoryPackSerializer.Deserialize<byte[]>(span) ?? Array.Empty<byte>();
+    }
+
+    /// <summary>
+    /// 线程私有、可复用的信封缓冲区：先预留 <c>byte[]</c> 参数的长度前缀，再承接 MemoryPack 写入。
+    /// </summary>
+    private sealed class EnvelopeFrameWriter : IBufferWriter<byte>
+    {
+        public const int LengthPrefixSize = sizeof(int);
+        private const int InitialCapacity = 4 * 1024;
+        private const int MaxRetainedCapacity = 64 * 1024;
+
+        private byte[] _buffer = new byte[InitialCapacity];
+        private int _written;
+
+        public ReadOnlyMemory<byte> WrittenMemory => new(_buffer, 0, _written);
+
+        public void Reserve(int count)
+        {
+            GetSpan(count);
+            Advance(count);
+        }
+
+        public void WriteLengthPrefix()
+            => BinaryPrimitives.WriteInt32LittleEndian(_buffer, _written - LengthPrefixSize);
+
+        public void Advance(int count)
+        {
+            if (count < 0 || _written + count > _buffer.Length)
+            {
+                throw new ArgumentOutOfRangeException(nameof(count));
+            }
+
+            _written += count;
+        }
+
+        public Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            EnsureCapacity(sizeHint);
+            return _buffer.AsMemory(_written);
+        }
+
+        public Span<byte> GetSpan(int sizeHint = 0)
+        {
+            EnsureCapacity(sizeHint);
+            return _buffer.AsSpan(_written);
+        }
+
+        /// <summary>清空写入位置；缓冲区过大时返回 <c>false</c>，让调用方丢弃以免长期占用。</summary>
+        public bool TryReset()
+        {
+            _written = 0;
+            return _buffer.Length <= MaxRetainedCapacity;
+        }
+
+        private void EnsureCapacity(int sizeHint)
+        {
+            if (sizeHint <= 0)
+            {
+                sizeHint = 1;
+            }
+
+            var available = _buffer.Length - _written;
+            if (available >= sizeHint)
+            {
+                return;
+            }
+
+            var newSize = Math.Max(_buffer.Length * 2, _written + sizeHint);
+            var newBuffer = new byte[newSize];
+            _buffer.AsSpan(0, _written).CopyTo(newBuffer);
+            _buffer = newBuffer;
+        }
     }
 }
