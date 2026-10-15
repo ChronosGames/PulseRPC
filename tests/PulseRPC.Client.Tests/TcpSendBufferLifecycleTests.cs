@@ -215,7 +215,7 @@ public sealed class TcpSendBufferLifecycleTests
 
         var waitingSend = transport.SendAsync(payload);
         Assert.False(waitingSend.IsCompleted);
-        Assert.Equal(3, pool.RentCount);
+        Assert.Equal(2, pool.RentCount);
 
         blockingStream.ReleaseWrites();
 
@@ -225,6 +225,38 @@ public sealed class TcpSendBufferLifecycleTests
         Assert.Equal(3, pool.ReturnCount);
         Assert.Equal(0, pool.DuplicateReturnCount);
         Assert.Equal(0, pool.OutstandingCount);
+    }
+
+    [Fact]
+    public async Task WaitingSendCancellation_MustNotRentOrCloseConnection()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        var connect = socket.ConnectAsync(listener.LocalEndpoint);
+        using var peer = await listener.AcceptSocketAsync();
+        await connect;
+        var pool = new TrackingArrayPool();
+        var stream = new BlockingNetworkStream(socket);
+        using var transport = new QueueTestTcpTransport(socket, stream, pool,
+            new TcpTransportOptions { SendQueueCapacity = 1 });
+        var first = transport.SendAsync(new byte[32]);
+        await stream.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var second = transport.SendAsync(new byte[32]);
+        using var cancellation = new CancellationTokenSource();
+        var waiting = transport.SendAsync(new byte[32], cancellation.Token);
+        try
+        {
+            Assert.Equal(2, pool.RentCount);
+            cancellation.Cancel();
+            Assert.False(await waiting.WaitAsync(TimeSpan.FromSeconds(3)));
+            Assert.True(transport.IsConnected);
+        }
+        finally { stream.ReleaseWrites(); }
+        Assert.True(await first.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.True(await second.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal(0, pool.OutstandingCount);
+        Assert.Equal(0, pool.DuplicateReturnCount);
     }
 
     private sealed class QueueTestTcpTransport : TcpTransport

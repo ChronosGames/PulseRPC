@@ -96,7 +96,7 @@ public abstract class KcpTransport : ITransport
             await _sendLock.WaitAsync(linkedCts.Token);
             lockTaken = true;
 
-            var payload = _wireSession?.Encode(data.Span)
+            using var payload = _wireSession?.Encode(data.Span)
                 ?? new TransportWirePayload(data.ToArray(), 0);
             var wireData = new byte[payload.Data.Length + 1];
             wireData[0] = payload.Flags;

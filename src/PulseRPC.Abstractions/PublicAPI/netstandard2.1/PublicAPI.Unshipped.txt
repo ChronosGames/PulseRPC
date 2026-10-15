@@ -38,3 +38,15 @@ PulseRPC.Abstractions.Clustering.IActorLeaseMigration.TransferMigrationAsync(str
 PulseRPC.Abstractions.Clustering.IActorLeaseMigration.CompleteMigrationAsync(string! hub, string! key, string! migrationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<PulseRPC.Clustering.ActorPlacement?>
 PulseRPC.Abstractions.Clustering.IActorLeaseMigration.RollbackMigrationAsync(string! hub, string! key, string! migrationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<PulseRPC.Clustering.ActorPlacement?>
 PulseRPC.Abstractions.Clustering.IActorLeaseMigration.ValidateMigrationAsync(string! hub, string! key, string! targetNodeId, string! migrationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
+PulseRPC.Shared.TcpTransportOptions.MaxSendPacketSize.get -> int?
+PulseRPC.Shared.TcpTransportOptions.MaxSendPacketSize.set -> void
+PulseRPC.Shared.TcpTransportOptions.MaxReceivePacketSize.get -> int?
+PulseRPC.Shared.TcpTransportOptions.MaxReceivePacketSize.set -> void
+PulseRPC.Shared.TcpTransportOptions.ReceiveBufferSize.get -> int?
+PulseRPC.Shared.TcpTransportOptions.ReceiveBufferSize.set -> void
+PulseRPC.Shared.TcpTransportOptions.MaxBufferedSendBytes.get -> long
+PulseRPC.Shared.TcpTransportOptions.MaxBufferedSendBytes.set -> void
+PulseRPC.Shared.TcpTransportOptions.MaxBufferedReceiveBytes.get -> long
+PulseRPC.Shared.TcpTransportOptions.MaxBufferedReceiveBytes.set -> void
+PulseRPC.Shared.TcpTransportOptions.ReceiveBodyTimeout.get -> System.TimeSpan
+PulseRPC.Shared.TcpTransportOptions.ReceiveBodyTimeout.set -> void

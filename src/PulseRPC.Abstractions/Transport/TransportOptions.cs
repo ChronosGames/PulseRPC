@@ -133,6 +133,44 @@ public abstract class TransportOptions
 public class TcpTransportOptions : TransportOptions
 {
     /// <summary>
+    /// 发送的原始消息体字节数上限，不含 TCP 帧头及压缩、加密开销。
+    /// 必须为正值；未设置时沿用 <see cref="TransportOptions.MaxPacketSize"/>。
+    /// </summary>
+    public int? MaxSendPacketSize { get; set; }
+
+    /// <summary>
+    /// 接收的原始消息体字节数上限，不含 TCP 帧头及压缩、加密开销。
+    /// 必须为正值；未设置时沿用 <see cref="TransportOptions.MaxPacketSize"/>。
+    /// </summary>
+    public int? MaxReceivePacketSize { get; set; }
+
+    /// <summary>
+    /// 每连接的托管读取缓冲区字节数，不改变 socket 接收缓冲区。
+    /// 必须为正值；未设置时沿用 <see cref="TransportOptions.RecvBufferSize"/>。
+    /// </summary>
+    public int? ReceiveBufferSize { get; set; }
+
+    /// <summary>
+    /// TCP 活跃发送缓冲区的实际容量字节数上限，覆盖准备、排队和发送。
+    /// 独立客户端按实例限制；服务端同一 listener 的连接共享额度，不跨 runtime。
+    /// 默认 0 表示不另设字节上限；不包含闲置缓存、业务对象及用户持有的内存。
+    /// </summary>
+    public long MaxBufferedSendBytes { get; set; }
+
+    /// <summary>
+    /// TCP 组帧、解码以及内部异步消费者持有的接收缓冲区实际容量字节数上限。
+    /// 独立客户端按实例限制；服务端同一 listener 的连接共享额度，不跨 runtime。
+    /// 默认 0 表示不另设字节上限；不包含常驻读取块、闲置缓存、业务对象及移交给用户的内存。
+    /// </summary>
+    public long MaxBufferedReceiveBytes { get; set; }
+
+    /// <summary>
+    /// 从读到完整合法帧头至读完正文的绝对期限，必须为正值，默认 30 秒。
+    /// 不限制尚未收到消息的空闲连接，分片到达不会重置期限。
+    /// </summary>
+    public TimeSpan ReceiveBodyTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+    /// <summary>
     /// 从入队到网络写入完成的发送期限。超时或已接受发送的取消会关闭连接，避免半帧继续发送。
     /// 必须为正值，默认 10 秒。
     /// </summary>
@@ -156,7 +194,7 @@ public class TcpTransportOptions : TransportOptions
 
     /// <summary>
     /// 发送队列容量（用于高并发发送优化）
-    /// 默认 1024，表示最多可以有 1024 个待发送的消息在队列中
+    /// 默认 1024。准备、排队及正在写入的帧最多为此值加一；额外等待准入的调用最多为此值，超过则返回 false。
     /// </summary>
     public int SendQueueCapacity { get; set; } = 1024;
 }

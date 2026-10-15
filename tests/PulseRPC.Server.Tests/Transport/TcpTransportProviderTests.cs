@@ -1,10 +1,12 @@
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using PulseRPC.Abstractions.Transport.Security;
 using PulseRPC.Server.Configuration;
 using PulseRPC.Server.Extensions;
 using PulseRPC.Server.Transport;
@@ -16,6 +18,60 @@ namespace PulseRPC.Server.Tests.Transport;
 
 public sealed class TcpTransportProviderTests
 {
+    [Fact]
+    public void DiRegisteredProvider_MustPreserveDirectionalAndMemoryOptions()
+    {
+        var keyProvider = new TestKeyProvider();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddPulseServer(options => options.AddTcp("directional", 12345, configure: tcp =>
+        {
+            tcp.MaxPacketSize = 4096;
+            tcp.MaxSendPacketSize = 65536;
+            tcp.MaxReceivePacketSize = 1024;
+            tcp.RecvBufferSize = 32768;
+            tcp.ReceiveBufferSize = 512;
+            tcp.MaxBufferedSendBytes = 2 * 1024 * 1024;
+            tcp.MaxBufferedReceiveBytes = 4 * 1024 * 1024;
+            tcp.ReceiveBodyTimeout = TimeSpan.FromSeconds(7);
+            tcp.UseCompression = true;
+            tcp.UseEncryption = true;
+            tcp.CompressionThreshold = 128;
+            tcp.EncryptionKeyProvider = keyProvider;
+        }));
+        using var provider = services.BuildServiceProvider();
+        var config = Assert.Single(provider.GetRequiredService<IOptions<PulseServerOptions>>().Value.Transports);
+        var tcpProvider = provider.GetServices<ITransportProvider>()
+            .Single(item => item.TransportType == TransportType.TCP.ToString());
+        using var listener = tcpProvider.CreateServerListener(config, NullLoggerFactory.Instance);
+        var mapped = (TcpTransportOptions)typeof(TcpServerListener)
+            .GetField("_options", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(listener)!;
+
+        Assert.Equal(4096, mapped.MaxPacketSize);
+        Assert.Equal(65536, mapped.MaxSendPacketSize);
+        Assert.Equal(1024, mapped.MaxReceivePacketSize);
+        Assert.Equal(32768, mapped.RecvBufferSize);
+        Assert.Equal(512, mapped.ReceiveBufferSize);
+        Assert.Equal(2 * 1024 * 1024, mapped.MaxBufferedSendBytes);
+        Assert.Equal(4 * 1024 * 1024, mapped.MaxBufferedReceiveBytes);
+        Assert.Equal(TimeSpan.FromSeconds(7), mapped.ReceiveBodyTimeout);
+        Assert.True(mapped.UseCompression);
+        Assert.True(mapped.UseEncryption);
+        Assert.Equal(128, mapped.CompressionThreshold);
+        Assert.Same(keyProvider, mapped.EncryptionKeyProvider);
+    }
+
+    private sealed class TestKeyProvider : ITransportEncryptionKeyProvider
+    {
+        private readonly TransportEncryptionKey _key = new(11, Enumerable.Repeat((byte)0x5A, 32).ToArray());
+        public TransportEncryptionKey GetCurrentKey() => _key;
+        public bool TryGetKey(uint keyId, out TransportEncryptionKey key)
+        {
+            key = _key;
+            return keyId == _key.KeyId;
+        }
+    }
+
     [Fact]
     public async Task DiRegisteredProvider_MustRejectLegacyV1Handshake()
     {
