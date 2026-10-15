@@ -30,6 +30,7 @@ Unity UPM 包与 `PulseRPC.Client` NuGet 包使用不含 IDE CodeFix 的专用 `
 - 生成代码应可读，便于定位用户契约错误。
 - 新增生成行为时必须补 SourceGenerator 测试。
 - 客户端与服务端生成器均使用 `IIncrementalGenerator`；配置和语义模型输出必须具有稳定值相等语义。CI 测试会对同一 `Compilation` 连续运行两次，并拒绝第二次输出仍为 `Modified`。
+- 客户端 Hub 代理通过 `ClientRpc` 强类型 helper 管理请求与响应的缓冲生命周期；内置 TCP 可直接序列化发送，旧生成代理的 `ArrayBufferWriter<byte>` 租用契约仍保留。强类型响应在原调用上下文反序列化后才释放内部接收 owner。
 - 指定连接注册 Receiver 时，生成扩展会把对应 Dispatcher 直接注册到该连接上下文；不支持的契约形态必须产生生成器诊断，不能生成空 token 或静默 no-op。
 - Receiver 注册时捕获当前 `SynchronizationContext`，事件和反向 RPC 在该上下文执行；没有上下文时使用通道工作线程。内置通道默认按连接顺序等待事件的 `Task`/`ValueTask` 完成，事件参数中的 `CancellationToken` 在通道关闭或消息处理超时（默认 5 秒）时取消。响应完成不等待 Receiver 队列，因此回调可以异步等待正向 RPC。自定义 `IClientChannel` 若承接生成的 Receiver 事件，须实现可选的 `PulseRPC.Abstractions.Channels.IAsyncEventClientChannel` 能力。
 

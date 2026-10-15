@@ -2,6 +2,32 @@
 
 本文记录当前推荐迁移方向。历史设计文档中的 `BaseService`、`ConcurrentServiceBase`、旧 ServiceDiscovery 包名和旧 Receiver 模型不再作为新代码入口。
 
+## 强类型 RPC 与内部缓冲所有权
+
+新生成的 Hub 代理调用 `ClientRpc.InvokeAsync<TRequest, TResponse>` / `SendAsync<TRequest>`，
+需搭配包含该 helper 的客户端运行时升级。旧生成代理不必重生成：旧租用接口仍返回
+`ArrayBufferWriter<byte>`，旧 raw API 和线上协议保持兼容。自定义通道继续通过 `IHubAddressedClientChannel` 调用。
+
+内置 TCP 将请求或响应直接写入发送 owner，发送完成即可归还请求缓冲，无需等业务响应。
+强类型响应的接收 owner 保留至原调用上下文中的反序列化完成，不改变 Unity formatter 的调用上下文。
+公开 raw 数据仍可独立保留。启用接收硬配额时，须同时容纳内部排队、处理中和等待客户端上下文恢复的缓冲；
+不能只按单次 socket 读取大小设置额度。
+
+## TCP 方向限制与内存准入
+
+现有 `MaxPacketSize`、`RecvBufferSize` 和 TCP/节点 wire 格式保持兼容，不需要重新生成代理。
+只有显式设置 `MaxSendPacketSize`、`MaxReceivePacketSize` 或 `ReceiveBufferSize` 时才覆盖对应旧值；
+节点方向上限默认沿用 `MaxFrameSize`。小上行、大下行的游戏配置应在两端对应设置相反的收发上限。
+
+可分别启用 `MaxBufferedSendBytes` / `MaxBufferedReceiveBytes` 活跃缓冲配额（默认 `0`）。
+配额需要容纳变换工作区、实际发送帧以及扩容时同时存活的旧、新数组，不应仅按逻辑 payload 大小设置。
+详见[传输与连接模型](../concepts/transport-model.md#tcp-与-kcp)中的作用范围与所有权边界。
+满载发送会返回 `false`；应用应沿用现有发送失败处理，避免无界重试。
+
+TCP 包体默认须在合法帧头到达后 30 秒内收完；慢速大包可显式增大 `ReceiveBodyTimeout`，空闲连接不受影响。
+响应超过既有 1 MiB 上限现在返回 `RESPONSE_TOO_LARGE`，替代此前的静默跳过和请求超时；
+错误仍沿用现有错误消息协议。业务可据此拆分过大的下行响应。
+
 ## 迁移到安全的 Actor 交接与客户端回调
 
 - Actor 迁移传输应实现 `PulseRPC.Abstractions.Clustering.IActorMigrationTransport` 的 Prepare / Complete / Abort，并通过已认证节点 RPC 调用目标协调器的对应入口。仅发送快照的旧传输及直接 `MigrateInAsync` 导入会明确拒绝。使用共享迁移租约存储、正常服务工厂和带 `PulseServiceManager` 的协调器，详见[Actor 迁移接线](client-server.md#l3-actor-状态迁移)。
