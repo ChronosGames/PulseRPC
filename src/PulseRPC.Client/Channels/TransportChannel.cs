@@ -27,6 +27,7 @@ namespace PulseRPC.Client.Channels;
 internal class TransportChannel : TransportChannelBase, IHubAddressedClientChannel, IAsyncEventClientChannel
 {
     private readonly IClientTransport _transport;
+    private readonly TcpClientTransport? _ownedTcpTransport;
     private readonly ISerializerProvider _serializerProvider;
     private readonly TransportChannelOptions _options;
     private readonly object _syncRoot = new object();
@@ -57,6 +58,8 @@ internal class TransportChannel : TransportChannelBase, IHubAddressedClientChann
     // 优化: 预分配的消息头池
     private readonly UnityCompatibleObjectPool<MessageHeader> _messageHeaderPool;
     private readonly UnityCompatibleObjectPool<ArrayBufferWriter<byte>> _bufferWriterPool;
+    private const int MaxRetainedWriterCapacity = 64 * 1024;
+    private const int MaxRetainedWriterBytes = 256 * 1024;
 
     // === TransportChannelBase 抽象成员实现 ===
 
@@ -106,6 +109,8 @@ internal class TransportChannel : TransportChannelBase, IHubAddressedClientChann
         ILogger<TransportChannel>? logger = null)
     {
         _transport = transport;
+        // A derived transport may override SendAsync or publish its own receive events.
+        _ownedTcpTransport = transport.GetType() == typeof(TcpClientTransport) ? (TcpClientTransport)transport : null;
         _serializerProvider = serializerProvider;
         _options = options ?? new TransportChannelOptions();
         _logger = logger ?? NullLogger<TransportChannel>.Instance;
@@ -126,7 +131,9 @@ internal class TransportChannel : TransportChannelBase, IHubAddressedClientChann
 
         // 初始化对象池
         _messageHeaderPool = new UnityCompatibleObjectPool<MessageHeader>(() => new MessageHeader(), ResetMessageHeader, 32);
-        _bufferWriterPool = new UnityCompatibleObjectPool<ArrayBufferWriter<byte>>(() => new ArrayBufferWriter<byte>(4096), ResetBufferWriter, 32);
+        _bufferWriterPool = new UnityCompatibleObjectPool<ArrayBufferWriter<byte>>(
+            () => new ArrayBufferWriter<byte>(4096), ResetBufferWriter, 32,
+            writer => writer.Capacity, MaxRetainedWriterCapacity, MaxRetainedWriterBytes);
 
         // 初始化零拷贝组件
         _responseManager = new ResponseContextManager(shardCount: 16, defaultTimeout: _options.DefaultTimeout);
@@ -150,7 +157,10 @@ internal class TransportChannel : TransportChannelBase, IHubAddressedClientChann
         _messageProcessingTasks[_options.MessageProcessingConcurrency] =
             Task.Run(() => ProcessMessageQueueAsync(_controlQueue.Reader));
 
-        _transport.DataReceived += OnTransportDataReceived;
+        if (_ownedTcpTransport != null)
+            _ownedTcpTransport.OwnedDataReceived = OnOwnedTransportDataReceived;
+        else
+            _transport.DataReceived += OnTransportDataReceived;
         _transport.StateChanged += OnTransportStateChanged;
 
         if (_options.HeartbeatInterval > TimeSpan.Zero)
@@ -365,10 +375,18 @@ internal class TransportChannel : TransportChannelBase, IHubAddressedClientChann
 
     private void OnTransportDataReceived(object? sender, TransportDataEventArgs e)
     {
+        IMemoryOwner<byte>? owner = null;
+        ProcessReceivedData(e.Data, ownsTransportBuffer: false, ref owner);
+    }
+
+    private void OnOwnedTransportDataReceived(ReadOnlyMemory<byte> data, ref IMemoryOwner<byte>? owner)
+        => ProcessReceivedData(data, ownsTransportBuffer: true, ref owner);
+
+    private void ProcessReceivedData(ReadOnlyMemory<byte> data, bool ownsTransportBuffer, ref IMemoryOwner<byte>? owner)
+    {
         try
         {
             if (_disposed || _cts.IsCancellationRequested) return;
-            var data = e.Data;
             if (data.Length < 4)
             {
                 if (_logger.IsEnabled(LogLevel.Warning))
@@ -414,7 +432,7 @@ internal class TransportChannel : TransportChannelBase, IHubAddressedClientChann
             // Pending completions must not wait for a callback that is itself awaiting an RPC.
             if (header.Type == MessageType.Response)
             {
-                ProcessResponse(message);
+                ProcessResponse(message, ownsTransportBuffer, ref owner);
                 return;
             }
             if (header.Type == MessageType.Error)
@@ -423,6 +441,10 @@ internal class TransportChannel : TransportChannelBase, IHubAddressedClientChann
                 return;
             }
             if (header.Type == MessageType.Pong) return;
+            // Public raw callbacks can retain their input after returning. Keep that contract
+            // while typed RPC responses transfer their owner to the awaiting call above.
+            if (ownsTransportBuffer)
+                message = new NetworkMessage(header, message.BodyMemory.ToArray());
             if (header.Type == MessageType.Ping)
             {
                 // Heartbeats must progress while game callbacks await work; excess probes
@@ -534,8 +556,17 @@ internal class TransportChannel : TransportChannelBase, IHubAddressedClientChann
 
     private void ProcessResponse(NetworkMessage message)
     {
+        IMemoryOwner<byte>? owner = null;
+        ProcessResponse(message, ownsTransportBuffer: false, ref owner);
+    }
+
+    private void ProcessResponse(NetworkMessage message, bool ownsTransportBuffer, ref IMemoryOwner<byte>? owner)
+    {
         // 统一使用 ResponseContextManager 处理响应
-        if (!_responseManager.TryComplete(message.Header.MessageId, message.GetBody()))
+        var completed = ownsTransportBuffer
+            ? _responseManager.TryCompleteOwned(message.Header.MessageId, message.GetBody(), ref owner)
+            : _responseManager.TryComplete(message.Header.MessageId, message.GetBody());
+        if (!completed)
         {
             if (_logger.IsEnabled(LogLevel.Warning))
             {
@@ -697,6 +728,120 @@ internal class TransportChannel : TransportChannelBase, IHubAddressedClientChann
         }
 
         return InvokeRawCoreAsync(hub, protocolId, serializedRequest, cancellationToken);
+    }
+
+    internal async ValueTask<TResponse> InvokeTypedAsync<TRequest, TResponse>(
+        string hub, ushort protocolId, TRequest request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cts.Token);
+        requestCts.Token.ThrowIfCancellationRequested();
+        if (_options.DefaultTimeout > TimeSpan.Zero) requestCts.CancelAfter(_options.DefaultTimeout);
+
+        var messageId = Guid.NewGuid();
+        var context = new TypedResponseContext
+        {
+            MessageId = messageId,
+            EnqueueTimestamp = Stopwatch.GetTimestamp()
+        };
+        _responseManager.Register(context);
+        context.CancellationRegistration = cancellationToken.Register(() =>
+        {
+            _responseManager.TryCancel(messageId, new OperationCanceledException(cancellationToken), disposeRegistration: false);
+            TrackCancelSend(messageId);
+        });
+
+        OwnedResponse response;
+        try
+        {
+            var header = new MessageHeader
+            {
+                Type = MessageType.Request,
+                MessageId = messageId,
+                ProtocolId = protocolId,
+                ServiceName = hub,
+                MethodName = string.Empty,
+                Flags = MessageFlags.RequireResponse,
+                Timestamp = DateTimeOffset.UtcNow.Ticks,
+                TimeoutMs = _options.DefaultTimeout > TimeSpan.Zero
+                    ? (int)Math.Clamp(_options.DefaultTimeout.TotalMilliseconds, 0, int.MaxValue) : 0
+            };
+            try
+            {
+                if (!await SendTypedMessageAsync(header, request, requestCts.Token))
+                {
+                    requestCts.Token.ThrowIfCancellationRequested();
+                    throw new IOException("RPC request was rejected by the transport.");
+                }
+            }
+            finally { request = default!; }
+            response = await context.Task;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && !_cts.IsCancellationRequested && requestCts.IsCancellationRequested)
+        {
+            var error = new TimeoutException("RPC deadline expired while sending the request.");
+            _responseManager.TrySetException(messageId, error);
+            await context.ReleaseResponseAsync();
+            throw error;
+        }
+        catch (Exception exception)
+        {
+            _responseManager.TrySetException(messageId, exception);
+            await context.ReleaseResponseAsync();
+            throw;
+        }
+        using (response)
+            return MemoryPack.MemoryPackSerializer.Deserialize<TResponse>(response.Payload.Span)!;
+    }
+
+    internal async ValueTask SendTypedCommandAsync<TRequest>(
+        string hub, ushort protocolId, TRequest request, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        _cts.Token.ThrowIfCancellationRequested();
+        var header = new MessageHeader
+        {
+            Type = MessageType.OneWay,
+            MessageId = Guid.NewGuid(),
+            ProtocolId = protocolId,
+            ServiceName = hub,
+            MethodName = string.Empty,
+            Flags = MessageFlags.None,
+            Timestamp = DateTimeOffset.UtcNow.Ticks
+        };
+        if (!await SendTypedMessageAsync(header, request, cancellationToken).ConfigureAwait(false))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new IOException("RPC command was rejected by the transport.");
+        }
+    }
+
+    private async Task<bool> SendTypedMessageAsync<TRequest>(
+        MessageHeader header, TRequest request, CancellationToken cancellationToken)
+    {
+        if (_ownedTcpTransport != null)
+        {
+            return await _ownedTcpTransport.SendSerializedAsync(writer =>
+            {
+                writer.GetSpan(4);
+                writer.Advance(4);
+                MemoryPack.MemoryPackSerializer.Serialize(writer, header);
+                BinaryPrimitives.WriteInt32LittleEndian(writer.WrittenSpan, writer.WrittenCount - 4);
+                MemoryPack.MemoryPackSerializer.Serialize(writer, request);
+            }, _ownedTcpTransport.MaxSendPacketSize, cancellationToken).ConfigureAwait(false);
+        }
+
+        var buffer = _bufferWriterPool.Get();
+        try
+        {
+            var headerBytes = MemoryPack.MemoryPackSerializer.Serialize(header);
+            BinaryPrimitives.WriteInt32LittleEndian(buffer.GetSpan(4), headerBytes.Length);
+            buffer.Advance(4);
+            buffer.Write(headerBytes);
+            MemoryPack.MemoryPackSerializer.Serialize(buffer, request);
+            return await _transport.SendAsync(buffer.WrittenMemory, cancellationToken).ConfigureAwait(false);
+        }
+        finally { _bufferWriterPool.Return(buffer); }
     }
 
     private async ValueTask<ReadOnlyMemory<byte>> InvokeRawCoreAsync(
@@ -1167,11 +1312,15 @@ internal class TransportChannel : TransportChannelBase, IHubAddressedClientChann
         }
 
         _disposed = true;
+        _bufferWriterPool.Close();
 
         try
         {
             // 取消订阅事件处理程序，防止内存泄漏
-            _transport.DataReceived -= OnTransportDataReceived;
+            if (_ownedTcpTransport != null)
+                _ownedTcpTransport.OwnedDataReceived = null;
+            else
+                _transport.DataReceived -= OnTransportDataReceived;
             _transport.StateChanged -= OnTransportStateChanged;
 
             if (_abortiveDisposeRequested && _transport is IAbortableClientTransport abortableTransport)
@@ -1267,23 +1416,41 @@ public class UnityCompatibleObjectPool<T> where T : class
     private readonly Action<T> _resetAction;
     private readonly ConcurrentQueue<T> _objects;
     private readonly int _maxCapacity;
+    private readonly Func<T, int>? _retainedSize;
+    private readonly int _maxRetainedObjectSize;
+    private readonly long _maxRetainedBytes;
     private int _currentCount;
+    private long _retainedBytes;
+    private bool _closed;
 
     public UnityCompatibleObjectPool(Func<T> createFunc, Action<T> resetAction, int maxCapacity = 32)
+        : this(createFunc, resetAction, maxCapacity, null, int.MaxValue, long.MaxValue)
+    {
+    }
+
+    internal UnityCompatibleObjectPool(Func<T> createFunc, Action<T> resetAction, int maxCapacity,
+        Func<T, int>? retainedSize, int maxRetainedObjectSize, long maxRetainedBytes)
     {
         _createFunc = createFunc;
         _resetAction = resetAction;
         _maxCapacity = maxCapacity;
         _objects = new ConcurrentQueue<T>();
         _currentCount = 0;
+        _retainedSize = retainedSize;
+        _maxRetainedObjectSize = maxRetainedObjectSize;
+        _maxRetainedBytes = maxRetainedBytes;
     }
 
     public T Get()
     {
-        if (_objects.TryDequeue(out var item))
+        lock (_objects)
         {
-            Interlocked.Decrement(ref _currentCount);
-            return item;
+            if (_objects.TryDequeue(out var item))
+            {
+                _currentCount--;
+                _retainedBytes -= _retainedSize?.Invoke(item) ?? 0;
+                return item;
+            }
         }
 
         return _createFunc();
@@ -1293,17 +1460,33 @@ public class UnityCompatibleObjectPool<T> where T : class
     {
         try
         {
+            var size = _retainedSize?.Invoke(item) ?? 0;
+            if (size < 0 || size > _maxRetainedObjectSize) return;
             _resetAction(item);
 
-            if (_currentCount < _maxCapacity)
+            lock (_objects)
             {
+                if (_closed || _currentCount >= _maxCapacity || size > _maxRetainedBytes - _retainedBytes)
+                    return;
                 _objects.Enqueue(item);
-                Interlocked.Increment(ref _currentCount);
+                _currentCount++;
+                _retainedBytes += size;
             }
         }
         catch
         {
             // 重置失败时忽略该对象
+        }
+    }
+
+    internal void Close()
+    {
+        lock (_objects)
+        {
+            _closed = true;
+            _objects.Clear();
+            _currentCount = 0;
+            _retainedBytes = 0;
         }
     }
 }

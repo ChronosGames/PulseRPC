@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Buffers;
 using System.Diagnostics;
 using PulseRPC.Channels;
 
@@ -64,6 +65,16 @@ public sealed class ResponseContextManager : IDisposable
     /// <returns>如果找到并完成了响应上下文返回true，否则返回false</returns>
     public bool TryComplete(Guid messageId, ReadOnlyMemory<byte> responseBody)
     {
+        IMemoryOwner<byte>? owner = null;
+        return TryCompleteCore(messageId, responseBody, ref owner, copyRawResponse: false);
+    }
+
+    internal bool TryCompleteOwned(Guid messageId, ReadOnlyMemory<byte> responseBody, ref IMemoryOwner<byte>? owner)
+        => TryCompleteCore(messageId, responseBody, ref owner, copyRawResponse: true);
+
+    private bool TryCompleteCore(Guid messageId, ReadOnlyMemory<byte> responseBody,
+        ref IMemoryOwner<byte>? owner, bool copyRawResponse)
+    {
         var shard = GetShard(messageId);
         if (!shard.TryRemove(messageId, out var context))
         {
@@ -76,11 +87,14 @@ public sealed class ResponseContextManager : IDisposable
             context.CancellationRegistration.Dispose();
 
             // 完成任务
-            context.Tcs.TrySetResult(responseBody);
+            if (context is TypedResponseContext typed)
+                return typed.TryComplete(responseBody, ref owner);
+            context.Tcs.TrySetResult(copyRawResponse ? responseBody.ToArray() : responseBody);
             return true;
         }
-        catch
+        catch (Exception exception)
         {
+            TryFail(context, exception);
             return false;
         }
     }
@@ -111,7 +125,10 @@ public sealed class ResponseContextManager : IDisposable
                 context.CancellationRegistration.Dispose();
             }
 
-            context.Tcs.TrySetCanceled(exception.CancellationToken);
+            if (context is TypedResponseContext typed)
+                typed.TryCancel(exception.CancellationToken);
+            else
+                context.Tcs.TrySetCanceled(exception.CancellationToken);
         }
         catch
         {
@@ -134,7 +151,7 @@ public sealed class ResponseContextManager : IDisposable
         try
         {
             context.CancellationRegistration.Dispose();
-            return context.Tcs.TrySetException(exception);
+            return TryFail(context, exception);
         }
         catch
         {
@@ -167,7 +184,7 @@ public sealed class ResponseContextManager : IDisposable
                 try
                 {
                     context.CancellationRegistration.Dispose();
-                    if (context.Tcs.TrySetException(exception))
+                    if (TryFail(context, exception))
                     {
                         failed++;
                     }
@@ -224,7 +241,7 @@ public sealed class ResponseContextManager : IDisposable
                     try
                     {
                         context.CancellationRegistration.Dispose();
-                        context.Tcs.TrySetException(new TimeoutException($"Request {kvp.Key} timed out after {_defaultTimeout}"));
+                        TryFail(context, new TimeoutException($"Request {kvp.Key} timed out after {_defaultTimeout}"));
                     }
                     catch
                     {
@@ -271,7 +288,7 @@ public sealed class ResponseContextManager : IDisposable
                     try
                     {
                         context.CancellationRegistration.Dispose();
-                        context.Tcs.TrySetException(new ObjectDisposedException(nameof(ResponseContextManager)));
+                        TryFail(context, new ObjectDisposedException(nameof(ResponseContextManager)));
                     }
                     catch
                     {
@@ -282,4 +299,9 @@ public sealed class ResponseContextManager : IDisposable
             shard.Clear();
         }
     }
+
+    private static bool TryFail(ResponseContext context, Exception exception)
+        => context is TypedResponseContext typed
+            ? typed.TryFail(exception)
+            : context.Tcs.TrySetException(exception);
 }

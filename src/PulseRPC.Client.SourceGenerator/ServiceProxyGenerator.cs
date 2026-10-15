@@ -1,4 +1,4 @@
-﻿using System.Collections.Immutable;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
@@ -1013,77 +1013,15 @@ public class ServiceProxyGenerator : IIncrementalGenerator
         string indent)
     {
         var constName = ProtocolIdGenerator.GetProtocolIdConstantName(methodSymbol);
-        var innerIndent = indent + "    ";
-
-        sb.AppendLine($"{indent}// ========== 零拷贝优化路径：Request/Response ==========");
-        sb.AppendLine($"{indent}// 使用协议号: {constName} = 0x{protocolId:X4} ({protocolId})");
-        sb.AppendLine($"{indent}// Step 1: 租借序列化缓冲区");
-        sb.AppendLine($"{indent}var __buffer__ = _connection.RentSerializationBuffer(256);");
-        sb.AppendLine($"{indent}try");
-        sb.AppendLine($"{indent}{{");
-
-        // Step 2: 显式 MemoryPack 序列化
-        if (dataParameters.Count == 0)
-        {
-            // 无参数
-            sb.AppendLine($"{innerIndent}// 无参数，序列化空对象");
-            sb.AppendLine($"{innerIndent}MemoryPack.MemoryPackSerializer.Serialize(__buffer__, PulseRPC.EmptyResponse.Instance);");
-        }
-        else if (dataParameters.Count == 1)
-        {
-            // 单参数
-            var param = dataParameters[0];
-            sb.AppendLine($"{innerIndent}// 序列化单个参数");
-            sb.AppendLine($"{innerIndent}MemoryPack.MemoryPackSerializer.Serialize(__buffer__, {param.Name});");
-        }
-        else
-        {
-            // 多参数：创建元组
-            var tupleType = "(" + string.Join(", ", dataParameters.Select(p => p.Type.ToDisplayString())) + ")";
-            var tupleValues = "(" + string.Join(", ", dataParameters.Select(p => p.Name)) + ")";
-            sb.AppendLine($"{innerIndent}// 序列化多个参数为元组");
-            sb.AppendLine($"{innerIndent}var __request__ = {tupleValues};");
-            sb.AppendLine($"{innerIndent}MemoryPack.MemoryPackSerializer.Serialize(__buffer__, __request__);");
-        }
-
-        sb.AppendLine($"");
-        sb.AppendLine($"{innerIndent}// Step 3: 获取已序列化的字节");
-        sb.AppendLine($"{innerIndent}var __serializedRequest__ = __buffer__ is System.Buffers.ArrayBufferWriter<byte> __abw__ ");
-        sb.AppendLine($"{innerIndent}    ? __abw__.WrittenMemory ");
-        sb.AppendLine($"{innerIndent}    : System.ReadOnlyMemory<byte>.Empty;");
-        sb.AppendLine($"");
-        sb.AppendLine($"{innerIndent}// Step 4: 使用协议号发送并等待响应（零拷贝）");
+        var (requestType, requestValue) = GetRequestExpression(dataParameters);
         var canonicalHub = interfaceName.TrimStart('I');
-        sb.AppendLine($"{innerIndent}var __hubChannel__ = _connection as PulseRPC.Client.IHubAddressedClientChannel");
-        sb.AppendLine($"{innerIndent}    ?? throw new InvalidOperationException(\"Generated PulseRPC stubs require IHubAddressedClientChannel for strict Hub routing.\");");
-        sb.AppendLine($"{innerIndent}var __responseBytes__ = await __hubChannel__.InvokeHubRawAsync(\"{canonicalHub}\",");
-        sb.AppendLine($"{innerIndent}    protocolId: {constName},");
-        sb.AppendLine($"{innerIndent}    serializedRequest: __serializedRequest__,");
-        sb.AppendLine($"{innerIndent}    cancellationToken: {tokenName});");
-        sb.AppendLine($"");
-
-        // Step 5: 反序列化响应
-        if (responseType == "PulseRPC.EmptyResponse" || responseType == "EmptyResponse")
-        {
-            sb.AppendLine($"{innerIndent}// 空响应，直接返回");
-            sb.AppendLine($"{innerIndent}return;");
-        }
-        else
-        {
-            sb.AppendLine($"{innerIndent}// Step 5: 显式反序列化响应");
-            sb.AppendLine($"{innerIndent}return MemoryPack.MemoryPackSerializer.Deserialize<{responseType}>(__responseBytes__.Span)!;");
-        }
-
-        sb.AppendLine($"{indent}}}");
-        sb.AppendLine($"{indent}finally");
-        sb.AppendLine($"{indent}{{");
-        sb.AppendLine($"{innerIndent}// Step 6: 归还缓冲区");
-        sb.AppendLine($"{innerIndent}_connection.ReturnSerializationBuffer(__buffer__);");
-        sb.AppendLine($"{indent}}}");
+        sb.AppendLine($"{indent}return await PulseRPC.Client.ClientRpc.InvokeAsync<{requestType}, {responseType}>(");
+        sb.AppendLine($"{indent}    _connection, \"{canonicalHub}\", protocolId: {constName},");
+        sb.AppendLine($"{indent}    request: {requestValue}, cancellationToken: {tokenName});");
     }
 
     /// <summary>
-    /// 生成 Command/OneWay 方法体（零拷贝优化）
+    /// 生成 Command/OneWay 方法体
     /// </summary>
     private static void GenerateCommandMethodBody(
         StringBuilder sb,
@@ -1096,55 +1034,21 @@ public class ServiceProxyGenerator : IIncrementalGenerator
         string indent)
     {
         var constName = ProtocolIdGenerator.GetProtocolIdConstantName(methodSymbol);
-        var innerIndent = indent + "    ";
-
-        sb.AppendLine($"{indent}// ========== 零拷贝优化路径：Command/OneWay ==========");
-        sb.AppendLine($"{indent}// 使用协议号: {constName} = 0x{protocolId:X4} ({protocolId})");
-        sb.AppendLine($"{indent}// Step 1: 租借序列化缓冲区");
-        sb.AppendLine($"{indent}var __buffer__ = _connection.RentSerializationBuffer(256);");
-        sb.AppendLine($"{indent}try");
-        sb.AppendLine($"{indent}{{");
-
-        // Step 2: 显式 MemoryPack 序列化
-        if (dataParameters.Count == 0)
-        {
-            sb.AppendLine($"{innerIndent}// 无参数，序列化空对象");
-            sb.AppendLine($"{innerIndent}MemoryPack.MemoryPackSerializer.Serialize(__buffer__, PulseRPC.EmptyResponse.Instance);");
-        }
-        else if (dataParameters.Count == 1)
-        {
-            var param = dataParameters[0];
-            sb.AppendLine($"{innerIndent}// 序列化单个参数");
-            sb.AppendLine($"{innerIndent}MemoryPack.MemoryPackSerializer.Serialize(__buffer__, {param.Name});");
-        }
-        else
-        {
-            var tupleValues = "(" + string.Join(", ", dataParameters.Select(p => p.Name)) + ")";
-            sb.AppendLine($"{innerIndent}// 序列化多个参数为元组");
-            sb.AppendLine($"{innerIndent}var __command__ = {tupleValues};");
-            sb.AppendLine($"{innerIndent}MemoryPack.MemoryPackSerializer.Serialize(__buffer__, __command__);");
-        }
-
-        sb.AppendLine($"");
-        sb.AppendLine($"{innerIndent}// Step 3: 获取已序列化的字节");
-        sb.AppendLine($"{innerIndent}var __serializedCommand__ = __buffer__ is System.Buffers.ArrayBufferWriter<byte> __abw__");
-        sb.AppendLine($"{innerIndent}    ? __abw__.WrittenMemory");
-        sb.AppendLine($"{innerIndent}    : System.ReadOnlyMemory<byte>.Empty;");
-        sb.AppendLine($"");
-        sb.AppendLine($"{innerIndent}// Step 4: 使用协议号发送（零拷贝，无需等待响应）");
+        var (requestType, requestValue) = GetRequestExpression(dataParameters);
         var canonicalHub = interfaceName.TrimStart('I');
-        sb.AppendLine($"{innerIndent}var __hubChannel__ = _connection as PulseRPC.Client.IHubAddressedClientChannel");
-        sb.AppendLine($"{innerIndent}    ?? throw new InvalidOperationException(\"Generated PulseRPC stubs require IHubAddressedClientChannel for strict Hub routing.\");");
-        sb.AppendLine($"{innerIndent}await __hubChannel__.SendHubCommandAsync(\"{canonicalHub}\",");
-        sb.AppendLine($"{innerIndent}    protocolId: {constName},");
-        sb.AppendLine($"{innerIndent}    serializedCommand: __serializedCommand__,");
-        sb.AppendLine($"{innerIndent}    cancellationToken: {tokenName});");
-        sb.AppendLine($"{indent}}}");
-        sb.AppendLine($"{indent}finally");
-        sb.AppendLine($"{indent}{{");
-        sb.AppendLine($"{innerIndent}// Step 5: 归还缓冲区");
-        sb.AppendLine($"{innerIndent}_connection.ReturnSerializationBuffer(__buffer__);");
-        sb.AppendLine($"{indent}}}");
+        sb.AppendLine($"{indent}await PulseRPC.Client.ClientRpc.SendAsync<{requestType}>(");
+        sb.AppendLine($"{indent}    _connection, \"{canonicalHub}\", protocolId: {constName},");
+        sb.AppendLine($"{indent}    request: {requestValue}, cancellationToken: {tokenName});");
+    }
+
+    private static (string Type, string Value) GetRequestExpression(List<IParameterSymbol> parameters)
+    {
+        if (parameters.Count == 0)
+            return ("PulseRPC.EmptyResponse", "PulseRPC.EmptyResponse.Instance");
+        if (parameters.Count == 1)
+            return (parameters[0].Type.ToDisplayString(), parameters[0].Name);
+        return ("(" + string.Join(", ", parameters.Select(parameter => parameter.Type.ToDisplayString())) + ")",
+            "(" + string.Join(", ", parameters.Select(parameter => parameter.Name)) + ")");
     }
 
     /// <summary>

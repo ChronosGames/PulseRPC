@@ -64,6 +64,10 @@ public sealed class AotPreservationGenerationTests
             Source,
             "AotPreservationTestAssembly",
             memoryPackReference);
+        compilation = compilation.WithOptions(compilation.Options.WithSpecificDiagnosticOptions(
+            compilation.Options.SpecificDiagnosticOptions
+                .SetItem("CS8604", ReportDiagnostic.Error)
+                .SetItem("CS8625", ReportDiagnostic.Error)));
         var unityParseOptions = new CSharpParseOptions(
             LanguageVersion.CSharp9,
             preprocessorSymbols: new[] { "UNITY_2019_1_OR_NEWER" });
@@ -101,6 +105,9 @@ public sealed class AotPreservationGenerationTests
         generatedSource.Should().Contain("ClientChannelGenericExtensions.RegisterReceiver<global::AotPreservationTestNs.IAotReceiver>");
         generatedSource.Should().Contain("typeof(global::AotPreservationTestNs.IAotHubStub)");
         generatedSource.Should().Contain("typeof(global::AotPreservationTestNs.AotReceiverDispatcher)");
+        generatedSource.Should().Contain("ClientRpc.InvokeAsync<global::AotPreservationTestNs.AotPayload, global::AotPreservationTestNs.AotReply>");
+        generatedSource.Should().Contain("ClientRpc.SendAsync<global::PulseRPC.EmptyResponse>");
+        generatedSource.Should().Contain("ClientRpc.SendAsync<(global::AotPreservationTestNs.AotPayload, int)>");
 
         generatedSource.Should().Contain("default(global::AotPreservationTestNs.AotPayload)");
         generatedSource.Should().Contain("Deserialize<global::AotPreservationTestNs.AotPayload>");

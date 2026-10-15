@@ -1,4 +1,7 @@
 #nullable enable
+PulseRPC.Client.ClientRpc
+static PulseRPC.Client.ClientRpc.InvokeAsync<TRequest, TResponse>(PulseRPC.Client.IClientChannel! channel, string! hub, ushort protocolId, TRequest request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<TResponse>
+static PulseRPC.Client.ClientRpc.SendAsync<TRequest>(PulseRPC.Client.IClientChannel! channel, string! hub, ushort protocolId, TRequest request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 PulseRPC.Client.Configuration.ClientOptions.LoadBalancing.get -> PulseRPC.Client.Configuration.ConnectionLoadBalancingOptions!
 PulseRPC.Client.Configuration.ClientOptions.LoadBalancing.set -> void
 PulseRPC.Client.Configuration.ConnectionLoadBalancingOptions
