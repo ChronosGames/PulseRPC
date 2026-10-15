@@ -135,14 +135,17 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
             connectedSubscribed = true;
             _channelManager.ChannelDisconnected += OnChannelDisconnected;
             disconnectedSubscribed = true;
-            _channelManager.ChannelMessageParsed += OnChannelMessageParsed;
+            if (_channelManager is ServerChannelManager runtimeManager)
+                runtimeManager.RegisterMessageReceiver(OnOwnedChannelMessageParsed);
+            else
+                _channelManager.ChannelMessageParsed += OnChannelMessageParsed;
             messageSubscribed = true;
         }
         catch
         {
             if (messageSubscribed)
             {
-                try { _channelManager.ChannelMessageParsed -= OnChannelMessageParsed; } catch { }
+                try { UnsubscribeMessageReceiver(); } catch { }
             }
 
             if (disconnectedSubscribed)
@@ -625,17 +628,37 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
         => UnregisterConnection(e.Channel);
 
     private void OnChannelMessageParsed(object? sender, PulseRPC.Server.Transport.MessageParsedEventArgs eventArgs)
+        => RouteParsedMessage(eventArgs.ConnectionId, eventArgs.MessagePacket,
+            DetermineMessagePriority(eventArgs.MessagePacket.Header), sender as IServerChannel);
+
+    private void OnOwnedChannelMessageParsed(IServerChannel channel, ref MessagePacketHolder? holder)
+    {
+        var message = holder!;
+        var priority = DetermineMessagePriority(message.Header);
+        holder = null;
+        RouteParsedMessage(channel.ConnectionId, message, priority, channel);
+    }
+
+    private void UnsubscribeMessageReceiver()
+    {
+        if (_channelManager is ServerChannelManager runtimeManager)
+            runtimeManager.UnregisterMessageReceiver(OnOwnedChannelMessageParsed);
+        else
+            _channelManager.ChannelMessageParsed -= OnChannelMessageParsed;
+    }
+
+    private void RouteParsedMessage(string connectionId, MessagePacketHolder message,
+        MessagePriority priority, IServerChannel? sourceChannel)
     {
         // 将消息路由到引擎
         // 传递完整消息包而非仅 Payload
-        var header = eventArgs.MessagePacket.Header;
-        var priority = DetermineMessagePriority(header);
+        var header = message.Header;
 
         var success = TryEnqueueMessageCore(
-            eventArgs.ConnectionId,
-            eventArgs.MessagePacket, // 传递完整结构
+            connectionId,
+            message, // 传递完整结构
             priority,
-            sender as IServerChannel);
+            sourceChannel);
 
         if (success)
         {
@@ -643,7 +666,7 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
             {
                 _logger.LogTrace(
                     "[消息路由] {ConnectionId} 消息已成功路由到引擎: 服务={ServiceName}, 方法={MethodName}, MessageId={MessageId}",
-                    eventArgs.ConnectionId,
+                    connectionId,
                     header.ServiceName,
                     header.MethodName,
                     header.MessageId);
@@ -659,7 +682,7 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
             {
                 _logger.LogWarning(
                     "[消息路由] {ConnectionId} 消息入队失败",
-                    eventArgs.ConnectionId);
+                    connectionId);
             }
             catch
             {
@@ -1250,7 +1273,7 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
 
             try { _channelManager.ChannelConnected -= OnChannelConnected; } catch { }
             try { _channelManager.ChannelDisconnected -= OnChannelDisconnected; } catch { }
-            try { _channelManager.ChannelMessageParsed -= OnChannelMessageParsed; } catch { }
+            try { UnsubscribeMessageReceiver(); } catch { }
             _cancellationTokenSource.Dispose();
 
             SafeLog(() => _logger.LogInformation("MessageEngine资源释放完成"));

@@ -1,8 +1,11 @@
 using System;
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -20,6 +23,9 @@ using PulseRPC.Server.Processing.Engine;
 using PulseRPC.Server.Processing.Pipeline;
 using PulseRPC.Server.Processing.Serialization;
 using PulseRPC.Server.Transport;
+using PulseRPC.Shared;
+using PulseRPC.Shared.Buffers;
+using PulseRPC.Shared.Tcp;
 using Xunit;
 
 namespace PulseRPC.Server.Tests.Processing;
@@ -84,6 +90,496 @@ public class ResponseProcessorTests
         return MemoryPackSerializer.Deserialize<ErrorResponse>(packet.Payload)!;
     }
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task ResponseLimit_MustUseActualPacketSizeAndReplyAtTheBoundary(int delta)
+    {
+        const int maximumPacketSize = 1024 * 1024;
+        var header = new MessageHeader(MessageType.Response, string.Empty, string.Empty)
+        {
+            ProtocolId = ResponseLimitProtocolId
+        };
+        var payloadLength = maximumPacketSize - sizeof(int) - MemoryPackSerializer.Serialize(header).Length + delta;
+        var probe = await RunResponseLimitProbeAsync(new LimitProbePayload(payloadLength));
+
+        Assert.Equal(2, probe.Frames.Length);
+        Assert.True(MessagePacket.TryReadFrom(probe.Frames[0], out var packet));
+        Assert.Equal(probe.RequestId, packet.Header.MessageId);
+        if (delta <= 0)
+        {
+            Assert.Equal(MessageType.Response, packet.Header.Type);
+            Assert.Equal(maximumPacketSize + delta, probe.Frames[0].Length);
+            Assert.Equal(payloadLength, packet.Payload.Length);
+            Assert.True(packet.Payload.IndexOfAnyExcept((byte)0xE1) < 0);
+        }
+        else
+        {
+            AssertResponseTooLarge(probe.Frames[0], probe.RequestId);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ResponseLimit_MustRejectSingleHugeSpanAndCumulativeGrowthBeforeGrantingMemory(bool incremental)
+    {
+        const int hugeSize = 8 * 1024 * 1024;
+        var probe = await RunResponseLimitProbeAsync(new LimitProbePayload(
+            hugeSize, incremental ? 64 * 1024 : hugeSize));
+
+        Assert.Equal(2, probe.Frames.Length);
+        AssertResponseTooLarge(probe.Frames[0], probe.RequestId);
+        Assert.True(probe.Serializer.AdvancedBytesForProbe < 1024 * 1024,
+            $"The serializer committed {probe.Serializer.AdvancedBytesForProbe} bytes before rejection.");
+        if (!incremental)
+        {
+            Assert.Equal(0, probe.Serializer.GrantedBytesForProbe);
+            Assert.True(probe.Serializer.AllocatedBytesForProbe < 1024 * 1024,
+                "An oversized GetSpan request must fail before allocating its requested buffer.");
+        }
+    }
+
+    [Theory]
+    [InlineData('x')]
+    [InlineData('é')]
+    public async Task ResponseLimit_MemoryPackUtf8ScratchMustNotRejectAValidPayload(char character)
+    {
+        // MemoryPack 1.21.4 requests up to three bytes per UTF-16 character before
+        // advancing by the actual UTF-8 length. Both payloads are below 1 MiB.
+        var payload = new string(character, 400 * 1024);
+        var probe = await RunResponseLimitProbeAsync(payload);
+
+        Assert.Equal(2, probe.Frames.Length);
+        Assert.True(MessagePacket.TryReadFrom(probe.Frames[0], out var packet));
+        Assert.Equal(probe.RequestId, packet.Header.MessageId);
+        Assert.Equal(MessageType.Response, packet.Header.Type);
+        Assert.Equal(payload, MemoryPackSerializer.Deserialize<string>(packet.Payload));
+        Assert.True(probe.Frames[0].Length < 1024 * 1024);
+    }
+
+    [Fact]
+    public async Task ResponseLimit_MemoryPackArrayAtActualPacketLimitMustRoundTrip()
+    {
+        var header = new MessageHeader(MessageType.Response, string.Empty, string.Empty)
+        {
+            ProtocolId = ResponseLimitProtocolId
+        };
+        var payload = new byte[1024 * 1024 - sizeof(int) - MemoryPackSerializer.Serialize(header).Length - sizeof(int)];
+        payload.AsSpan().Fill(0xA7);
+        var probe = await RunResponseLimitProbeAsync(payload);
+
+        Assert.Equal(2, probe.Frames.Length);
+        Assert.True(MessagePacket.TryReadFrom(probe.Frames[0], out var packet));
+        Assert.Equal(MessageType.Response, packet.Header.Type);
+        Assert.Equal(1024 * 1024, probe.Frames[0].Length);
+        Assert.Equal(payload, MemoryPackSerializer.Deserialize<byte[]>(packet.Payload));
+    }
+
+    [Fact]
+    public async Task ResponseLimit_MemoryPackUtf8ActualBytesOverLimitMustFail()
+    {
+        var probe = await RunResponseLimitProbeAsync(new string('中', 400 * 1024));
+
+        Assert.Equal(2, probe.Frames.Length);
+        AssertResponseTooLarge(probe.Frames[0], probe.RequestId);
+    }
+
+    [Fact]
+    public async Task ResponseLimit_SerializationFailureMustLeaveTheNextResponseAndLaneClean()
+    {
+        var probe = await RunResponseLimitProbeAsync(new LimitProbePayload(128 * 1024, 16 * 1024, true));
+
+        Assert.Equal(2, probe.Frames.Length);
+        Assert.True(MessagePacket.TryReadFrom(probe.Frames[0], out var packet));
+        Assert.Equal(probe.RequestId, packet.Header.MessageId);
+        Assert.Equal(MessageType.Error, packet.Header.Type);
+        var error = MemoryPackSerializer.Deserialize<ErrorResponse>(packet.Payload)!;
+        Assert.Equal("INVALID_OPERATION", error.ErrorCode);
+        Assert.Contains("响应序列化失败", error.ErrorMessage);
+        Assert.True(probe.Frames[0].Length < 4096);
+    }
+
+    [Fact]
+    public async Task ResponseLimit_OversizedErrorMustReplyWithTheSameBoundedFallback()
+    {
+        var probe = await RunResponseLimitProbeAsync(null,
+            new InvalidOperationException(new string('x', 2 * 1024 * 1024)));
+
+        Assert.Equal(2, probe.Frames.Length);
+        AssertResponseTooLarge(probe.Frames[0], probe.RequestId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ResponseLimit_FailedReplyMustCloseOnlyItsOriginalConnection(bool throwOnSend)
+    {
+        using var manager = Substitute.For<IServerChannelManager>();
+        var original = Substitute.For<IServerChannel>();
+        var replacement = Substitute.For<IServerChannel>();
+        IServerChannel current = original;
+        manager.GetChannel("reused-response-connection").Returns(_ => Volatile.Read(ref current));
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        original.SendAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(async _ =>
+        {
+            started.TrySetResult();
+            await release.Task;
+            completed.TrySetResult();
+            if (throwOnSend) throw new IOException("controlled send failure");
+            return false;
+        });
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 1, ChannelCapacity = 4 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(new ResponseLimitSerializer()),
+            routingTable: new TestRoutingTable(ResponseLimitProtocolId));
+        await processor.StartAsync();
+        try
+        {
+            await processor.ProcessMessageResultAsync(new MessageProcessedEventArgs(
+                new ServiceCallContext("reused-response-connection", Guid.NewGuid(), "LimitHub", "Get", ResponseLimitProtocolId,
+                    null, MessageType.Request, DateTime.UtcNow, 0, MessageFlags.None) { ExpectedChannel = original },
+                new LimitProbePayload(31), TimeSpan.Zero, 0, true));
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Volatile.Write(ref current, replacement);
+            release.TrySetResult();
+            await completed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+            original.Received(1).Dispose();
+            replacement.DidNotReceive().Dispose();
+            await replacement.DidNotReceive().SendAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>());
+        }
+        finally
+        {
+            release.TrySetResult();
+            await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ResponsePreparation_ErrorSerializerFailureMustCloseCapturedConnection(bool oversizedResult)
+    {
+        using var manager = Substitute.For<IServerChannelManager>();
+        var original = Substitute.For<IServerChannel>();
+        var replacement = Substitute.For<IServerChannel>();
+        IServerChannel current = original;
+        manager.GetChannel("preparation-generation").Returns(_ => Volatile.Read(ref current));
+        var failed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new FailingErrorSerializerProvider(() =>
+        {
+            Volatile.Write(ref current, replacement);
+            failed.TrySetResult();
+        });
+        using var processor = new ResponseProcessor(manager, serializerProvider: provider,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 1, ChannelCapacity = 4 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(new ResponseLimitSerializer()),
+            routingTable: new TestRoutingTable(ResponseLimitProtocolId));
+        await processor.StartAsync();
+        await processor.ProcessMessageResultAsync(new MessageProcessedEventArgs(
+            new ServiceCallContext("preparation-generation", Guid.NewGuid(), "LimitHub", "Get", ResponseLimitProtocolId,
+                null, MessageType.Request, DateTime.UtcNow, 0, MessageFlags.None) { ExpectedChannel = original },
+            oversizedResult ? new LimitProbePayload(8 * 1024 * 1024) : null, TimeSpan.Zero, 0, oversizedResult,
+            oversizedResult ? null : new InvalidOperationException("application failure")));
+        await failed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+
+        original.Received(1).Dispose();
+        replacement.DidNotReceive().Dispose();
+        await replacement.DidNotReceive().SendAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>());
+        Assert.Equal(1, provider.CallCount);
+        var budget = (BufferBudget)typeof(ResponseProcessor)
+            .GetField("_serializationBudget", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(processor)!;
+        Assert.Equal(0, budget.UsedBytes);
+    }
+
+    [Fact]
+    public async Task ResponsePreparation_StaleGenerationMustBeDiscardedBeforeCallingTheSerializer()
+    {
+        using var manager = Substitute.For<IServerChannelManager>();
+        var original = Substitute.For<IServerChannel>();
+        var replacement = Substitute.For<IServerChannel>();
+        manager.GetChannel("stale-preparation").Returns(replacement);
+        var nextSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        replacement.SendAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            nextSent.TrySetResult();
+            return Task.FromResult(true);
+        });
+        var provider = new FailingErrorSerializerProvider(() => { });
+        using var processor = new ResponseProcessor(manager, serializerProvider: provider,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 1, ChannelCapacity = 4 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(new ResponseLimitSerializer()),
+            routingTable: new TestRoutingTable(ResponseLimitProtocolId));
+        await processor.StartAsync();
+        await processor.ProcessMessageResultAsync(new MessageProcessedEventArgs(
+            new ServiceCallContext("stale-preparation", Guid.NewGuid(), "LimitHub", "Get", ResponseLimitProtocolId,
+                null, MessageType.Request, DateTime.UtcNow, 0, MessageFlags.None) { ExpectedChannel = original },
+            new LimitProbePayload(8 * 1024 * 1024), TimeSpan.Zero, 0, true));
+        await processor.ProcessMessageResultAsync(new MessageProcessedEventArgs(
+            new ServiceCallContext("stale-preparation", Guid.NewGuid(), "LimitHub", "Get", ResponseLimitProtocolId,
+                null, MessageType.Request, DateTime.UtcNow, 0, MessageFlags.None) { ExpectedChannel = replacement },
+            new LimitProbePayload(7), TimeSpan.Zero, 0, true));
+        await nextSent.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+
+        Assert.Equal(0, provider.CallCount);
+        original.DidNotReceive().Dispose();
+        replacement.DidNotReceive().Dispose();
+    }
+
+    private sealed class FailingErrorSerializerProvider(Action beforeFailure) : ISerializerProvider, ISerializer
+    {
+        public int CallCount { get; private set; }
+        public ISerializer Create(MethodType methodType, MethodInfo? methodInfo) => this;
+        public void Serialize<T>(IBufferWriter<byte> writer, in T value)
+        {
+            CallCount++;
+            writer.GetSpan(1)[0] = 0xCC;
+            writer.Advance(1);
+            beforeFailure();
+            throw new InvalidOperationException("controlled error serializer failure");
+        }
+        public T Deserialize<T>(in ReadOnlySequence<byte> bytes) => throw new NotSupportedException();
+    }
+
+    [Theory]
+    [InlineData(2048, null)]
+    [InlineData(2 * 1024 * 1024, null)]
+    [InlineData(64 * 1024, 0)]
+    [InlineData(64 * 1024, 1)]
+    public async Task ResponseLimit_TcpSendLimitMustReturnSmallErrorAndKeepTheNextResponseUsable(int resultLength, int? advanceCount)
+    {
+        using var manager = Substitute.For<IServerChannelManager>();
+        var transport = new LimitedResponseTransport(1024);
+        using var channel = new ServerTransportChannel(transport);
+        manager.GetChannel(transport.Id).Returns(channel);
+        var serializer = new ResponseLimitSerializer();
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 1, ChannelCapacity = 4 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(serializer),
+            routingTable: new TestRoutingTable(ResponseLimitProtocolId));
+        await processor.StartAsync();
+        var requestId = Guid.NewGuid();
+        await processor.ProcessMessageResultAsync(new MessageProcessedEventArgs(
+            new ServiceCallContext(transport.Id, requestId, "LimitHub", "Get", ResponseLimitProtocolId,
+                null, MessageType.Request, DateTime.UtcNow, 0, MessageFlags.None) { ExpectedChannel = channel },
+            new LimitProbePayload(resultLength, AdvanceCount: advanceCount), TimeSpan.Zero, 0, true));
+        await processor.ProcessMessageResultAsync(new MessageProcessedEventArgs(
+            new ServiceCallContext(transport.Id, Guid.NewGuid(), "LimitHub", "Get", ResponseLimitProtocolId,
+                null, MessageType.Request, DateTime.UtcNow, 0, MessageFlags.None) { ExpectedChannel = channel },
+            new LimitProbePayload(7), TimeSpan.Zero, 0, true));
+        await SpinUntilAsync(() => transport.Frames.Count == 2 || transport.Disposed.Task.IsCompleted);
+        await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+
+        Assert.False(transport.Disposed.Task.IsCompleted);
+        var frames = transport.Frames.ToArray();
+        Assert.Equal(2, frames.Length);
+        AssertResponseTooLarge(frames[0], requestId);
+        Assert.All(frames, frame => Assert.True(frame.Length <= 1024));
+        Assert.True(MessagePacket.TryReadFrom(frames[1], out var next));
+        Assert.Equal(MessageType.Response, next.Header.Type);
+        Assert.Equal(7, next.Payload.Length);
+        if (resultLength > 1024 * 1024 || advanceCount is not null)
+        {
+            Assert.Equal(7, serializer.GrantedBytesForProbe);
+            Assert.True(serializer.AllocatedBytesForProbe < 16 * 1024,
+                "A small TCP send limit must also bound MemoryPack temporary capacity before allocation.");
+        }
+    }
+
+    [Theory]
+    [InlineData(32)]
+    [InlineData(128)]
+    public async Task ResponseLimit_UnsendableSmallErrorMustCloseCapturedGenerationWithoutSending(int maximumSendSize)
+    {
+        using var manager = Substitute.For<IServerChannelManager>();
+        var transport = new LimitedResponseTransport(maximumSendSize);
+        using var original = new ServerTransportChannel(transport);
+        var replacement = Substitute.For<IServerChannel>();
+        var lookups = 0;
+        manager.GetChannel(transport.Id).Returns(_ =>
+            Interlocked.Increment(ref lookups) == 1 ? original : replacement);
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 1, ChannelCapacity = 4 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(new ResponseLimitSerializer()),
+            routingTable: new TestRoutingTable(ResponseLimitProtocolId));
+        await processor.StartAsync();
+        await processor.ProcessMessageResultAsync(new MessageProcessedEventArgs(
+            new ServiceCallContext(transport.Id, Guid.NewGuid(), "LimitHub", "Get", ResponseLimitProtocolId,
+                null, MessageType.Request, DateTime.UtcNow, 0, MessageFlags.None) { ExpectedChannel = original },
+            new LimitProbePayload(2048), TimeSpan.Zero, 0, true));
+        await transport.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+
+        Assert.Equal(0, transport.SendAttempts);
+        replacement.DidNotReceive().Dispose();
+        await replacement.DidNotReceive().SendAsync(Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>());
+    }
+
+    private sealed class LimitedResponseTransport(int maximumSendSize)
+        : TcpTransport(new PulseRPC.Shared.TcpTransportOptions { MaxSendPacketSize = maximumSendSize }), PulseRPC.Shared.IServerTransport
+    {
+        public override string Id => "limited-response-tcp";
+        public ConcurrentQueue<byte[]> Frames { get; } = new();
+        public TaskCompletionSource Disposed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int SendAttempts { get; private set; }
+
+        public override Task<bool> SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default)
+        {
+            SendAttempts++;
+            if (data.Length > _options.MaxSendPacketSize) return Task.FromResult(false);
+            Frames.Enqueue(data.ToArray());
+            return Task.FromResult(true);
+        }
+
+        public Task CloseAsync(CancellationToken cancellationToken = default)
+        {
+            Dispose();
+            return Task.CompletedTask;
+        }
+
+        public override void Dispose()
+        {
+            base.Dispose();
+            Disposed.TrySetResult();
+        }
+    }
+
+    private const ushort ResponseLimitProtocolId = 0x2308;
+
+    private static void AssertResponseTooLarge(byte[] frame, Guid requestId)
+    {
+        Assert.True(MessagePacket.TryReadFrom(frame, out var packet));
+        Assert.Equal(requestId, packet.Header.MessageId);
+        Assert.Equal(ResponseLimitProtocolId, packet.Header.ProtocolId);
+        Assert.Equal(MessageType.Error, packet.Header.Type);
+        Assert.Equal(MessageFlags.Error, packet.Header.Flags);
+        var error = MemoryPackSerializer.Deserialize<ErrorResponse>(packet.Payload)!;
+        Assert.Equal("RESPONSE_TOO_LARGE", error.ErrorCode);
+        Assert.False(string.IsNullOrWhiteSpace(error.ErrorMessage));
+        Assert.True(frame.Length < 4096, "The size-limit error must not retain the oversized result or error details.");
+    }
+
+    private static async Task<(Guid RequestId, byte[][] Frames, ResponseLimitSerializer Serializer)> RunResponseLimitProbeAsync(
+        object? payload, Exception? exception = null)
+    {
+        using var manager = new ServerChannelManager(NullLogger<ServerChannelManager>.Instance);
+        var frames = new ConcurrentQueue<byte[]>();
+        var nextSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var nextId = Guid.NewGuid();
+        var transport = new MockServerTransport("response-size-limit")
+        {
+            SendHandler = (memory, _) =>
+            {
+                var frame = memory.ToArray();
+                frames.Enqueue(frame);
+                if (MessagePacket.TryReadFrom(frame, out var packet) && packet.Header.MessageId == nextId)
+                    nextSent.TrySetResult();
+                return Task.FromResult(true);
+            }
+        };
+        manager.AddChannel(transport);
+        var serializer = new ResponseLimitSerializer();
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 1, ChannelCapacity = 4 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(serializer),
+            routingTable: new TestRoutingTable(ResponseLimitProtocolId));
+        await processor.StartAsync();
+        var requestId = Guid.NewGuid();
+        await processor.ProcessMessageResultAsync(new MessageProcessedEventArgs(
+            new ServiceCallContext(transport.Id, requestId, "LimitHub", "Get", ResponseLimitProtocolId,
+                null, MessageType.Request, DateTime.UtcNow, 0, MessageFlags.None),
+            payload, TimeSpan.Zero, 0, exception is null, exception));
+        await processor.ProcessMessageResultAsync(new MessageProcessedEventArgs(
+            new ServiceCallContext(transport.Id, nextId, "LimitHub", "Get", ResponseLimitProtocolId,
+                null, MessageType.Request, DateTime.UtcNow, 0, MessageFlags.None),
+            new LimitProbePayload(7, Marker: 0x7D), TimeSpan.Zero, 0, true));
+        await nextSent.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+
+        var captured = frames.ToArray();
+        Assert.NotEmpty(captured);
+        Assert.True(MessagePacket.TryReadFrom(captured[^1], out var next));
+        Assert.Equal(nextId, next.Header.MessageId);
+        Assert.Equal(MessageType.Response, next.Header.Type);
+        Assert.Equal(7, next.Payload.Length);
+        Assert.True(next.Payload.IndexOfAnyExcept((byte)0x7D) < 0);
+        var queue = (ResponseQueue)typeof(ResponseProcessor)
+            .GetField("_responses", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(processor)!;
+        Assert.Equal(0, queue.Count);
+        Assert.Equal(0, (int)typeof(ResponseProcessor)
+            .GetField("_activeSends", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(processor)!);
+        var budget = (BufferBudget)typeof(ResponseProcessor)
+            .GetField("_serializationBudget", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(processor)!;
+        Assert.Equal(0, budget.UsedBytes);
+        Assert.Equal(0, transport.DisposeCount);
+        return (requestId, captured, serializer);
+    }
+
+    private sealed record LimitProbePayload(int Length, int ChunkSize = 0, bool ThrowAfterWrite = false, byte Marker = 0xE1, int? AdvanceCount = null);
+
+    private sealed class ResponseLimitSerializer : IResponseSerializer
+    {
+        public ushort ProtocolId => ResponseLimitProtocolId;
+        public int GrantedBytesForProbe { get; private set; }
+        public int AdvancedBytesForProbe { get; private set; }
+        public long AllocatedBytesForProbe { get; private set; }
+
+        public void Serialize(object response, IBufferWriter<byte> writer)
+        {
+            if (response is string text)
+            {
+                MemoryPackSerializer.Serialize(writer, text);
+                return;
+            }
+            if (response is byte[] bytes)
+            {
+                MemoryPackSerializer.Serialize(writer, bytes);
+                return;
+            }
+            var payload = (LimitProbePayload)response;
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            try
+            {
+                var remaining = payload.Length;
+                while (remaining > 0)
+                {
+                    var count = Math.Min(remaining, payload.ChunkSize == 0 ? remaining : payload.ChunkSize);
+                    var span = writer.GetSpan(count);
+                    if (payload.Marker == 0xE1) GrantedBytesForProbe += count;
+                    span[..count].Fill(payload.Marker);
+                    var advanced = payload.AdvanceCount ?? count;
+                    writer.Advance(advanced);
+                    if (payload.Marker == 0xE1) AdvancedBytesForProbe += advanced;
+                    remaining -= count;
+                }
+                if (payload.ThrowAfterWrite) throw new InvalidOperationException("Failure after partial response write.");
+            }
+            finally
+            {
+                if (payload.Marker == 0xE1)
+                    AllocatedBytesForProbe += GC.GetAllocatedBytesForCurrentThread() - before;
+            }
+        }
+
+        public ValueTask SerializeAsync(object response, IBufferWriter<byte> writer, CancellationToken cancellationToken = default)
+        {
+            Serialize(response, writer);
+            return ValueTask.CompletedTask;
+        }
+
+        public bool TryGetTypedSerializer<T>(out Action<T, IBufferWriter<byte>> serializer)
+        {
+            serializer = null!;
+            return false;
+        }
+    }
+
     [Fact]
     public void SuccessfulSynchronousResponse_MustStayWithinAllocationBudget()
     {
@@ -106,8 +602,8 @@ public class ResponseProcessorTests
         var activeSends = typeof(ResponseProcessor).GetField("_activeSends", BindingFlags.Instance | BindingFlags.NonPublic)!;
         var prepare = typeof(ResponseProcessor)
             .GetMethod("PrepareAndSendResponse", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .CreateDelegate<Action<ResponseTask, int, ArrayBufferWriter<byte>, object>>(processor);
-        var writer = new ArrayBufferWriter<byte>(256);
+            .CreateDelegate<Action<ResponseTask, int, BoundedBufferWriter, object>>(processor);
+        using var writer = new BoundedBufferWriter(1024 * 1024, maxBufferCapacity: 3 * 1024 * 1024 + 256);
         var response = new ResponseTask(channel.Id, Guid.NewGuid(), "BufferHub", "Get", protocolId,
             new BufferProbePayload(0xA5, 128), true, null, DateTime.UtcNow, channel);
         long allocated = 0;
@@ -135,6 +631,286 @@ public class ResponseProcessorTests
         var bytesPerResponse = (double)allocated / iterations;
         Assert.True(bytesPerResponse <= 768,
             $"Successful synchronous response allocated {bytesPerResponse:F1} B; budget is 768 B.");
+    }
+
+    [Theory]
+    [InlineData(128)]
+    [InlineData(256 * 1024)]
+    public async Task ResponseSerialization_TcpMustSerializeIntoTheFinalFrameOwner(int payloadLength)
+    {
+        const ushort protocolId = 0x2310;
+        await using var fixture = await ResponseTcpFixture.CreateAsync();
+        using var manager = new ServerChannelManager(NullLogger<ServerChannelManager>.Instance);
+        var channel = manager.AddChannel(fixture.Transport);
+        var serializer = new FinalFrameProbeSerializer(protocolId);
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 2, ChannelCapacity = 8 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(serializer),
+            routingTable: new TestRoutingTable(protocolId));
+        await processor.StartAsync();
+        try
+        {
+            await processor.ProcessMessageResultAsync(BufferResponse(channel.Id, protocolId,
+                new BufferProbePayload(0xC7, payloadLength)));
+            var frame = await fixture.Stream.FirstWrite.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.True(serializer.Buffers.TryDequeue(out var serialized));
+            Assert.True(MemoryMarshal.TryGetArray(frame, out var sent));
+            Assert.Same(serialized.Array, sent.Array);
+            Assert.True(serialized.Offset >= sent.Offset + FrameHeader.Size + sizeof(int));
+            Assert.True(MessagePacket.TryReadFrom(frame.Span[FrameHeader.Size..], out var packet));
+            Assert.Equal(protocolId, packet.Header.ProtocolId);
+            Assert.Equal(payloadLength, packet.Payload.Length);
+            Assert.True(packet.Payload.IndexOfAnyExcept((byte)0xC7) < 0);
+            Assert.True(fixture.Transport.SendMemoryBudget.UsedBytes >= sent.Count);
+        }
+        finally
+        {
+            fixture.Stream.Release();
+            await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        }
+        Assert.Equal(0, fixture.Transport.SendMemoryBudget.UsedBytes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ResponseSerialization_TcpOwnerMustSurviveCancellationUntilActualWriteEnds(bool useTimeout)
+    {
+        const ushort protocolId = 0x2311;
+        const int payloadLength = 256 * 1024;
+        await using var fixture = await ResponseTcpFixture.CreateAsync();
+        using var manager = new ServerChannelManager(NullLogger<ServerChannelManager>.Instance);
+        var channel = manager.AddChannel(fixture.Transport);
+        var serializer = new FinalFrameProbeSerializer(protocolId);
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings
+            {
+                ProcessorThreadCount = 2, ChannelCapacity = 8,
+                SendTimeout = useTimeout ? TimeSpan.FromMilliseconds(100) : TimeSpan.FromSeconds(10)
+            },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(serializer),
+            routingTable: new TestRoutingTable(protocolId));
+        await processor.StartAsync();
+        Task? stop = null;
+        try
+        {
+            await processor.ProcessMessageResultAsync(BufferResponse(channel.Id, protocolId,
+                new BufferProbePayload(0xB6, payloadLength)));
+            var frame = await fixture.Stream.FirstWrite.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            var heldBytes = fixture.Transport.SendMemoryBudget.UsedBytes;
+            Assert.True(heldBytes >= frame.Length);
+            if (!useTimeout) stop = processor.StopAsync();
+            await fixture.Stream.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.False(fixture.Stream.FirstWriteCompleted.Task.IsCompleted);
+            Assert.Equal(heldBytes, fixture.Transport.SendMemoryBudget.UsedBytes);
+            if (stop is not null) Assert.False(stop.IsCompleted);
+            Assert.True(serializer.Buffers.TryDequeue(out var serialized));
+            Assert.True(MemoryMarshal.TryGetArray(frame, out var sent));
+            Assert.Same(serialized.Array, sent.Array);
+            Assert.True(MessagePacket.TryReadFrom(frame.Span[FrameHeader.Size..], out var packet));
+            Assert.True(packet.Payload.IndexOfAnyExcept((byte)0xB6) < 0);
+            fixture.Stream.Release();
+            await fixture.Stream.FirstWriteCompleted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            await (stop ?? processor.StopAsync()).WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.Equal(0, fixture.Transport.SendMemoryBudget.UsedBytes);
+            Assert.Equal(0, (int)typeof(ResponseProcessor).GetField("_activeSends", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(processor)!);
+        }
+        finally
+        {
+            fixture.Stream.Release();
+            await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ResponseSerialization_TcpErrorRewriteMustPreserveFramingAndTheNextResponse(bool throwAfterWrite)
+    {
+        const ushort protocolId = 0x2312;
+        await using var fixture = await ResponseTcpFixture.CreateAsync(maximumPacketSize: 1024);
+        fixture.Stream.Release();
+        using var manager = new ServerChannelManager(NullLogger<ServerChannelManager>.Instance);
+        var channel = manager.AddChannel(fixture.Transport);
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 2, ChannelCapacity = 8 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(new FinalFrameProbeSerializer(protocolId)),
+            routingTable: new TestRoutingTable(protocolId));
+        await processor.StartAsync();
+        var first = BufferResponse(channel.Id, protocolId,
+            new BufferProbePayload(0xAA, throwAfterWrite ? 128 : 2048, throwAfterWrite));
+        await processor.ProcessMessageResultAsync(first);
+        await processor.ProcessMessageResultAsync(BufferResponse(channel.Id, protocolId, new BufferProbePayload(0xD4, 31)));
+        await SpinUntilAsync(() => fixture.Stream.Frames.Count == 2);
+        await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        var frames = fixture.Stream.Frames.ToArray();
+        Assert.All(frames, frame => Assert.InRange(frame.Length, FrameHeader.Size + 1, FrameHeader.Size + 1024));
+        Assert.True(MessagePacket.TryReadFrom(frames[0].AsSpan(FrameHeader.Size), out var error));
+        Assert.Equal(first.CallContext.MessageId, error.Header.MessageId);
+        Assert.Equal(MessageType.Error, error.Header.Type);
+        Assert.Equal(throwAfterWrite ? "INVALID_OPERATION" : "RESPONSE_TOO_LARGE",
+            MemoryPackSerializer.Deserialize<ErrorResponse>(error.Payload)!.ErrorCode);
+        Assert.True(MessagePacket.TryReadFrom(frames[1].AsSpan(FrameHeader.Size), out var next));
+        Assert.Equal(MessageType.Response, next.Header.Type);
+        Assert.Equal(31, next.Payload.Length);
+        Assert.True(next.Payload.IndexOfAnyExcept((byte)0xD4) < 0);
+        Assert.Equal(0, fixture.Transport.SendMemoryBudget.UsedBytes);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task ResponseSerialization_TcpMemoryPackBoundaryMustPreserveHeaderBytesAndNextResponse(int delta)
+    {
+        const int maximumPacketSize = 1024;
+        await using var fixture = await ResponseTcpFixture.CreateAsync(maximumPacketSize);
+        fixture.Stream.Release();
+        using var manager = new ServerChannelManager(NullLogger<ServerChannelManager>.Instance);
+        var channel = manager.AddChannel(fixture.Transport);
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 2, ChannelCapacity = 8 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(new ResponseLimitSerializer()),
+            routingTable: new TestRoutingTable(ResponseLimitProtocolId));
+        var requestId = Guid.NewGuid();
+        var header = new MessageHeader(MessageType.Response, string.Empty, string.Empty)
+        {
+            MessageId = requestId,
+            ProtocolId = ResponseLimitProtocolId
+        };
+        var payload = new byte[maximumPacketSize - sizeof(int) - MemoryPackSerializer.Serialize(header).Length - sizeof(int) + delta];
+        payload.AsSpan().Fill(0x6C);
+        await processor.StartAsync();
+        await processor.ProcessMessageResultAsync(new MessageProcessedEventArgs(
+            new ServiceCallContext(channel.Id, requestId, "LimitHub", "Get", ResponseLimitProtocolId,
+                null, MessageType.Request, DateTime.UtcNow, 0, MessageFlags.None),
+            payload, TimeSpan.Zero, 0, true));
+        await processor.ProcessMessageResultAsync(new MessageProcessedEventArgs(
+            new ServiceCallContext(channel.Id, Guid.NewGuid(), "LimitHub", "Get", ResponseLimitProtocolId,
+                null, MessageType.Request, DateTime.UtcNow, 0, MessageFlags.None),
+            new byte[] { 0x7D }, TimeSpan.Zero, 0, true));
+        await SpinUntilAsync(() => fixture.Stream.Frames.Count == 2);
+        await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        var frames = fixture.Stream.Frames.ToArray();
+        Assert.True(MessagePacket.TryReadFrom(frames[0].AsSpan(FrameHeader.Size), out var packet));
+        Assert.Equal(requestId, packet.Header.MessageId);
+        Assert.Equal(delta > 0 ? MessageType.Error : MessageType.Response, packet.Header.Type);
+        if (delta > 0)
+        {
+            header.Type = MessageType.Error;
+            header.Flags = MessageFlags.Error;
+            Assert.Equal("RESPONSE_TOO_LARGE", MemoryPackSerializer.Deserialize<ErrorResponse>(packet.Payload)!.ErrorCode);
+            Assert.True(frames[0].Length <= maximumPacketSize + FrameHeader.Size);
+        }
+        else
+        {
+            Assert.Equal(maximumPacketSize + delta + FrameHeader.Size, frames[0].Length);
+            Assert.Equal(payload, MemoryPackSerializer.Deserialize<byte[]>(packet.Payload));
+        }
+        header.Timestamp = packet.Header.Timestamp;
+        var expectedHeader = MemoryPackSerializer.Serialize(header);
+        Assert.Equal(expectedHeader.Length, BinaryPrimitives.ReadInt32LittleEndian(frames[0].AsSpan(FrameHeader.Size)));
+        Assert.True(expectedHeader.AsSpan().SequenceEqual(frames[0].AsSpan(FrameHeader.Size + sizeof(int), expectedHeader.Length)));
+        Assert.True(MessagePacket.TryReadFrom(frames[1].AsSpan(FrameHeader.Size), out var next));
+        Assert.Equal(MessageType.Response, next.Header.Type);
+        Assert.Equal(new byte[] { 0x7D }, MemoryPackSerializer.Deserialize<byte[]>(next.Payload));
+        Assert.Equal(0, fixture.Transport.SendMemoryBudget.UsedBytes);
+    }
+
+    private sealed class FinalFrameProbeSerializer(ushort protocolId) : IResponseSerializer
+    {
+        public ushort ProtocolId => protocolId;
+        public ConcurrentQueue<ArraySegment<byte>> Buffers { get; } = new();
+
+        public void Serialize(object response, IBufferWriter<byte> writer)
+        {
+            var payload = (BufferProbePayload)response;
+            var memory = writer.GetMemory(payload.Length);
+            memory.Span[..payload.Length].Fill(payload.Marker);
+            writer.Advance(payload.Length);
+            Assert.True(MemoryMarshal.TryGetArray<byte>(memory, out var array));
+            Buffers.Enqueue(array);
+            if (payload.ThrowAfterWrite) throw new InvalidOperationException("Controlled partial response serialization failure.");
+        }
+
+        public ValueTask SerializeAsync(object response, IBufferWriter<byte> writer, CancellationToken cancellationToken = default)
+        {
+            Serialize(response, writer);
+            return ValueTask.CompletedTask;
+        }
+
+        public bool TryGetTypedSerializer<T>(out Action<T, IBufferWriter<byte>> serializer)
+        {
+            serializer = null!;
+            return false;
+        }
+    }
+
+    private sealed class ResponseTcpFixture(TcpServerTransport transport, ResponseWriteStream stream,
+        NetworkStream originalStream, Socket peer) : IAsyncDisposable
+    {
+        public TcpServerTransport Transport { get; } = transport;
+        public ResponseWriteStream Stream { get; } = stream;
+
+        public static async Task<ResponseTcpFixture> CreateAsync(int maximumPacketSize = 1024 * 1024)
+        {
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            Socket? peer = null;
+            try
+            {
+                var connect = socket.ConnectAsync(listener.LocalEndpoint);
+                peer = await listener.AcceptSocketAsync();
+                await connect;
+                var transport = new TcpServerTransport("response-final-owner", socket,
+                    new TcpTransportOptions { MaxSendPacketSize = maximumPacketSize, MaxBufferedSendBytes = 8 * 1024 * 1024 });
+                var streamField = typeof(TcpTransport).GetField("_stream", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                var originalStream = (NetworkStream)streamField.GetValue(transport)!;
+                var stream = new ResponseWriteStream(socket);
+                streamField.SetValue(transport, stream);
+                typeof(TcpTransport).GetMethod("StartSendTask", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(transport, null);
+                return new ResponseTcpFixture(transport, stream, originalStream, peer);
+            }
+            catch
+            {
+                peer?.Dispose();
+                socket.Dispose();
+                throw;
+            }
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Stream.Release();
+            Transport.Dispose();
+            originalStream.Dispose();
+            peer.Dispose();
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class ResponseWriteStream(Socket socket) : NetworkStream(socket, ownsSocket: false)
+    {
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<ReadOnlyMemory<byte>> FirstWrite { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource CancellationObserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource FirstWriteCompleted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ConcurrentQueue<byte[]> Frames { get; } = new();
+        public void Release() => _release.TrySetResult();
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            => WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            using var registration = cancellationToken.Register(() => CancellationObserved.TrySetResult());
+            FirstWrite.TrySetResult(buffer);
+            await _release.Task;
+            Frames.Enqueue(buffer.ToArray());
+            FirstWriteCompleted.TrySetResult();
+        }
     }
 
     [Fact]
@@ -257,6 +1033,34 @@ public class ResponseProcessorTests
         serializer.LargeBuffers.Should().ContainSingle();
         serializer.LargeBuffers.Single().IsAlive.Should().BeFalse(
             "an idle worker must not retain an exceptional large serialization buffer");
+    }
+
+    [Fact]
+    public async Task ResponseSerialization_CachedSmallBuffersMustStayBoundedAndReleaseOnStop()
+    {
+        const ushort protocolId = 0x2305;
+        const int pumpCount = 2;
+        using var manager = new ServerChannelManager(NullLogger<ServerChannelManager>.Instance);
+        var transport = new MockServerTransport("buffer-idle-capacity");
+        manager.AddChannel(transport);
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = pumpCount, ChannelCapacity = 32 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(new BufferProbeSerializer(protocolId)),
+            routingTable: new TestRoutingTable(protocolId));
+        var budget = (BufferBudget)typeof(ResponseProcessor)
+            .GetField("_serializationBudget", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(processor)!;
+        await processor.StartAsync();
+        for (var index = 0; index < 16; index++)
+            await processor.ProcessMessageResultAsync(BufferResponse(transport.Id, protocolId,
+                new BufferProbePayload((byte)index, 16 * 1024)));
+        await SpinUntilAsync(() => transport.SentFrames.Count == 16);
+
+        // This budget measures all writer-owned capacity, including each pump's idle scratch.
+        // Keeping that capacity charged is conservative; it is not outstanding network I/O.
+        Assert.InRange(budget.UsedBytes, 1L, pumpCount * 64L * 1024);
+
+        await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(0, budget.UsedBytes);
     }
 
     private static MessageProcessedEventArgs BufferResponse(string connection, ushort protocolId, BufferProbePayload payload)

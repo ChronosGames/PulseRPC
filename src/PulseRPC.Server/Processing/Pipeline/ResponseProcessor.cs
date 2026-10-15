@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -9,12 +10,15 @@ using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using MemoryPack;
 using PulseRPC.Messaging;
 using PulseRPC.Serialization;
 using PulseRPC.Server.Clustering;
 using PulseRPC.Server.Processing.Engine;
 using PulseRPC.Server.Transport;
 using PulseRPC.Diagnostics;
+using PulseRPC.Shared.Buffers;
+using PulseRPC.Shared.Tcp;
 
 namespace PulseRPC.Server.Processing.Pipeline;
 
@@ -154,6 +158,7 @@ internal sealed class ResponseProcessor : IResponseProcessor
     private readonly ISerializerProvider _serializerProvider;
     private readonly ILogger<ResponseProcessor> _logger;
     private readonly ResponseProcessorSettings _options;
+    private readonly BufferBudget _serializationBudget;
 
     // 高性能通道用于响应处理
     private readonly ResponseQueue _responses;
@@ -184,6 +189,7 @@ internal sealed class ResponseProcessor : IResponseProcessor
 
     // 响应发送的最大缓冲区大小限制（防止内存无限增长）
     private const int MaxResponseBufferSize = 1024 * 1024; // 1MB
+    private const int MaxSerializationBufferSize = 3 * MaxResponseBufferSize + 256;
     private const int MaxRetainedSerializationBufferSize = 64 * 1024;
 
     // 线程本地指标（避免原子操作开销）
@@ -210,6 +216,7 @@ internal sealed class ResponseProcessor : IResponseProcessor
 
          ArgumentOutOfRangeException.ThrowIfLessThan(_options.ProcessorThreadCount, 1);
          ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(_options.SendTimeout, TimeSpan.Zero);
+         _serializationBudget = new BufferBudget(2L * _options.ProcessorThreadCount * MaxSerializationBufferSize);
          _responses = new ResponseQueue(_options.ChannelCapacity);
          _queueMetrics = RuntimeQueueMetrics.Register(
              "pipeline.response", Guid.NewGuid().ToString("N"),
@@ -492,7 +499,7 @@ internal sealed class ResponseProcessor : IResponseProcessor
      private async Task ProcessResponseTasksAsync(int processorId, CancellationToken cancellationToken)
      {
          _logger.LogDebug("响应处理器 #{ProcessorId} 启动", processorId);
-         var serializationBuffer = new ArrayBufferWriter<byte>();
+         var serializationBuffer = new BoundedBufferWriter(MaxResponseBufferSize, _serializationBudget, MaxSerializationBufferSize);
 
          try
          {
@@ -504,9 +511,12 @@ internal sealed class ResponseProcessor : IResponseProcessor
                  try { PrepareAndSendResponse(response, processorId, serializationBuffer, key); }
                  finally
                  {
-                     // Preparation has copied the payload into the send-owned packet before returning.
+                     // TCP owns its final frame; other transports receive a separate packet copy.
                      if (serializationBuffer.Capacity > MaxRetainedSerializationBufferSize)
-                         serializationBuffer = new ArrayBufferWriter<byte>();
+                     {
+                         serializationBuffer.Dispose();
+                         serializationBuffer = new BoundedBufferWriter(MaxResponseBufferSize, _serializationBudget, MaxSerializationBufferSize);
+                     }
                      else
                          serializationBuffer.Clear();
                      response = default; key = null!;
@@ -524,6 +534,7 @@ internal sealed class ResponseProcessor : IResponseProcessor
          {
              _logger.LogError(ex, "响应处理器 #{ProcessorId} 发生异常", processorId);
          }
+         finally { serializationBuffer.Dispose(); }
 
          _logger.LogDebug("响应处理器 #{ProcessorId} 停止", processorId);
       }
@@ -531,83 +542,47 @@ internal sealed class ResponseProcessor : IResponseProcessor
      /// <summary>
      /// 处理单个响应任务
      /// </summary>
-     private void PrepareAndSendResponse(ResponseTask responseTask, int processorId, ArrayBufferWriter<byte> serializationBuffer, object key)
+     private void PrepareAndSendResponse(ResponseTask responseTask, int processorId, BoundedBufferWriter serializationBuffer, object key)
      {
          var startTime = Stopwatch.GetTimestamp();
          IMemoryOwner<byte>? packetBuffer = null;
+         IServerChannel? session = null;
          var sendStarted = false;
 
          try
          {
-             // 创建响应消息头
-             var responseHeader = new MessageHeader(MessageType.Response, string.Empty, string.Empty)
+             var current = _sessionManager.GetChannel(responseTask.ConnectionId);
+             if (current is null || (responseTask.ExpectedChannel is not null &&
+                 !ReferenceEquals(current, responseTask.ExpectedChannel)))
              {
-                 MessageId = responseTask.MessageId,
-                 ProtocolId = responseTask.ProtocolId,
-                 // Timestamp = responseTask.ResponseTime,
-                 Flags = MessageFlags.None
-             };
-
-             ReadOnlyMemory<byte> responsePayload;
-
-            if (responseTask.Success && (responseTask.Result != null || responseTask.ProtocolId != 0))
-            {
-                try
-                {
-                    responsePayload = SerializeResponse(responseTask.Result, responseTask.ProtocolId, serializationBuffer);
-                }
-                catch (Exception ex)
-                {
-                    responseHeader.Type = MessageType.Error;
-                    responseHeader.Flags = MessageFlags.Error;
-                    serializationBuffer.Clear();
-                    responsePayload = SerializeErrorResponse(
-                        new InvalidOperationException(
-                            $"响应序列化失败: ProtocolId=0x{responseTask.ProtocolId:X4}",
-                            ex), serializationBuffer);
-                }
-            }
-             else if (!responseTask.Success && responseTask.Exception != null)
-             {
-                 // 序列化错误响应
-                 responseHeader.Type = MessageType.Error;
-                 responseHeader.Flags = MessageFlags.Error;
-                 responsePayload = SerializeErrorResponse(responseTask.Exception, serializationBuffer);
-             }
-             else
-             {
-                 // 无协议号的系统空响应
-                 responsePayload = ReadOnlyMemory<byte>.Empty;
-             }
-
-             // 更新负载长度
-             // responseHeader.PayloadLength = responsePayload.Length;
-
-             // 创建响应消息包
-             var responsePacket = new MessagePacket(responseHeader, responsePayload.Span);
-
-             // 序列化消息包到内存池缓冲区
-             var estimatedSize = responsePacket.EstimateSize();
-
-             // 防止超大消息导致内存暴涨
-             if (estimatedSize > MaxResponseBufferSize)
-             {
-                 _logger.LogWarning("响应消息过大，跳过发送: {ConnectionId}, {MessageId}, 大小: {Size} bytes",
-                     responseTask.ConnectionId, responseTask.MessageId, estimatedSize);
-
-                 var metrics = GetLocalMetrics();
-                 metrics.ResponseErrors++;
+                 GetLocalMetrics().ResponseErrors++;
                  return;
              }
-
-             packetBuffer = MemoryPool<byte>.Shared.Rent(estimatedSize);
-             var bytesWritten = responsePacket.WriteTo(packetBuffer.Memory.Span);
+             // Capture the validated generation before invoking application serializers.
+             session = current;
+             var maximumSize = session is ServerTransportChannel { Transport: TcpTransport tcp }
+                 ? Math.Min(MaxResponseBufferSize, tcp.MaxSendPacketSize)
+                 : MaxResponseBufferSize;
+             if (session is ServerTransportChannel { CanSendSerialized: true })
+             {
+                 sendStarted = true;
+                 _ = SendPreparedResponseAsync(responseTask, processorId, startTime, session, null, maximumSize, key);
+                 return;
+             }
+             WriteResponsePacket(responseTask, serializationBuffer, maximumSize);
+             var bytesWritten = serializationBuffer.WrittenCount;
+             packetBuffer = MemoryPool<byte>.Shared.Rent(bytesWritten);
+             serializationBuffer.WrittenMemory.CopyTo(packetBuffer.Memory);
              sendStarted = true;
-             _ = SendPreparedResponseAsync(responseTask, processorId, startTime, packetBuffer, bytesWritten, key);
+             _ = SendPreparedResponseAsync(responseTask, processorId, startTime, session, packetBuffer, bytesWritten, key);
          }
          catch (Exception ex)
          {
              GetLocalMetrics().ResponseErrors++;
+             // If even the bounded error cannot be prepared, fail pending RPCs through
+             // the captured connection; a replacement with the same ID must stay alive.
+             try { session?.Dispose(); }
+             catch { }
              try
              {
                  _logger.LogError(ex, "响应准备失败: 连接={ConnectionId}, 消息ID={MessageId}, 处理器={ProcessorId}",
@@ -626,37 +601,29 @@ internal sealed class ResponseProcessor : IResponseProcessor
      }
 
      private async Task SendPreparedResponseAsync(ResponseTask responseTask, int processorId, long startTime,
-         IMemoryOwner<byte> packetBuffer, int bytesWritten, object key)
+         IServerChannel session, IMemoryOwner<byte>? packetBuffer, int bytesWritten, object key)
      {
          try
          {
              using var ownedPacket = packetBuffer;
-             // 通过会话管理器发送响应到客户端
-             var session = _sessionManager.GetChannel(responseTask.ConnectionId);
              var sent = false;
 
-             if (session != null &&
-                 (responseTask.ExpectedChannel is null ||
-                  ReferenceEquals(session, responseTask.ExpectedChannel)))
+             // 发送完整的消息包（包括头长度、头数据和payload数据）
+             using var sendCancellation = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token);
+             sendCancellation.CancelAfter(_options.SendTimeout);
+             try
              {
-                 // 发送完整的消息包（包括头长度、头数据和payload数据）
-                 using var sendCancellation = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token);
-                 sendCancellation.CancelAfter(_options.SendTimeout);
-                 try
-                 {
-                     sent = await session.SendAsync(ownedPacket.Memory[..bytesWritten], sendCancellation.Token).ConfigureAwait(false);
-                 }
-                 finally
-                 {
-                     if (sendCancellation.IsCancellationRequested && !_shutdownCts.IsCancellationRequested)
-                         session.Dispose();
-                 }
-                 _logger.LogDebug("[响应发送] 连接={ConnectionId}, 消息ID={MessageId}, 数据大小={BytesWritten} bytes", responseTask.ConnectionId, responseTask.MessageId, bytesWritten);
+                 sent = ownedPacket is null
+                     ? await SendSerializedResponseAsync((ServerTransportChannel)session, responseTask, bytesWritten,
+                         sendCancellation.Token).ConfigureAwait(false)
+                     : await session.SendAsync(ownedPacket.Memory[..bytesWritten], sendCancellation.Token).ConfigureAwait(false);
              }
-             else
+             finally
              {
-                 _logger.LogWarning("未找到会话: {ConnectionId}, 无法发送响应", responseTask.ConnectionId);
+                 if (!sent || (sendCancellation.IsCancellationRequested && !_shutdownCts.IsCancellationRequested))
+                     session.Dispose();
              }
+             _logger.LogDebug("[响应发送] 连接={ConnectionId}, 消息ID={MessageId}", responseTask.ConnectionId, responseTask.MessageId);
 
              if (sent)
              {
@@ -696,6 +663,61 @@ internal sealed class ResponseProcessor : IResponseProcessor
          finally { CompleteActiveSend(key); }
     }
 
+     private Task<bool> SendSerializedResponseAsync(ServerTransportChannel session, ResponseTask responseTask,
+         int maximumSize, CancellationToken cancellationToken)
+         => session.SendSerializedAsync(writer => WriteResponsePacket(responseTask, writer, maximumSize),
+             maximumSize, cancellationToken);
+
+     private void WriteResponsePacket(ResponseTask responseTask, BoundedBufferWriter writer, int maximumSize)
+     {
+         writer.ResetLimit(maximumSize, checked(3 * maximumSize + 256));
+         var header = new MessageHeader(MessageType.Response, string.Empty, string.Empty)
+         {
+             MessageId = responseTask.MessageId,
+             ProtocolId = responseTask.ProtocolId,
+             Flags = MessageFlags.None
+         };
+         WriteResponseHeader(header, writer);
+         try
+         {
+             if (responseTask.Success && (responseTask.Result != null || responseTask.ProtocolId != 0))
+             {
+                 try { SerializeResponse(responseTask.Result, responseTask.ProtocolId, writer); }
+                 catch (Exception ex) when (ex is not BufferLimitExceededException)
+                 {
+                     WriteErrorPacket(header,
+                         new InvalidOperationException($"响应序列化失败: ProtocolId=0x{responseTask.ProtocolId:X4}", ex), writer);
+                 }
+             }
+             else if (!responseTask.Success && responseTask.Exception != null)
+                 WriteErrorPacket(header, responseTask.Exception, writer);
+         }
+         catch (BufferLimitExceededException)
+         {
+             // The fallback contains no original result, exception message or stack.
+             WriteErrorPacket(header,
+                 new PulseRemoteException("Response exceeds the maximum permitted size.", "RESPONSE_TOO_LARGE"), writer);
+         }
+     }
+
+     private void WriteErrorPacket(MessageHeader header, Exception exception, BoundedBufferWriter writer)
+     {
+         writer.Clear();
+         header.Type = MessageType.Error;
+         header.Flags = MessageFlags.Error;
+         WriteResponseHeader(header, writer);
+         SerializeErrorResponse(exception, writer);
+     }
+
+     private static void WriteResponseHeader(MessageHeader header, BoundedBufferWriter writer)
+     {
+         var bytes = MemoryPackSerializer.Serialize(header);
+         var prefix = writer.GetSpan(sizeof(int) + bytes.Length);
+         BinaryPrimitives.WriteInt32LittleEndian(prefix, bytes.Length);
+         bytes.CopyTo(prefix[sizeof(int)..]);
+         writer.Advance(sizeof(int) + bytes.Length);
+     }
+
      private void CompleteActiveSend(object key)
      {
          try { _responses.CompleteSend(key); }
@@ -714,7 +736,7 @@ internal sealed class ResponseProcessor : IResponseProcessor
    /// <summary>
    /// 序列化成功响应
    /// </summary>
-   private ReadOnlyMemory<byte> SerializeResponse(object? result, ushort protocolId, ArrayBufferWriter<byte> buffer)
+   private void SerializeResponse(object? result, ushort protocolId, BoundedBufferWriter buffer)
    {
        if (protocolId == 0)
        {
@@ -731,11 +753,10 @@ internal sealed class ResponseProcessor : IResponseProcessor
        {
            // 既有自定义/void serializer 未声明 typed-null 能力时保持空 payload，
            // 避免升级后首次把 null 传入其非空调用契约。
-           return ReadOnlyMemory<byte>.Empty;
+           return;
        }
 
        protocolSerializer.Serialize(result!, buffer);
-       return buffer.WrittenMemory;
    }
 
     /// <summary>
@@ -747,7 +768,7 @@ internal sealed class ResponseProcessor : IResponseProcessor
     /// 确保正向 RPC（客户端→服务端）的 <see cref="MessageType.Error"/> 响应能被客户端正确解析并转换为异常，
     /// 而不是让等待中的请求一直超时（见 §11 回归发现：两个方向此前各用一套互不兼容的错误负载类型）。
     /// </remarks>
-    private ReadOnlyMemory<byte> SerializeErrorResponse(Exception exception, ArrayBufferWriter<byte> buffer)
+    private void SerializeErrorResponse(Exception exception, BoundedBufferWriter buffer)
     {
         string? errorDetails;
         if (exception is PulseRemoteException remote)
@@ -774,7 +795,6 @@ internal sealed class ResponseProcessor : IResponseProcessor
         var serializer = GetCachedSerializer("__error__");
         serializer.Serialize(buffer, errorResponse);
 
-        return buffer.WrittenMemory;
     }
 
      /// <summary>
