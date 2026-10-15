@@ -21,6 +21,8 @@ internal static class ClientRpcSoak
     {
         if (options.PayloadBytes is < 8 or > 65536)
             throw new ArgumentOutOfRangeException(nameof(options.PayloadBytes), "Client soak payload must be 8..65536 bytes.");
+        if (options.ResponseBytes != 0 && (options.ResponseBytes is < ClientSoakHub.CommandBytes or > ClientSoakHub.MaximumResponseBytes))
+            throw new ArgumentOutOfRangeException(nameof(options.ResponseBytes), "Response size must be 0 (Echo) or 64..65536 bytes.");
         var tcpPort = ReservePort(SocketType.Stream, ProtocolType.Tcp);
         var kcpPort = ReservePort(SocketType.Dgram, ProtocolType.Udp);
         var builder = Host.CreateApplicationBuilder(Array.Empty<string>());
@@ -66,6 +68,8 @@ internal static class ClientRpcSoak
             // Warm all real network paths before baseline memory and measured duration.
             foreach (var connection in connections) await connection.WarmupAsync(cancellationToken);
             metrics.Event("client-topology", $"TCP+KCP; normal connections per protocol={options.Connections}; workers per normal connection={options.ConcurrencyPerConnection}; payload={options.PayloadBytes}; slowread=64 x 64KiB; UDP bidirectional loss=10%; cycle={clock.CycleSeconds:F1}s");
+            if (options.ResponseBytes != 0)
+                metrics.Event("client-asymmetric-workload", $"normal TCP/KCP Snapshot: command={ClientSoakHub.CommandBytes}B, response={options.ResponseBytes}B; fault connections keep Echo. Each worker reuses its command; each server invocation allocates one business-result byte[] and copies the command prefix, with a zero tail. Full response validation and these business allocations are harness costs included identically in A/B, not attributed solely to the runtime.");
             metrics.CaptureCheckpoint("warmup", forceGc: true);
             clock.Start();
             metrics.CurrentPhase = "baseline";
@@ -162,15 +166,16 @@ internal static class ClientRpcSoak
         private long _recoveryStarted;
         private readonly ConcurrentQueue<Task> _stalledRequests = new();
         private bool IsFaultConnection => traffic is not "tcp.normal" and not "kcp.normal";
+        private bool UsesSnapshot => options.ResponseBytes != 0 && !IsFaultConnection;
 
         public async Task WarmupAsync(CancellationToken cancellationToken)
         {
             _session = await ConnectAsync(cancellationToken);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
-            var payload = MakePayload(options.PayloadBytes, 0);
-            var response = await _session.Hub.EchoAsync(payload, false, timeout.Token);
-            if (!response.AsSpan().SequenceEqual(payload)) throw new InvalidDataException("Warmup payload mismatch.");
+            var payload = MakeOrdinaryPayload(0);
+            var response = await InvokeAsync(_session, payload, false, timeout.Token);
+            if (!ResponseMatches(payload, response)) throw new InvalidDataException("Warmup payload mismatch.");
         }
 
         public async Task RunAsync(CancellationToken stop)
@@ -253,7 +258,7 @@ internal static class ClientRpcSoak
 
                     async Task WorkerAsync(int worker)
                     {
-                        var ordinary = MakePayload(options.PayloadBytes, worker);
+                        var ordinary = MakeOrdinaryPayload(worker);
                         var large = traffic == "tcp.slowread" ? MakePayload(65536, worker) : ordinary;
                         try
                         {
@@ -273,7 +278,7 @@ internal static class ClientRpcSoak
                                 timeout.CancelAfter(options.RequestTimeout);
                                 try
                                 {
-                                    var request = session.Hub.EchoAsync(payload, traffic == "tcp.slowcallback", timeout.Token);
+                                    var request = InvokeAsync(session, payload, traffic == "tcp.slowcallback", timeout.Token);
                                     byte[] response;
                                     try
                                     {
@@ -295,7 +300,7 @@ internal static class ClientRpcSoak
                                         return;
                                     }
                                     if (stop.IsCancellationRequested) break;
-                                    if (!response.AsSpan().SequenceEqual(payload))
+                                    if (!ResponseMatches(payload, response))
                                     {
                                         metrics.Record(traffic, phase, started, SoakOutcome.DataMismatch, payload.Length, response.Length);
                                         metrics.InvariantFailure($"{traffic}[{index}] returned a different payload or request sequence.");
@@ -332,6 +337,29 @@ internal static class ClientRpcSoak
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         }
+
+        private byte[] MakeOrdinaryPayload(int worker)
+        {
+            var payload = MakePayload(UsesSnapshot ? ClientSoakHub.CommandBytes : options.PayloadBytes, worker);
+            if (UsesSnapshot)
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(8), (int)transport);
+                BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(12), index);
+                BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(16), worker);
+                BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(20), _generation);
+                BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(24), options.Seed);
+            }
+            return payload;
+        }
+
+        private Task<byte[]> InvokeAsync(Session session, byte[] payload, bool push, CancellationToken cancellationToken)
+            => UsesSnapshot
+                ? session.Hub.SnapshotAsync(payload, options.ResponseBytes, cancellationToken)
+                : session.Hub.EchoAsync(payload, push, cancellationToken);
+
+        private bool ResponseMatches(byte[] command, byte[] response)
+            => UsesSnapshot ? ClientSoakHub.IsSnapshotResponse(command, response, options.ResponseBytes)
+                : response.AsSpan().SequenceEqual(command);
 
         private async Task<Session> ConnectAsync(CancellationToken cancellationToken)
         {

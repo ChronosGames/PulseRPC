@@ -661,6 +661,7 @@ internal sealed class SoakMetrics : IAsyncDisposable
                 timeouts = window ? Interlocked.Exchange(ref _windowTimeouts, 0) : Interlocked.Read(ref _timeouts),
                 p50Milliseconds = Percentile(buckets, count, 0.50), p95Milliseconds = Percentile(buckets, count, 0.95),
                 p99Milliseconds = Percentile(buckets, count, 0.99),
+                p999Milliseconds = Percentile(buckets, count, 0.999),
                 maxMilliseconds = (window ? Interlocked.Exchange(ref _windowMaxUs, 0) : Interlocked.Read(ref _maxUs)) / 1000d
             };
         }

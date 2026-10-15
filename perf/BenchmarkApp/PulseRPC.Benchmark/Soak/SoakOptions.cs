@@ -8,6 +8,7 @@ internal sealed class SoakOptions
     public int Connections { get; init; } = 8;
     public int ConcurrencyPerConnection { get; init; } = 2;
     public int PayloadBytes { get; init; } = 1024;
+    public int ResponseBytes { get; init; }
     public TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(2);
     public int Seed { get; init; } = 20261011;
     public string OutputDirectory { get; init; } = "soak-results";

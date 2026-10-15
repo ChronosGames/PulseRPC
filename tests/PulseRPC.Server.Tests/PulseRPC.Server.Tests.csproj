@@ -43,6 +43,7 @@
              Link="Clustering\ClusterTcpFaultProxy.cs" />
     <Compile Include="..\..\perf\BenchmarkApp\PulseRPC.Benchmark\Soak\ClusterRpcSoak.cs" Link="Soak\ClusterRpcSoak.cs" />
     <Compile Include="..\..\perf\BenchmarkApp\PulseRPC.Benchmark\Soak\SoakOptions.cs" Link="Soak\SoakOptions.cs" />
+    <Compile Include="..\..\perf\BenchmarkApp\PulseRPC.Benchmark\Soak\ClientSoakContracts.cs" Link="Soak\ClientSoakContracts.cs" />
     <Compile Include="..\..\perf\BenchmarkApp\PulseRPC.Benchmark\Soak\SoakMetrics.cs" Link="Soak\SoakMetrics.cs" />
     <Compile Include="..\..\perf\BenchmarkApp\PulseRPC.Benchmark\Soak\SoakFailurePolicy.cs" Link="Soak\SoakFailurePolicy.cs" />
   </ItemGroup>

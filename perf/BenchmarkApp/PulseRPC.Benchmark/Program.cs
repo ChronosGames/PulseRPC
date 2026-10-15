@@ -282,8 +282,13 @@ var soakConnectionsOption = new Option<int>("--connections")
 };
 var soakSizeOption = new Option<int>("--size")
 {
-    Description = "正常请求载荷字节数",
+    Description = "Echo 请求载荷字节数；非对称客户端模式仅用于故障连接",
     DefaultValueFactory = _ => 1024
+};
+var soakResponseSizeOption = new Option<int>("--response-size")
+{
+    Description = "客户端正常 TCP/KCP 回包字节数（64..65536），请求固定64字节；0保持Echo",
+    DefaultValueFactory = _ => 0
 };
 var soakOutputOption = new Option<string?>("--output")
 {
@@ -294,6 +299,7 @@ soakCommand.Options.Add(soakDurationOption);
 soakCommand.Options.Add(soakConcurrencyOption);
 soakCommand.Options.Add(soakConnectionsOption);
 soakCommand.Options.Add(soakSizeOption);
+soakCommand.Options.Add(soakResponseSizeOption);
 soakCommand.Options.Add(soakOutputOption);
 soakCommand.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
 {
@@ -305,10 +311,13 @@ soakCommand.SetAction(async (ParseResult parseResult, CancellationToken cancella
     var concurrency = parseResult.GetValue(soakConcurrencyOption);
     var connections = parseResult.GetValue(soakConnectionsOption);
     var payloadBytes = parseResult.GetValue(soakSizeOption);
+    var responseBytes = parseResult.GetValue(soakResponseSizeOption);
     ArgumentOutOfRangeException.ThrowIfLessThan(duration, 60);
     ArgumentOutOfRangeException.ThrowIfLessThan(concurrency, 1);
     ArgumentOutOfRangeException.ThrowIfLessThan(connections, 1);
     ArgumentOutOfRangeException.ThrowIfLessThan(payloadBytes, 1);
+    if (responseBytes != 0 && (scenario != "client" || responseBytes is < 64 or > 65536))
+        throw new ArgumentException("--response-size 仅支持client场景的64..65536字节；0保持Echo。");
 
     var options = new SoakOptions
     {
@@ -316,6 +325,7 @@ soakCommand.SetAction(async (ParseResult parseResult, CancellationToken cancella
         Concurrency = concurrency,
         Connections = connections,
         PayloadBytes = payloadBytes,
+        ResponseBytes = responseBytes,
         OutputDirectory = parseResult.GetValue(soakOutputOption)
             ?? Path.Combine("artifacts", "soak", DateTime.UtcNow.ToString("yyyyMMdd-HHmmss"), scenario)
     };
