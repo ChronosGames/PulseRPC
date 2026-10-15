@@ -13,6 +13,7 @@ using Microsoft.Extensions.Logging;
 using PulseRPC.Clustering;
 using PulseRPC.Messaging;
 using PulseRPC.Shared;
+using PulseRPC.Shared.Buffers;
 using PulseRPC.Shared.Tcp;
 
 namespace PulseRPC.Server.Clustering;
@@ -48,6 +49,24 @@ public sealed class TcpNodeTransportOptions
 
     /// <summary>单帧最大字节数。默认 4 MiB。</summary>
     public int MaxFrameSize { get; set; } = 4 * 1024 * 1024;
+
+    /// <summary>发送的原始消息体字节数上限；必须为正值，未设置时沿用 MaxFrameSize。</summary>
+    public int? MaxSendPacketSize { get; set; }
+
+    /// <summary>接收的原始消息体字节数上限；必须为正值，未设置时沿用 MaxFrameSize。</summary>
+    public int? MaxReceivePacketSize { get; set; }
+
+    /// <summary>每连接托管读取缓冲区字节数；必须为正值，未设置时沿用 RecvBufferSize，不改变 socket 缓冲区。</summary>
+    public int? ReceiveBufferSize { get; set; }
+
+    /// <summary>同一节点 transport 的出站连接共享的活跃发送容量上限；默认 0 不另设字节限制，不含闲置缓存、业务对象及用户持有内存。</summary>
+    public long MaxBufferedSendBytes { get; set; }
+
+    /// <summary>同一节点 transport 的出站连接共享的组帧及解码活跃容量上限；默认 0 不另设字节限制，不含移交后的内存。</summary>
+    public long MaxBufferedReceiveBytes { get; set; }
+
+    /// <summary>完整合法帧头到正文完成的绝对期限；必须为正值，默认 30 秒，不限制空闲连接。</summary>
+    public TimeSpan ReceiveBodyTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>每条节点连接的有界发送队列容量。默认 4096。</summary>
     public int SendQueueCapacity { get; set; } = 4096;
@@ -223,6 +242,20 @@ internal sealed class TcpNodeClient : TcpTransport
         ReadOnlyMemory<byte> data,
         CancellationToken cancellationToken = default)
     {
+        try { return await SendCoreAsync(data, null, cancellationToken).ConfigureAwait(false); }
+        catch (PulseRPC.Server.Processing.RpcAdmissionException) { return false; }
+    }
+
+    internal Task<bool> SendNodeFrameAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
+        => SendCoreAsync(data, null, cancellationToken);
+
+    internal Task<bool> SendSerializedNodeFrameAsync(Action<BoundedBufferWriter, BufferBudget> serialize,
+        CancellationToken cancellationToken)
+        => SendCoreAsync(default, serialize, cancellationToken);
+
+    private async Task<bool> SendCoreAsync(ReadOnlyMemory<byte> data,
+        Action<BoundedBufferWriter, BufferBudget>? serialize, CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         if (!TryEnterOperation())
         {
@@ -231,15 +264,16 @@ internal sealed class TcpNodeClient : TcpTransport
 
         try
         {
-            if (!IsConnected || _stream is null || _connectionToken.IsCancellationRequested ||
-                data.Length <= 0 || data.Length > _options.MaxPacketSize)
+            if (!IsConnected || _stream is null || _connectionToken.IsCancellationRequested)
             {
                 return false;
             }
+            if (serialize is null && (data.Length <= 0 || data.Length > (_options.MaxSendPacketSize ?? _options.MaxPacketSize)))
+                throw new PulseRPC.Server.Processing.RpcAdmissionException("节点发送帧大小超过本地允许范围。");
 
             if (!_writeSlots.Wait(0))
             {
-                return false;
+                throw new PulseRPC.Server.Processing.RpcAdmissionException("节点连接的最大并发写入数已达到上限。");
             }
 
             try
@@ -247,61 +281,87 @@ internal sealed class TcpNodeClient : TcpTransport
                 var started = Stopwatch.GetTimestamp();
                 if (!await AcquireWriteLockAsync(started, cancellationToken).ConfigureAwait(false))
                     return false;
+                var writeStarted = false;
                 try
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (_connectionToken.IsCancellationRequested || !IsConnected || _stream is null)
+                    if (_connectionToken.IsCancellationRequested || !IsConnected || _stream is not { } stream)
                     {
                         return false;
                     }
 
+                    var maximumSize = _options.MaxSendPacketSize ?? _options.MaxPacketSize;
+                    var scratchLimit = (int)Math.Min(int.MaxValue - FrameHeader.Size, 3L * maximumSize + 256);
+                    using var serialized = serialize is null ? null : new BoundedBufferWriter(
+                        maximumSize, SendMemoryBudget, scratchLimit, FrameHeader.Size, ArrayPool<byte>.Shared);
+                    if (serialized is not null)
+                    {
+                        serialize!(serialized, SendMemoryBudget);
+                        data = serialized.WrittenMemory;
+                        if (data.IsEmpty) return false;
+                        cancellationToken.ThrowIfCancellationRequested();
+                    }
                     var transformed = TryEncodeWirePayload(data.Span, out var wirePayload);
+                    using var payloadOwner = wirePayload;
                     var bodyLength = transformed ? wirePayload.Data.Length : data.Length;
-                    var buffer = ArrayPool<byte>.Shared.Rent(FrameHeader.Size + bodyLength);
+                    using var frame = serialized is not null && !transformed
+                        ? serialized.DetachBuffer()
+                        : OwnedBuffer.Rent(checked(FrameHeader.Size + bodyLength), SendMemoryBudget, ArrayPool<byte>.Shared);
+                    var buffer = frame.Array;
+                    var header = buffer.AsSpan(0, FrameHeader.Size);
+                    BinaryPrimitives.WriteUInt16LittleEndian(header, ProtocolConstants.ProtocolMagic);
+                    BinaryPrimitives.WriteInt32LittleEndian(header[2..], bodyLength);
+                    BinaryPrimitives.WriteUInt16LittleEndian(header[6..], 0);
+                    BinaryPrimitives.WriteUInt16LittleEndian(
+                        header[8..],
+                        transformed ? ToFrameFlags(wirePayload.Flags) : FrameHeader.FlagNone);
+                    if (transformed)
+                        wirePayload.Data.CopyTo(buffer, FrameHeader.Size);
+                    else if (serialized is null)
+                        data.Span.CopyTo(buffer.AsSpan(FrameHeader.Size));
+                    serialized?.Dispose();
+                    payloadOwner.Dispose();
+
+                    // 一旦取得写锁，不再用单个调用者的取消令牌中断半帧写入；连接级 Dispose
+                    // 仍可通过 _cts 终止写操作。调用者取消会在响应等待阶段被观察。
+                    var remaining = GetRemainingSendTime(started);
+                    if (remaining <= TimeSpan.Zero)
+                        throw new TimeoutException("节点 TCP 发送在写入前已超过 SendTimeout。");
                     try
                     {
-                        var header = buffer.AsSpan(0, FrameHeader.Size);
-                        BinaryPrimitives.WriteUInt16LittleEndian(header, ProtocolConstants.ProtocolMagic);
-                        BinaryPrimitives.WriteInt32LittleEndian(header[2..], bodyLength);
-                        BinaryPrimitives.WriteUInt16LittleEndian(header[6..], 0);
-                        BinaryPrimitives.WriteUInt16LittleEndian(
-                            header[8..],
-                            transformed ? ToFrameFlags(wirePayload.Flags) : FrameHeader.FlagNone);
-                        if (transformed)
-                            wirePayload.Data.CopyTo(buffer, FrameHeader.Size);
+                        writeStarted = true;
+                        var write = stream.WriteAsync(
+                            new ReadOnlyMemory<byte>(buffer, 0, FrameHeader.Size + bodyLength),
+                            _connectionToken);
+                        if (write.IsCompleted)
+                            await write.ConfigureAwait(false);
                         else
-                            data.Span.CopyTo(buffer.AsSpan(FrameHeader.Size));
-
-                        // 一旦取得写锁，不再用单个调用者的取消令牌中断半帧写入；连接级 Dispose
-                        // 仍可通过 _cts 终止写操作。调用者取消会在响应等待阶段被观察。
-                        var remaining = GetRemainingSendTime(started);
-                        if (remaining <= TimeSpan.Zero)
-                            throw new TimeoutException("节点 TCP 发送在写入前已超过 SendTimeout。");
-                        try
-                        {
-                            var write = _stream.WriteAsync(
-                                new ReadOnlyMemory<byte>(buffer, 0, FrameHeader.Size + bodyLength),
-                                _connectionToken);
-                            if (write.IsCompleted)
-                                await write.ConfigureAwait(false);
-                            else
-                                await WaitForWriteAsync(write.AsTask(), remaining).ConfigureAwait(false);
-                        }
-                        catch (OperationCanceledException ex)
-                            when (ex.CancellationToken == _connectionToken && _connectionToken.IsCancellationRequested)
-                        {
-                            // 连接关闭中止的是整条线路的写入，不是单次 RPC 的业务取消。
-                            throw new NodeConnectionWriteAbortedException(ex);
-                        }
-                        Interlocked.Add(ref _totalBytesSent, FrameHeader.Size + bodyLength);
-                        return true;
+                            await WaitForWriteAsync(write.AsTask(), remaining).ConfigureAwait(false);
                     }
-                    finally
+                    catch (OperationCanceledException ex)
+                        when (ex.CancellationToken == _connectionToken && _connectionToken.IsCancellationRequested)
                     {
-                        ArrayPool<byte>.Shared.Return(buffer);
+                        // 连接关闭中止的是整条线路的写入，不是单次 RPC 的业务取消。
+                        throw new NodeConnectionWriteAbortedException(ex);
                     }
+                    catch (Exception ex) when (stream.GetType() == typeof(NetworkStream) &&
+                        (ex.GetType() == typeof(ObjectDisposedException) ||
+                         ex.GetType() == typeof(IOException) && ex.InnerException?.GetType() == typeof(ObjectDisposedException)))
+                    {
+                        // 接收循环可能先关闭 socket；真实网络写入的释放异常不依赖取消令牌已生效。
+                        // 数据准备和派生流不在此来源契约内，不能凭对象名或异常文本推断连接关闭。
+                        throw new NodeConnectionWriteAbortedException(ex);
+                    }
+                    Interlocked.Add(ref _totalBytesSent, FrameHeader.Size + bodyLength);
+                    return true;
                 }
-                catch (Exception ex) when (ex is IOException or SocketException)
+                catch (Exception ex) when (ex is BufferBudgetExceededException or BufferLimitExceededException)
+                {
+                    throw new PulseRPC.Server.Processing.RpcAdmissionException("节点发送帧超过本地缓冲容量或消息大小上限。");
+                }
+                // Input memory/formatters can throw the same exception types as I/O.
+                // Only a failure after entering the actual stream write retires this peer.
+                catch (Exception ex) when (writeStarted && (ex is IOException or SocketException))
                 {
                     ChangeState(ConnectionState.Failed, $"节点 TCP 写入失败：{ex.Message}", ex);
                     throw;
@@ -576,11 +636,20 @@ internal sealed class TcpNodeTransportConnection : IDisposable
         ThrowIfClosed();
         ValidateOutboundFrame(frame, requireResponse: false);
 
-        if (!await _transport.SendAsync(frame, cancellationToken).ConfigureAwait(false))
+        if (!await _transport.SendNodeFrameAsync(frame, cancellationToken).ConfigureAwait(false))
         {
             throw Volatile.Read(ref _closeReason)
                 ?? new IOException("节点帧未能写入 TCP 连接（连接已关闭或有界写队列已满）。");
         }
+    }
+
+    internal async ValueTask SendSerializedFrameAsync(Action<BoundedBufferWriter, BufferBudget> serialize,
+        CancellationToken cancellationToken)
+    {
+        ThrowIfClosed();
+        if (!await _transport.SendSerializedNodeFrameAsync(serialize, cancellationToken).ConfigureAwait(false))
+            throw Volatile.Read(ref _closeReason)
+                ?? new IOException("节点帧未能写入 TCP 连接（连接已关闭或有界写队列已满）。");
     }
 
     public async ValueTask<ReadOnlyMemory<byte>> AskFrameAsync(
@@ -589,6 +658,20 @@ internal sealed class TcpNodeTransportConnection : IDisposable
     {
         ThrowIfClosed();
         var header = ValidateOutboundFrame(frame, requireResponse: true);
+        return await AskCoreAsync(header, frame, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal ValueTask<ReadOnlyMemory<byte>> AskSerializedFrameAsync(MessageHeader header,
+        Action<BoundedBufferWriter, BufferBudget> serialize, CancellationToken cancellationToken)
+    {
+        ThrowIfClosed();
+        return AskCoreAsync(ReadOnlyEnvelopeHeader.FromHeader(header), default, serialize, cancellationToken);
+    }
+
+    private async ValueTask<ReadOnlyMemory<byte>> AskCoreAsync(ReadOnlyEnvelopeHeader header,
+        ReadOnlyMemory<byte> frame, Action<BoundedBufferWriter, BufferBudget>? serialize,
+        CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         if (!_requestSlots.Wait(0))
         {
@@ -619,7 +702,10 @@ internal sealed class TcpNodeTransportConnection : IDisposable
 
                 try
                 {
-                    if (!await _transport.SendAsync(frame, effectiveToken).ConfigureAwait(false))
+                    var sent = serialize is null
+                        ? await _transport.SendNodeFrameAsync(frame, effectiveToken).ConfigureAwait(false)
+                        : await _transport.SendSerializedNodeFrameAsync(serialize, effectiveToken).ConfigureAwait(false);
+                    if (!sent)
                     {
                         throw Volatile.Read(ref _closeReason)
                             ?? new IOException("节点请求未能写入 TCP 连接（连接已关闭或有界写队列已满）。");

@@ -89,6 +89,22 @@ public sealed class NodeLinkFrameAllocationTests(ITestOutputHelper output)
         response.ToArray().Should().Equal(MemoryPackSerializer.Deserialize<byte[]>(transport.LastResponse.Span));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task VersionedActorFrame_PreservesEntireLegacyFrameIncludingHeaderDefaults(bool ask)
+    {
+        var transport = new ReplayingTransport(FullCapabilities, responseBody: Array.Empty<byte>());
+        var link = new TransportBackedNodeLink(transport);
+        await InvokeAsync(link, CreateBody(BodySize + 32).AsMemory(17, BodySize), ask);
+
+        EnvelopeRelay.TryReadHeader(transport.LastFrame, out var header, out var wrapped).Should().BeTrue();
+        var envelope = NodeWireProtocol.ParseActorInvocation(NodeWireProtocol.ParseByteArrayResult(wrapped.Span));
+        var legacyPayload = MemoryPackSerializer.Serialize(NodeWireProtocol.SerializeActorInvocation(envelope));
+        transport.LastFrame.ToArray().Should().Equal(EnvelopeRelay.WriteFrame(header, legacyPayload),
+            "the complete frame, including header timestamp/sequence defaults, must match the old writer");
+    }
+
     [Fact]
     public async Task VersionedActorFrame_BodySliceMustBeCopiedExactly()
     {

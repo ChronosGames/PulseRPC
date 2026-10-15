@@ -13,6 +13,7 @@ using Microsoft.Extensions.Options;
 using PulseRPC.Clustering;
 using PulseRPC.Messaging;
 using PulseRPC.Shared;
+using PulseRPC.Shared.Buffers;
 
 namespace PulseRPC.Server.Clustering;
 
@@ -29,6 +30,8 @@ public sealed class TcpNodeTransport : IVersionedNodeTransport, IDisposable, IAs
     private readonly INodeEndpointResolver _endpointResolver;
     private readonly INodeAuthenticator _authenticator;
     private readonly TcpNodeTransportOptions _options;
+    private readonly BufferBudget _sendBudget;
+    private readonly BufferBudget _receiveBudget;
     private readonly ILogger<TcpNodeTransport> _logger;
     private readonly string _localNodeId;
     private readonly ConcurrentDictionary<string, PeerState> _peers = new(StringComparer.Ordinal);
@@ -38,6 +41,8 @@ public sealed class TcpNodeTransport : IVersionedNodeTransport, IDisposable, IAs
     private readonly Dictionary<string, (TcpNodeTransportConnection Connection, Task<Exception?> Cleanup)> _liveConnections = new(StringComparer.Ordinal);
     private readonly TaskCompletionSource _disposeCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _disposed;
+
+    internal int MaxSendPacketSize => _options.MaxSendPacketSize ?? _options.MaxFrameSize;
 
     /// <summary>创建 TCP 节点传输。</summary>
     public TcpNodeTransport(
@@ -62,6 +67,8 @@ public sealed class TcpNodeTransport : IVersionedNodeTransport, IDisposable, IAs
 
         _options = options.Value ?? new TcpNodeTransportOptions();
         ValidateOptions(_options);
+        _sendBudget = new BufferBudget(_options.MaxBufferedSendBytes);
+        _receiveBudget = new BufferBudget(_options.MaxBufferedReceiveBytes);
         if (_options.SecurityMode == NodeTransportSecurityMode.InsecureDevelopment)
         {
             _logger.LogWarning(
@@ -89,7 +96,7 @@ public sealed class TcpNodeTransport : IVersionedNodeTransport, IDisposable, IAs
         {
             await peer.Connection.SendFrameAsync(framedPacket, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
+        catch (Exception ex) when (!peer.Connection.IsConnected && (ex is IOException or SocketException or ObjectDisposedException))
         {
             await InvalidateAsync(targetNodeId, peer).ConfigureAwait(false);
             throw;
@@ -107,7 +114,37 @@ public sealed class TcpNodeTransport : IVersionedNodeTransport, IDisposable, IAs
         {
             return await peer.Connection.AskFrameAsync(framedPacket, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is IOException or SocketException or ObjectDisposedException)
+        catch (Exception ex) when (!peer.Connection.IsConnected && (ex is IOException or SocketException or ObjectDisposedException))
+        {
+            await InvalidateAsync(targetNodeId, peer).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    internal async ValueTask SendSerializedFrameAsync(string targetNodeId,
+        Action<BoundedBufferWriter, BufferBudget> serialize, CancellationToken cancellationToken)
+    {
+        var peer = await GetPeerAsync(targetNodeId, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await peer.Connection.SendSerializedFrameAsync(serialize, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!peer.Connection.IsConnected && (ex is IOException or SocketException or ObjectDisposedException))
+        {
+            await InvalidateAsync(targetNodeId, peer).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    internal async ValueTask<ReadOnlyMemory<byte>> AskSerializedFrameAsync(string targetNodeId, MessageHeader header,
+        Action<BoundedBufferWriter, BufferBudget> serialize, CancellationToken cancellationToken)
+    {
+        var peer = await GetPeerAsync(targetNodeId, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await peer.Connection.AskSerializedFrameAsync(header, serialize, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!peer.Connection.IsConnected && (ex is IOException or SocketException or ObjectDisposedException))
         {
             await InvalidateAsync(targetNodeId, peer).ConfigureAwait(false);
             throw;
@@ -219,6 +256,12 @@ public sealed class TcpNodeTransport : IVersionedNodeTransport, IDisposable, IAs
         {
             ConnectionTimeout = ToTimeoutMilliseconds(_options.ConnectTimeout),
             MaxPacketSize = _options.MaxFrameSize,
+            MaxSendPacketSize = _options.MaxSendPacketSize,
+            MaxReceivePacketSize = _options.MaxReceivePacketSize,
+            ReceiveBufferSize = _options.ReceiveBufferSize,
+            MaxBufferedSendBytes = _options.MaxBufferedSendBytes,
+            MaxBufferedReceiveBytes = _options.MaxBufferedReceiveBytes,
+            ReceiveBodyTimeout = _options.ReceiveBodyTimeout,
             SendQueueCapacity = _options.SendQueueCapacity,
             SendTimeout = _options.RequestTimeout,
             NoDelay = _options.NoDelay,
@@ -250,6 +293,7 @@ public sealed class TcpNodeTransport : IVersionedNodeTransport, IDisposable, IAs
                 transportOptions,
                 _options.ConnectTimeout,
                 _logger);
+            client.ConfigureMemoryBudgets(_sendBudget, _receiveBudget);
             connection = new TcpNodeTransportConnection(
                 client,
                 _options.RequestTimeout,
@@ -431,6 +475,16 @@ public sealed class TcpNodeTransport : IVersionedNodeTransport, IDisposable, IAs
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.RecvBufferSize);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.SendBufferSize);
+        if (options.MaxSendPacketSize <= 0)
+            throw new ArgumentOutOfRangeException(nameof(options.MaxSendPacketSize));
+        if (options.MaxReceivePacketSize <= 0)
+            throw new ArgumentOutOfRangeException(nameof(options.MaxReceivePacketSize));
+        if (options.ReceiveBufferSize <= 0)
+            throw new ArgumentOutOfRangeException(nameof(options.ReceiveBufferSize));
+        ArgumentOutOfRangeException.ThrowIfNegative(options.MaxBufferedSendBytes);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.MaxBufferedReceiveBytes);
+        if (options.ReceiveBodyTimeout <= TimeSpan.Zero || options.ReceiveBodyTimeout.TotalMilliseconds > int.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(options.ReceiveBodyTimeout));
         if (options.SecurityMode == NodeTransportSecurityMode.Unspecified)
         {
             throw new InvalidOperationException(
@@ -453,7 +507,7 @@ public sealed class TcpNodeTransport : IVersionedNodeTransport, IDisposable, IAs
             throw new ArgumentOutOfRangeException(nameof(options), "节点最大帧必须大于零。");
         }
 
-        if (options.SendQueueCapacity <= 0)
+        if (options.SendQueueCapacity <= 0 || options.SendQueueCapacity == int.MaxValue)
         {
             throw new ArgumentOutOfRangeException(nameof(options), "节点发送队列容量必须大于零。");
         }

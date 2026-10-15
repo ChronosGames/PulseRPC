@@ -150,7 +150,9 @@ internal sealed class SoakFailurePolicy
                 inner = inner.InnerException;
             if (inner.GetType() == ConnectionWriteAbortedType) return "connection-write-aborted";
             if (inner.GetType() == typeof(TimeoutException)) return "timeout";
-            if (inner is SocketException wrappedSocket && IsConnectionFailure(wrappedSocket.SocketErrorCode))
+            if (inner is SocketException wrappedSocket &&
+                (IsConnectionFailure(wrappedSocket.SocketErrorCode) ||
+                 wrappedSocket.SocketErrorCode == SocketError.OperationAborted))
                 return "network";
         }
         return "unknown";

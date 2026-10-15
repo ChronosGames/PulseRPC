@@ -33,6 +33,93 @@ public sealed class SoakFailureWrapperTests
     }
 
     [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void OperationAborted_ExactForwardIoWrappersMustRetainAttribution(int wrappers)
+    {
+        var decision = ClassifyForward(Wrap(new SocketException((int)SocketError.OperationAborted), wrappers),
+            new PulseRemoteException("opaque remote error", "INTERNAL_ERROR"));
+
+        Assert.True(decision.Expected);
+        Assert.Equal("network", decision.ForwardFailure!.Value.Kind);
+        Assert.Equal("matched-forward-failure-with-fault-overlap", decision.Reason);
+    }
+
+    [Theory]
+    [InlineData(0)] // no evidence
+    [InlineData(1)] // different operation
+    [InlineData(2)] // evidence precedes request
+    [InlineData(3)] // request outside fault window
+    [InlineData(4)] // healthy traffic
+    [InlineData(5)] // no fault window
+    public void OperationAborted_WithoutValidForwardAttributionMustStayUnexpected(int invalidContext)
+    {
+        var policy = new SoakFailurePolicy();
+        var started = Stopwatch.GetTimestamp() - 1;
+        if (invalidContext != 5) policy.BeginFault(1, "connection-reset", started, long.MaxValue);
+        if (invalidContext != 0)
+            policy.RecordForwardFailure(invalidContext == 1 ? "43:payload" : "42:payload",
+                Wrap(new SocketException((int)SocketError.OperationAborted), 1), default);
+        if (invalidContext == 2) started = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
+        var ended = invalidContext == 2 ? started + 1 : Stopwatch.GetTimestamp();
+        if (invalidContext == 3) policy.EndFault(started);
+
+        Assert.False(policy.Classify(new PulseRemoteException("opaque remote error", "INTERNAL_ERROR"),
+            invalidContext == 4, "fault", 42, started, ended, default).Expected);
+    }
+
+    [Theory]
+    [InlineData(0)] // bare socket failure lacks the instrumented I/O wrapper
+    [InlineData(1)] // IOException subclass
+    [InlineData(2)] // excessive wrapper depth
+    public void OperationAborted_UnknownForwardShapeMustStayUnexpected(int shape)
+    {
+        var socket = new SocketException((int)SocketError.OperationAborted);
+        Exception failure = shape switch
+        {
+            0 => socket,
+            1 => new DerivedIOException(socket),
+            _ => Wrap(socket, 4)
+        };
+
+        var decision = ClassifyForward(failure, new TimeoutException());
+
+        Assert.False(decision.Expected);
+        Assert.Equal("unknown-forward-failure", decision.Reason);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void OperationAborted_LocalFailureWithoutForwardEvidenceMustStayUnexpected(int wrappers)
+    {
+        var policy = new SoakFailurePolicy();
+        policy.BeginFault(1, "connection-reset", 100, 300);
+
+        Assert.False(policy.Classify(Wrap(new SocketException((int)SocketError.OperationAborted), wrappers),
+            false, "fault", 42, 110, 200, default).Expected);
+    }
+
+    [Fact]
+    public void OperationAborted_MustNotReplaceFirstUnknownForwardFailure()
+    {
+        var policy = new SoakFailurePolicy();
+        var started = Stopwatch.GetTimestamp() - 1;
+        policy.BeginFault(1, "connection-reset", started, long.MaxValue);
+        policy.RecordForwardFailure("42:payload", new NullReferenceException(), default);
+        policy.RecordForwardFailure("42:payload",
+            Wrap(new SocketException((int)SocketError.OperationAborted), 1), default);
+
+        var decision = policy.Classify(new PulseRemoteException("opaque remote error", "INTERNAL_ERROR"),
+            false, "fault", 42, started, Stopwatch.GetTimestamp(), default);
+
+        Assert.False(decision.Expected);
+        Assert.Equal("System.NullReferenceException", decision.ForwardFailure!.Value.ExceptionType);
+        Assert.Equal("unknown-forward-failure", decision.Reason);
+    }
+
+    [Theory]
     [InlineData(0)] // protocol/programming error
     [InlineData(1)] // IOException subclass
     [InlineData(2)] // unrelated cancellation
