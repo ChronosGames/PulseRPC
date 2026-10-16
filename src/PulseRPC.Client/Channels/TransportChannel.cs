@@ -37,7 +37,6 @@ internal class TransportChannel : TransportChannelBase, IHubAddressedClientChann
     private readonly IRuntimeQueueMetricsRegistration _messageQueueMetrics;
     private readonly Task[] _messageProcessingTasks;
     private readonly CancellationTokenSource _cts = new CancellationTokenSource();
-    private readonly SemaphoreSlim _sendLock = new SemaphoreSlim(1, 1);
     private readonly ConcurrentDictionary<Guid, Task> _cancelSendTasks = new();
     private DateTime _lastHeartbeatTime;
     private Task? _heartbeatTask;
@@ -1334,7 +1333,6 @@ internal class TransportChannel : TransportChannelBase, IHubAddressedClientChann
             Task.WaitAll(_messageProcessingTasks, TimeSpan.FromSeconds(5));
             _heartbeatTask?.Wait(TimeSpan.FromSeconds(5));
             Task.WhenAll(_cancelSendTasks.Values).GetAwaiter().GetResult();
-            _sendLock.Dispose();
             _cts.Dispose();
 
             // 释放零拷贝组件
