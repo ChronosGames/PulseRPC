@@ -107,6 +107,43 @@ public readonly struct ChunkHeader
 /// 发送时一次性写出 <c>Buffer[0 .. FrameHeader.Size + BodyLength)</c>，
 /// 避免头/体两次写入产生的额外 TCP 分段。
 /// </remarks>
+/// <summary>
+/// 发送帧的完成信号与写出状态机。发送循环写出前用 <see cref="TryBeginWrite"/> 占用；
+/// 调用方取消时用 <see cref="OnCallerCancelled"/> 决定「跳过本帧」还是「退役连接」，二者经 CAS 互斥。
+/// 派生自 TaskCompletionSource 以复用每帧既有的一次分配。
+/// </summary>
+internal sealed class TcpSendSignal : TaskCompletionSource<bool>
+{
+    private const int StatePending = 0;   // 已入队，写出未开始，未取消
+    private const int StateWriting = 1;   // 发送循环已占用，正在/即将写出
+    private const int StateCancelled = 2; // 写出开始前被调用方取消，发送循环应跳过
+
+    private readonly TcpTransport _owner;
+    private int _state;
+
+    public TcpSendSignal(TcpTransport owner)
+        : base(TaskCreationOptions.RunContinuationsAsynchronously)
+        => _owner = owner;
+
+    /// <summary>发送循环写出前调用：占用成功（未被取消）返回 true；已被取消返回 false，应跳过本帧且不退役连接。</summary>
+    public bool TryBeginWrite()
+        => Interlocked.CompareExchange(ref _state, StateWriting, StatePending) == StatePending;
+
+    /// <summary>
+    /// 调用方取消回调（仅为可跳过的明文帧注册）。
+    /// 写出尚未开始：标记跳过并就地以 false 完成本帧（缓冲仍由发送循环归还），连接保持可用。
+    /// 写出已开始：退役整条连接——半帧必须收尾，与 CancelledWriteIgnoringToken 契约一致。
+    /// </summary>
+    public void OnCallerCancelled()
+    {
+        var prior = Interlocked.CompareExchange(ref _state, StateCancelled, StatePending);
+        if (prior == StatePending)
+            TrySetResult(false);
+        else if (prior == StateWriting)
+            _owner.AbortPendingSends();
+    }
+}
+
 internal readonly struct TcpSendItem
 {
     /// <summary>池化缓冲区（含头部预留区 + 消息体）。</summary>
@@ -117,34 +154,35 @@ internal readonly struct TcpSendItem
     public readonly ushort MessageId;
     /// <summary>帧头标志位。</summary>
     public readonly ushort Flags;
-    public readonly CancellationToken CancellationToken;
     /// <summary>发送期限（Stopwatch 时间戳）；0 表示无期限。</summary>
     public readonly long Deadline;
     private readonly OwnedBuffer _owner;
     private readonly SemaphoreSlim _slots;
-    private readonly TaskCompletionSource<bool> _completion;
+    private readonly TcpSendSignal _signal;
 
-    public Task<bool> Completion => _completion.Task;
+    public Task<bool> Completion => _signal.Task;
 
     public TcpSendItem(
         OwnedBuffer owner,
         int bodyLength,
         SemaphoreSlim slots,
+        TcpSendSignal signal,
         ushort messageId = 0,
         ushort flags = FrameHeader.FlagNone,
-        CancellationToken cancellationToken = default,
         long deadline = 0)
     {
         Buffer = owner.Array;
         BodyLength = bodyLength;
         MessageId = messageId;
         Flags = flags;
-        CancellationToken = cancellationToken;
         Deadline = deadline;
         _owner = owner;
         _slots = slots;
-        _completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _signal = signal;
     }
+
+    /// <summary>发送循环写出前占用：返回 false 表示本帧已被调用方取消且写出未开始，应跳过。</summary>
+    public bool TryBeginWrite() => _signal.TryBeginWrite();
 
     /// <summary>
     /// 归还缓冲区到池
@@ -162,7 +200,7 @@ internal readonly struct TcpSendItem
         if (released) _slots.Release();
     }
 
-    public void Complete(bool sent) => _completion.TrySetResult(sent);
+    public void Complete(bool sent) => _signal.TrySetResult(sent);
 }
 
 /// <summary>
@@ -388,6 +426,9 @@ public abstract class TcpTransport : ITransport
                     await _encodeOrder.WaitAsync(WaitToken(ref waitCancellation, cancellationToken, deadline)).ConfigureAwait(false);
                 orderHeld = true;
             }
+            // 取消检查必须早于 Encode：加密帧一旦编码即占用序号，此后再丢弃会在对端造成序号空洞。
+            // 因此「编码 → 入队」原子段之前是最后一次可无代价放弃的点。
+            cancellationToken.ThrowIfCancellationRequested();
             using var wirePayload = transformed
                 ? session!.Encode(data.Span, SendMemoryBudget)
                 : default;
@@ -406,9 +447,11 @@ public abstract class TcpTransport : ITransport
             serialized = null;
             var frameFlags = transformed ? ToFrameFlags(wirePayload.Flags) : FrameHeader.FlagNone;
             wirePayload.Dispose();
-            var item = new TcpSendItem(buffer, bodyLength, _sendSlots, flags: frameFlags,
-                cancellationToken: cancellationToken, deadline: deadline);
-            cancellationToken.ThrowIfCancellationRequested();
+            // 明文帧在写出开始前可被取消跳过；已 Encode 的变换帧（加密/压缩）视作承诺写出，不注册跳过回调。
+            var skippable = !transformed;
+            var signal = new TcpSendSignal(this);
+            var item = new TcpSendItem(buffer, bodyLength, _sendSlots, signal, flags: frameFlags,
+                deadline: deadline);
 
             // 尝试同步入队（避免异步开销）
             if (_sendQueue.Writer.TryWrite(item))
@@ -435,12 +478,13 @@ public abstract class TcpTransport : ITransport
             }
 
             // true 表示底层 NetworkStream 写入已完成，而不只是进入发送队列。
-            // An accepted frame may already be partially written. Cancellation retires the
-            // whole connection and the sender retains buffer ownership until the write ends.
+            // 调用方取消只作用于本帧：写出未开始则跳过（连接保持），写出已开始才退役连接，
+            // 由 TcpSendSignal 的 CAS 状态机裁决（见 OnCallerCancelled / TryBeginWrite）。
+            // 变换帧不注册回调——一旦入队即承诺写出，取消仅影响本调用的返回值。
             // 期限本身由发送循环按帧实施（见 SendFrameInternalAsync），这里不再需要定时器。
             // Register 而非 UnsafeRegister：netstandard2.1（Unity）目标没有后者，回调不依赖执行上下文。
-            using var abort = cancellationToken.CanBeCanceled
-                ? cancellationToken.Register(static state => ((TcpTransport)state!).AbortPendingSends(), this)
+            using var abort = cancellationToken.CanBeCanceled && skippable
+                ? cancellationToken.Register(static state => ((TcpSendSignal)state!).OnCallerCancelled(), signal)
                 : default;
             return await item.Completion.ConfigureAwait(false) && !cancellationToken.IsCancellationRequested;
         }
@@ -494,7 +538,7 @@ public abstract class TcpTransport : ITransport
         return remaining <= 0 ? TimeSpan.Zero : TimeSpan.FromSeconds(remaining / (double)Stopwatch.Frequency);
     }
 
-    private void AbortPendingSends()
+    internal void AbortPendingSends()
     {
         if (Interlocked.Exchange(ref _sendAborted, 1) != 0) return;
         _sendQueue.Writer.TryComplete();
@@ -653,12 +697,16 @@ public abstract class TcpTransport : ITransport
 
         try
         {
-            // 期限按入队顺序实施：排队中已过期或调用方已取消的帧，与写入超时一样退役整条连接
+            // 期限按入队顺序实施：排队中已过期的帧按写入超时退役整条连接
             // （帧可能已部分写出，连接级语义与之前的按帧定时器一致）。
             var remaining = item.Deadline == 0 ? Timeout.InfiniteTimeSpan : RemainingUntil(item.Deadline);
             if (remaining == TimeSpan.Zero)
                 throw new TimeoutException("TCP 发送在写入前已超过 SendTimeout。");
-            item.CancellationToken.ThrowIfCancellationRequested();
+            // 调用方在本帧写出前取消：占用失败即跳过本帧（由 CompleteSendItem 以 false 收尾），不退役连接——
+            // 一条节点连接复用多个 RPC，单次超时不应拖垮其余在途帧。占用成功后进入写出阶段，
+            // 此后调用方取消只经连接级退役处理（见 TcpSendSignal.OnCallerCancelled）。
+            if (!item.TryBeginWrite())
+                return false;
 
             var header = new FrameHeader(item.BodyLength, item.MessageId, item.Flags);
 
@@ -1110,9 +1158,9 @@ public abstract class TcpTransport : ITransport
                 buffer,
                 data.Length,
                 _sendSlots,
+                new TcpSendSignal(this),
                 header.MessageId,
-                header.Flags,
-                cancellationToken);
+                header.Flags);
 
             // 尝试同步入队
             if (!_sendQueue.Writer.TryWrite(item))

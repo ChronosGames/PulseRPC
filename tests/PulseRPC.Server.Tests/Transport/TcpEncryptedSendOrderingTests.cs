@@ -67,6 +67,34 @@ public sealed class TcpEncryptedSendOrderingTests
     }
 
     [Fact]
+    public async Task CancelledQueuedEncryptedFrame_MustStillReachTheWireToAvoidSequenceGaps()
+    {
+        // 加密帧的序号在「编码 → 入队」原子段内分配。一旦入队，该序号已被占用；
+        // 若因调用方取消而跳过写出，对端会在序号 2 处发现序号 1 缺失而断开。
+        // 因此已入队的加密帧视作承诺写出：取消只影响调用方返回值，不得跳过写出。
+        await using var fixture = await EncryptedFixture.CreateAsync(blockFirstRent: false, blockFirstWrite: true);
+        var first = fixture.Transport.SendAsync(Payload(64, 0xA1));
+        await fixture.Stream.FirstWrite.Task.WaitAsync(Wait);
+
+        using var cancellation = new CancellationTokenSource();
+        var second = fixture.Transport.SendAsync(Payload(64, 0xB2), cancellation.Token);
+        await WaitUntilAsync(() => fixture.Pool.RentCount == 2);
+        // 序号 2 已编码入队后再取消：必须仍按序写出，不能留下空洞。
+        cancellation.Cancel();
+
+        fixture.Stream.ReleaseFirstWrite();
+        await first.WaitAsync(Wait);
+        await second.WaitAsync(Wait);
+        await WaitUntilAsync(() => fixture.Stream.Writes.Count == 2);
+
+        var frames = fixture.Stream.Writes;
+        Assert.Equal(new ulong[] { 1, 2 }, frames.Select(SequenceOf));
+        Assert.Equal(Payload(64, 0xA1), DecodeBody(fixture.Peer, frames[0]));
+        Assert.Equal(Payload(64, 0xB2), DecodeBody(fixture.Peer, frames[1]));
+        Assert.True(fixture.Transport.IsConnected);
+    }
+
+    [Fact]
     public async Task ConcurrentEncryptedClientSends_MustAllArriveOverARealConnection()
     {
         // 真实握手 + 真实 socket：8 个并发发送者共用一条加密客户端连接。

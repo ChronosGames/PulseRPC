@@ -279,6 +279,52 @@ public sealed class TcpMemoryAdmissionTests
     }
 
     [Fact]
+    public async Task CancelledBeforeWrite_MustSkipFrameWithoutRetiringConnection()
+    {
+        // A node connection multiplexes many RPCs over one socket. When a still-queued frame's caller
+        // times out, skipping that single frame must not tear down the connection and strand the
+        // other in-flight RPCs. Only frames whose write has not begun are skippable this way.
+        await using var fixture = await SendFixture.CreateAsync(0);
+        // The first send occupies the single sender and blocks inside the actual write.
+        var first = fixture.Transport.SendAsync(new byte[32]);
+        await fixture.Stream.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+
+        // The second send is now queued behind the first; its write has not started.
+        using var cancellation = new CancellationTokenSource();
+        var queued = fixture.Transport.SendAsync(new byte[32], cancellation.Token);
+        cancellation.Cancel();
+
+        // The cancelled queued frame resolves to false without aborting the connection.
+        Assert.False(await queued.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.True(fixture.Transport.IsConnected);
+        Assert.Equal(1, fixture.Stream.WriteCalls);
+
+        // Draining the in-flight write leaves the connection usable; the skipped frame never writes.
+        fixture.Stream.Release();
+        Assert.True(await first.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.True(fixture.Transport.IsConnected);
+        Assert.True(await fixture.Transport.SendAsync(new byte[32]).WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal(2, fixture.Stream.WriteCalls);
+    }
+
+    [Fact]
+    public async Task HalfFrameWriteFailure_MustAbortAndCompleteQueuedFramesFalse()
+    {
+        // A started write that fails mid-frame leaves the byte stream indeterminate, so the whole
+        // connection is retired and every frame still queued behind it completes as false.
+        await using var fixture = await SendFixture.CreateAsync(0, failWrite: true);
+        var first = fixture.Transport.SendAsync(new byte[32]);
+        await fixture.Stream.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var queued = fixture.Transport.SendAsync(new byte[32]);
+
+        fixture.Stream.Release();
+
+        Assert.False(await first.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.False(await queued.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.False(fixture.Transport.IsConnected);
+    }
+
+    [Fact]
     public async Task PoolReturnFailure_MustCompleteAcceptedSendsAndReleaseCapacityAndAdmission()
     {
         await using var fixture = await SendFixture.CreateAsync(0, failReturn: true, queueCapacity: 1);
