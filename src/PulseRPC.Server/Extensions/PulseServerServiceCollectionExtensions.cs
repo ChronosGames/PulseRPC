@@ -175,7 +175,8 @@ public static class PulseServerServiceCollectionExtensions
                 sp.GetService<ISerializerProvider>(),
                 sp.GetService<IResponseSerializerRegistry>(),
                 sp.GetService<IServiceRoutingTable>(),
-                sp.GetRequiredService<ILoggerFactory>()));
+                sp.GetRequiredService<ILoggerFactory>(),
+                sp.GetRequiredService<IOptions<PulseServerOptions>>().Value.MaxConcurrentMessagesPerConnection));
         services.TryAddSingleton<ITieredMessageEngine>(sp =>
             ServerRuntimeComponentFactory.CreateMessageEngine(
                 sp.GetRequiredService<IMessageDispatcher>(),
@@ -415,7 +416,8 @@ public static class NamedPulseServerServiceCollectionExtensions
                 sp.GetService<ISerializerProvider>(),
                 sp.GetService<IResponseSerializerRegistry>(),
                 sp.GetService<IServiceRoutingTable>(),
-                sp.GetRequiredService<ILoggerFactory>());
+                sp.GetRequiredService<ILoggerFactory>(),
+                sp.GetRequiredService<IOptionsMonitor<PulseServerOptions>>().Get((string)key!).MaxConcurrentMessagesPerConnection);
         });
 
         // 4. 消息引擎（每个服务器独立）

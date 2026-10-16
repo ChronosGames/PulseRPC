@@ -217,7 +217,7 @@ internal sealed class ResponseProcessor : IResponseProcessor
          ArgumentOutOfRangeException.ThrowIfLessThan(_options.ProcessorThreadCount, 1);
          ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(_options.SendTimeout, TimeSpan.Zero);
          _serializationBudget = new BufferBudget(2L * _options.ProcessorThreadCount * MaxSerializationBufferSize);
-         _responses = new ResponseQueue(_options.ChannelCapacity);
+         _responses = new ResponseQueue(_options.ChannelCapacity, _options.MaxConcurrentMessagesPerConnection);
          _queueMetrics = RuntimeQueueMetrics.Register(
              "pipeline.response", Guid.NewGuid().ToString("N"),
              _options.ChannelCapacity, () => _responses.Count);
@@ -412,12 +412,51 @@ internal sealed class ResponseProcessor : IResponseProcessor
          if (eventArgs.CallContext.MessageType == MessageType.OneWay)
              return ValueTask.CompletedTask;
          var task = CreateResponseTask(eventArgs);
-         if (TryWriteResponse(task)) return ValueTask.CompletedTask;
+         if (TryDirectSend(task) || TryWriteResponse(task)) return ValueTask.CompletedTask;
          return ProcessMessageResultSlowPathAsync(task);
      }
 
      public bool TryProcessMessageResult(MessageProcessedEventArgs eventArgs)
-         => eventArgs.CallContext.MessageType == MessageType.OneWay || TryWriteResponse(CreateResponseTask(eventArgs));
+     {
+         if (eventArgs.CallContext.MessageType == MessageType.OneWay) return true;
+         var task = CreateResponseTask(eventArgs);
+         return TryDirectSend(task) || TryWriteResponse(task);
+     }
+
+     // 热路径：TCP 且 CanSendSerialized 时，worker 占用每连接名额后直接发送，绕过「入队 → 泵 ReadAsync → GetChannel」一跳。
+     // 直送目标优先用请求捕获的 ExpectedChannel，避免对非直送响应触发 GetChannel（保持泵路径既有的校验与副作用）；
+     // ExpectedChannel 缺失时回退到当前连接查找。非 TCP、generation 不匹配、名额已满或连接关闭中则返回 false，
+     // 由调用方退回发送队列交给泵（或丢弃）。
+     private bool TryDirectSend(ResponseTask task)
+     {
+         if ((task.ExpectedChannel ?? _sessionManager.GetChannel(task.ConnectionId))
+             is not ServerTransportChannel { CanSendSerialized: true } channel)
+             return false;
+         // 已捕获 generation 的，校验它仍是当前连接；不匹配则交回泵按既有语义统计并丢弃。
+         if (task.ExpectedChannel is not null && !ReferenceEquals(_sessionManager.GetChannel(task.ConnectionId), channel))
+             return false;
+
+         // 先登记在飞计数再占名额：占用失败则回退，保证关闭排空永远观察得到正在尝试的直送。
+         Interlocked.Increment(ref _activeSends);
+         if (!_responses.TryBeginDirectSend(task, out var key))
+         {
+             DecrementActiveSends();
+             return false;
+         }
+         var maximumSize = channel.Transport is TcpTransport tcp
+             ? Math.Min(MaxResponseBufferSize, tcp.MaxSendPacketSize)
+             : MaxResponseBufferSize;
+         _ = SendPreparedResponseAsync(task, DirectSendProcessorId, Stopwatch.GetTimestamp(), channel, null, maximumSize, key);
+         return true;
+     }
+
+     private void DecrementActiveSends()
+     {
+         if (Interlocked.Decrement(ref _activeSends) == 0)
+             Volatile.Read(ref _sendsDrained)?.TrySetResult();
+     }
+
+     private const int DirectSendProcessorId = -1;
 
      private bool TryWriteResponse(ResponseTask task)
      {
@@ -738,8 +777,7 @@ internal sealed class ResponseProcessor : IResponseProcessor
          }
          finally
          {
-             if (Interlocked.Decrement(ref _activeSends) == 0)
-                 Volatile.Read(ref _sendsDrained)?.TrySetResult();
+             DecrementActiveSends();
          }
      }
 
@@ -926,6 +964,12 @@ internal sealed class ResponseProcessorSettings
     public int ChannelCapacity { get; set; } = 50000;
     public bool IncludeStackTrace { get; set; }
     public TimeSpan SendTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// 每连接允许同时在飞的响应发送数（= 服务端 MaxConcurrentMessagesPerConnection）。
+    /// 网关玩家连接保持 1（等价于单活跃发送者）；节点多路复用连接调大以允许响应流水。
+    /// </summary>
+    public int MaxConcurrentMessagesPerConnection { get; set; } = 1;
 }
 
 /// <summary>

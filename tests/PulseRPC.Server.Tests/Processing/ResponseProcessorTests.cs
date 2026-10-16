@@ -671,6 +671,189 @@ public class ResponseProcessorTests
         Assert.Equal(0, fixture.Transport.SendMemoryBudget.UsedBytes);
     }
 
+    private static int ActiveSends(ResponseProcessor processor)
+        => (int)typeof(ResponseProcessor)
+            .GetField("_activeSends", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(processor)!;
+
+    private static int ResponsesCount(ResponseProcessor processor)
+        => ((ResponseQueue)typeof(ResponseProcessor)
+            .GetField("_responses", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(processor)!).Count;
+
+    [Fact]
+    public async Task DirectSend_WithPerConnectionLimitOne_MustKeepASingleActiveSenderPerConnection()
+    {
+        // 网关玩家画像：MaxConcurrentMessagesPerConnection=1 时，同一连接任意时刻只有一次在飞写出，
+        // 第二条响应必须排队、等前一条 CompleteSend 之后才发出（与今日单活跃发送者等价）。
+        const ushort protocolId = 0x2320;
+        await using var fixture = await ResponseTcpFixture.CreateAsync();
+        using var manager = new ServerChannelManager(NullLogger<ServerChannelManager>.Instance);
+        var channel = manager.AddChannel(fixture.Transport);
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 1, ChannelCapacity = 64, MaxConcurrentMessagesPerConnection = 1 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(new BufferProbeSerializer(protocolId)),
+            routingTable: new TestRoutingTable(protocolId));
+        await processor.StartAsync();
+        try
+        {
+            Assert.True(processor.TryProcessMessageResult(BufferResponse(channel.Id, protocolId, new BufferProbePayload(0xA1, 64))));
+            await fixture.Stream.FirstWrite.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.True(processor.TryProcessMessageResult(BufferResponse(channel.Id, protocolId, new BufferProbePayload(0xB2, 64))));
+
+            Assert.Equal(1, ActiveSends(processor));
+            Assert.Equal(2, ResponsesCount(processor));
+        }
+        finally
+        {
+            fixture.Stream.Release();
+            await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        }
+    }
+
+    [Fact]
+    public async Task DirectSend_WithPerConnectionLimit16_MustPipelineUpToLimitAndQueueBeyond()
+    {
+        // 节点多路复用画像：MaxConcurrentMessagesPerConnection=16 时，同一连接允许最多 16 个在飞
+        // SendSerializedAsync；第 17 个超过名额，走容量等待（排队），不直送。
+        const ushort protocolId = 0x2321;
+        await using var fixture = await ResponseTcpFixture.CreateAsync();
+        using var manager = new ServerChannelManager(NullLogger<ServerChannelManager>.Instance);
+        var channel = manager.AddChannel(fixture.Transport);
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 1, ChannelCapacity = 256, MaxConcurrentMessagesPerConnection = 16 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(new BufferProbeSerializer(protocolId)),
+            routingTable: new TestRoutingTable(protocolId));
+        await processor.StartAsync();
+        try
+        {
+            for (var i = 0; i < 16; i++)
+                Assert.True(processor.TryProcessMessageResult(BufferResponse(channel.Id, protocolId, new BufferProbePayload((byte)i, 64))));
+            await fixture.Stream.FirstWrite.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            await SpinUntilAsync(() => ActiveSends(processor) == 16);
+            Assert.Equal(16, ActiveSends(processor));
+
+            Assert.True(processor.TryProcessMessageResult(BufferResponse(channel.Id, protocolId, new BufferProbePayload(0xFF, 64))));
+            Assert.Equal(16, ActiveSends(processor));
+            Assert.Equal(17, ResponsesCount(processor));
+        }
+        finally
+        {
+            fixture.Stream.Release();
+            await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        }
+    }
+
+    [Fact]
+    public async Task DirectSend_TcpResponse_MustReachTheWireWithoutThePumpRunning()
+    {
+        // 直送不依赖泵：处理器未 StartAsync（无泵线程）时，TCP 响应仍由 worker 直接写出。
+        const ushort protocolId = 0x2325;
+        await using var fixture = await ResponseTcpFixture.CreateAsync();
+        using var manager = new ServerChannelManager(NullLogger<ServerChannelManager>.Instance);
+        var channel = manager.AddChannel(fixture.Transport);
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 1, ChannelCapacity = 64, MaxConcurrentMessagesPerConnection = 16 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(new BufferProbeSerializer(protocolId)),
+            routingTable: new TestRoutingTable(protocolId));
+        try
+        {
+            Assert.True(processor.TryProcessMessageResult(BufferResponse(channel.Id, protocolId, new BufferProbePayload(0xA1, 64))));
+            var frame = await fixture.Stream.FirstWrite.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.True(MessagePacket.TryReadFrom(frame.Span[FrameHeader.Size..], out var packet));
+            Assert.Equal(protocolId, packet.Header.ProtocolId);
+        }
+        finally
+        {
+            fixture.Stream.Release();
+        }
+    }
+
+    [Fact]
+    public async Task DirectSend_NonTcpChannel_MustFallBackToThePump()
+    {
+        // 非 TCP 不能直送：未开泵时非 TCP 响应只排队、不发出；开泵后由泵投递。
+        const ushort protocolId = 0x2322;
+        using var manager = new ServerChannelManager(NullLogger<ServerChannelManager>.Instance);
+        var transport = new MockServerTransport("non-tcp-pump");
+        manager.AddChannel(transport);
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 1, ChannelCapacity = 16, MaxConcurrentMessagesPerConnection = 16 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(new BufferProbeSerializer(protocolId)),
+            routingTable: new TestRoutingTable(protocolId));
+
+        Assert.True(processor.TryProcessMessageResult(BufferResponse(transport.Id, protocolId, new BufferProbePayload(0xA1, 64))));
+        await Task.Delay(100);
+        Assert.Empty(transport.SentFrames);
+        Assert.Equal(1, ResponsesCount(processor));
+
+        await processor.StartAsync();
+        try
+        {
+            await SpinUntilAsync(() => transport.SentFrames.Count == 1);
+        }
+        finally
+        {
+            await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        }
+    }
+
+    [Fact]
+    public async Task DirectSend_StopMustDrainInFlightSends()
+    {
+        // 关闭排空：直送在飞时 Stop 不得提前完成，必须等实际写出结束，_activeSends 归零。
+        const ushort protocolId = 0x2323;
+        await using var fixture = await ResponseTcpFixture.CreateAsync();
+        using var manager = new ServerChannelManager(NullLogger<ServerChannelManager>.Instance);
+        var channel = manager.AddChannel(fixture.Transport);
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 1, ChannelCapacity = 64, MaxConcurrentMessagesPerConnection = 16 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(new BufferProbeSerializer(protocolId)),
+            routingTable: new TestRoutingTable(protocolId));
+        await processor.StartAsync();
+        for (var i = 0; i < 4; i++)
+            Assert.True(processor.TryProcessMessageResult(BufferResponse(channel.Id, protocolId, new BufferProbePayload((byte)i, 64))));
+        await fixture.Stream.FirstWrite.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.True(ActiveSends(processor) > 0);
+
+        var stop = processor.StopAsync();
+        await Task.Delay(100);
+        Assert.False(stop.IsCompleted, "stop must drain in-flight direct sends before completing");
+        fixture.Stream.Release();
+        await stop.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(0, ActiveSends(processor));
+    }
+
+    [Fact]
+    public async Task DirectSend_ExpectedChannelMismatch_MustNotWriteTheResponse()
+    {
+        // ExpectedChannel 不匹配不写出：响应捕获的 TCP generation 已不是当前连接（GetChannel 返回不同/为空）时，不得直送。
+        const ushort protocolId = 0x2324;
+        await using var fixture = await ResponseTcpFixture.CreateAsync();
+        using var expected = new ServerTransportChannel(fixture.Transport);
+        using var manager = Substitute.For<IServerChannelManager>();
+        manager.GetChannel(fixture.Transport.Id).Returns((IServerChannel?)null);
+        using var processor = new ResponseProcessor(manager,
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 1, ChannelCapacity = 64, MaxConcurrentMessagesPerConnection = 16 },
+            responseSerializerRegistry: new TestResponseSerializerRegistry(new BufferProbeSerializer(protocolId)),
+            routingTable: new TestRoutingTable(protocolId));
+        await processor.StartAsync();
+        try
+        {
+            var mismatched = new MessageProcessedEventArgs(
+                new ServiceCallContext(fixture.Transport.Id, Guid.NewGuid(), "BufferHub", "Get", protocolId, null,
+                    MessageType.Request, DateTime.UtcNow, 0, MessageFlags.None) { ExpectedChannel = expected },
+                new BufferProbePayload(0xA1, 64), TimeSpan.Zero, 0, true);
+            Assert.True(processor.TryProcessMessageResult(mismatched));
+            await Task.Delay(150);
+            Assert.False(fixture.Stream.FirstWrite.Task.IsCompleted,
+                "a response whose captured generation is no longer current must not be written");
+        }
+        finally
+        {
+            fixture.Stream.Release();
+            await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
