@@ -190,6 +190,10 @@ public abstract class TcpTransport : ITransport
     private int _sendAbortNotified;
     // 发送期限由时间戳表达：无竞争的发送不建 CTS/定时器，写入超时由发送循环持有的唯一定时器实施。
     private CancellationTokenSource? _writeTimeout;
+    // 加密帧的序号在编码时分配、对端严格按序号校验：并发发送者的「编码 → 入队」必须是同一原子段，
+    // 否则后编码的帧先入队会被对端判为乱序而断开整条连接。只在加密会话上使用，入队后立即释放。
+    // 与 _sendSlots 一样不 Dispose：不触碰 AvailableWaitHandle 就没有 OS 句柄，也不与正在 Release 的持有者竞态。
+    private readonly SemaphoreSlim _encodeOrder = new(1, 1);
     private readonly IRuntimeQueueMetricsRegistration _sendQueueMetrics;
 
     protected Socket? _socket;
@@ -334,6 +338,7 @@ public abstract class TcpTransport : ITransport
         CancellationTokenSource? waitCancellation = null;
         var acquiredSlot = false;
         var transferred = false;
+        var orderHeld = false;
         try
         {
             acquiredSlot = _sendSlots.Wait(0);
@@ -374,9 +379,17 @@ public abstract class TcpTransport : ITransport
             // 统一以单帧发送：传输层不再做应用层分片。
             // 租用「头部预留区 + 消息体」缓冲，消息体拷贝至头部之后，
             // 由单线程发送任务写入帧头并一次性写出（header+body 合并）。
-            var transformed = _wireSession?.HasTransforms == true;
+            var session = _wireSession;
+            var transformed = session?.HasTransforms == true;
+            // 序列化已在上面完成；加密会话从编码到入队持有顺序段，写出仍由队列流水。
+            if (transformed && session!.RequiresEncryption)
+            {
+                if (!_encodeOrder.Wait(0))
+                    await _encodeOrder.WaitAsync(WaitToken(ref waitCancellation, cancellationToken, deadline)).ConfigureAwait(false);
+                orderHeld = true;
+            }
             using var wirePayload = transformed
-                ? _wireSession!.Encode(data.Span, SendMemoryBudget)
+                ? session!.Encode(data.Span, SendMemoryBudget)
                 : default;
             var bodyLength = transformed ? wirePayload.Data.Length : data.Length;
             if (serialized != null && !transformed)
@@ -415,6 +428,11 @@ public abstract class TcpTransport : ITransport
                 buffer = null;
                 transferred = true;
             }
+            if (orderHeld)
+            {
+                orderHeld = false;
+                _encodeOrder.Release();
+            }
 
             // true 表示底层 NetworkStream 写入已完成，而不只是进入发送队列。
             // An accepted frame may already be partially written. Cancellation retires the
@@ -447,7 +465,11 @@ public abstract class TcpTransport : ITransport
                 finally { buffer?.Dispose(); }
             }
             catch (Exception ex) { LogBufferCleanupFailure(ex); }
-            finally { if (acquiredSlot && !transferred) _sendSlots.Release(); }
+            finally
+            {
+                if (orderHeld) _encodeOrder.Release();
+                if (acquiredSlot && !transferred) _sendSlots.Release();
+            }
             waitCancellation?.Dispose();
             if (Volatile.Read(ref _sendAborted) != 0 && Interlocked.Exchange(ref _sendAbortNotified, 1) == 0)
                 ChangeState(ConnectionState.Disconnected, "TCP send was cancelled or failed");
