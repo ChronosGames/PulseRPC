@@ -420,8 +420,9 @@ public abstract class TcpTransport : ITransport
             // An accepted frame may already be partially written. Cancellation retires the
             // whole connection and the sender retains buffer ownership until the write ends.
             // 期限本身由发送循环按帧实施（见 SendFrameInternalAsync），这里不再需要定时器。
+            // Register 而非 UnsafeRegister：netstandard2.1（Unity）目标没有后者，回调不依赖执行上下文。
             using var abort = cancellationToken.CanBeCanceled
-                ? cancellationToken.UnsafeRegister(static state => ((TcpTransport)state!).AbortPendingSends(), this)
+                ? cancellationToken.Register(static state => ((TcpTransport)state!).AbortPendingSends(), this)
                 : default;
             return await item.Completion.ConfigureAwait(false) && !cancellationToken.IsCancellationRequested;
         }
