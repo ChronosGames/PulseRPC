@@ -118,6 +118,8 @@ internal readonly struct TcpSendItem
     /// <summary>帧头标志位。</summary>
     public readonly ushort Flags;
     public readonly CancellationToken CancellationToken;
+    /// <summary>发送期限（Stopwatch 时间戳）；0 表示无期限。</summary>
+    public readonly long Deadline;
     private readonly OwnedBuffer _owner;
     private readonly SemaphoreSlim _slots;
     private readonly TaskCompletionSource<bool> _completion;
@@ -130,13 +132,15 @@ internal readonly struct TcpSendItem
         SemaphoreSlim slots,
         ushort messageId = 0,
         ushort flags = FrameHeader.FlagNone,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        long deadline = 0)
     {
         Buffer = owner.Array;
         BodyLength = bodyLength;
         MessageId = messageId;
         Flags = flags;
         CancellationToken = cancellationToken;
+        Deadline = deadline;
         _owner = owner;
         _slots = slots;
         _completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -184,6 +188,8 @@ public abstract class TcpTransport : ITransport
     private Task? _sendTask;
     private int _sendAborted;
     private int _sendAbortNotified;
+    // 发送期限由时间戳表达：无竞争的发送不建 CTS/定时器，写入超时由发送循环持有的唯一定时器实施。
+    private CancellationTokenSource? _writeTimeout;
     private readonly IRuntimeQueueMetricsRegistration _sendQueueMetrics;
 
     protected Socket? _socket;
@@ -292,20 +298,21 @@ public abstract class TcpTransport : ITransport
     public virtual Task<bool> SendAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default)
         => SendCoreAsync(data, null, MaxSendPacketSize, cancellationToken);
 
+    // timeout：调用方自己的发送期限；与 SendTimeout 取较小值后作为本帧的期限，调用方无需再包一层 CTS。
     internal Task<bool> SendSerializedAsync(Action<BoundedBufferWriter> serialize, int maxPacketSize,
-        CancellationToken cancellationToken = default)
-        => SendCoreAsync(default, serialize, Math.Min(maxPacketSize, MaxSendPacketSize), cancellationToken);
+        CancellationToken cancellationToken = default, TimeSpan? timeout = null)
+        => SendCoreAsync(default, serialize, Math.Min(maxPacketSize, MaxSendPacketSize), cancellationToken, timeout);
 
     private async Task<bool> SendCoreAsync(ReadOnlyMemory<byte> data, Action<BoundedBufferWriter>? serialize,
-        int maximumSize, CancellationToken cancellationToken)
+        int maximumSize, CancellationToken cancellationToken, TimeSpan? timeout = null)
     {
         if (cancellationToken.IsCancellationRequested || !IsConnected || _stream == null)
         {
             return false;
         }
 
-        using var sendCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cts.Token);
-        sendCancellation.CancelAfter(_options.SendTimeout);
+        var limit = timeout is { } own && own < _options.SendTimeout ? own : _options.SendTimeout;
+        var deadline = Stopwatch.GetTimestamp() + (long)(limit.TotalSeconds * Stopwatch.Frequency);
 
         // 单包最大尺寸上限校验：拒绝超大消息，避免接收端因超限而断开连接
         if (maximumSize <= 0 || (serialize == null && (data.Length <= 0 || data.Length > maximumSize)))
@@ -319,10 +326,12 @@ public abstract class TcpTransport : ITransport
         // Direct writes are retained for the pre-sender path; handshake frames use their
         // separate protocol writer and are not constrained by a small business limit.
         if (_sendTask == null && serialize == null)
-            return await SendDirectAsync(data, sendCancellation.Token);
+            return await SendDirectAsync(data, cancellationToken, limit);
 
         OwnedBuffer? buffer = null;
         BoundedBufferWriter? serialized = null;
+        // 只有需要等待（准入或入队）时才把期限落到定时器上；无竞争路径没有 CTS。
+        CancellationTokenSource? waitCancellation = null;
         var acquiredSlot = false;
         var transferred = false;
         try
@@ -341,12 +350,13 @@ public abstract class TcpTransport : ITransport
                 {
                     // User MemoryPack formatters retain the caller's context even when
                     // serialization has to wait for bounded send admission.
-                    await _sendSlots.WaitAsync(sendCancellation.Token).ConfigureAwait(serialize != null);
+                    await _sendSlots.WaitAsync(WaitToken(ref waitCancellation, cancellationToken, deadline))
+                        .ConfigureAwait(serialize != null);
                     acquiredSlot = true;
                 }
                 finally { Interlocked.Decrement(ref _sendWaiters); }
             }
-            sendCancellation.Token.ThrowIfCancellationRequested();
+            cancellationToken.ThrowIfCancellationRequested();
             if (serialize != null)
             {
                 var scratchLimit = (int)Math.Min(int.MaxValue - FrameHeader.Size, 3L * maximumSize + 256);
@@ -355,11 +365,11 @@ public abstract class TcpTransport : ITransport
                 serialize(serialized);
                 data = serialized.WrittenMemory;
                 if (data.IsEmpty) return false;
-                sendCancellation.Token.ThrowIfCancellationRequested();
+                cancellationToken.ThrowIfCancellationRequested();
                 // Normally the handshake has already started the single sender. Preserve
                 // the pre-sender behavior for internal callers without starting a second writer.
                 if (_sendTask == null)
-                    return await SendDirectAsync(data, sendCancellation.Token).ConfigureAwait(false);
+                    return await SendDirectAsync(data, cancellationToken, limit).ConfigureAwait(false);
             }
             // 统一以单帧发送：传输层不再做应用层分片。
             // 租用「头部预留区 + 消息体」缓冲，消息体拷贝至头部之后，
@@ -384,8 +394,8 @@ public abstract class TcpTransport : ITransport
             var frameFlags = transformed ? ToFrameFlags(wirePayload.Flags) : FrameHeader.FlagNone;
             wirePayload.Dispose();
             var item = new TcpSendItem(buffer, bodyLength, _sendSlots, flags: frameFlags,
-                cancellationToken: sendCancellation.Token);
-            sendCancellation.Token.ThrowIfCancellationRequested();
+                cancellationToken: cancellationToken, deadline: deadline);
+            cancellationToken.ThrowIfCancellationRequested();
 
             // 尝试同步入队（避免异步开销）
             if (_sendQueue.Writer.TryWrite(item))
@@ -399,7 +409,7 @@ public abstract class TcpTransport : ITransport
                 // 队列满时异步等待。只有成功入队后才转移缓冲区所有权。
                 _sendQueueMetrics.Observe();
                 var waitStart = Stopwatch.GetTimestamp();
-                await _sendQueue.Writer.WriteAsync(item, sendCancellation.Token);
+                await _sendQueue.Writer.WriteAsync(item, WaitToken(ref waitCancellation, cancellationToken, deadline));
                 _sendQueueMetrics.RecordEnqueueWait(TimeSpan.FromSeconds(
                     (double)(Stopwatch.GetTimestamp() - waitStart) / Stopwatch.Frequency));
                 buffer = null;
@@ -409,8 +419,11 @@ public abstract class TcpTransport : ITransport
             // true 表示底层 NetworkStream 写入已完成，而不只是进入发送队列。
             // An accepted frame may already be partially written. Cancellation retires the
             // whole connection and the sender retains buffer ownership until the write ends.
-            using var abort = sendCancellation.Token.Register(AbortPendingSends);
-            return await item.Completion.ConfigureAwait(false) && !sendCancellation.IsCancellationRequested;
+            // 期限本身由发送循环按帧实施（见 SendFrameInternalAsync），这里不再需要定时器。
+            using var abort = cancellationToken.CanBeCanceled
+                ? cancellationToken.UnsafeRegister(static state => ((TcpTransport)state!).AbortPendingSends(), this)
+                : default;
+            return await item.Completion.ConfigureAwait(false) && !cancellationToken.IsCancellationRequested;
         }
         catch (OperationCanceledException)
         {
@@ -434,9 +447,28 @@ public abstract class TcpTransport : ITransport
             }
             catch (Exception ex) { LogBufferCleanupFailure(ex); }
             finally { if (acquiredSlot && !transferred) _sendSlots.Release(); }
+            waitCancellation?.Dispose();
             if (Volatile.Read(ref _sendAborted) != 0 && Interlocked.Exchange(ref _sendAbortNotified, 1) == 0)
                 ChangeState(ConnectionState.Disconnected, "TCP send was cancelled or failed");
         }
+    }
+
+    /// <summary>等待准入或入队的令牌：调用方取消、连接关闭或期限到达之一即取消；按需创建一次。</summary>
+    private CancellationToken WaitToken(ref CancellationTokenSource? waitCancellation,
+        CancellationToken cancellationToken, long deadline)
+    {
+        if (waitCancellation is null)
+        {
+            waitCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _cts.Token);
+            waitCancellation.CancelAfter(RemainingUntil(deadline));
+        }
+        return waitCancellation.Token;
+    }
+
+    private static TimeSpan RemainingUntil(long deadline)
+    {
+        var remaining = deadline - Stopwatch.GetTimestamp();
+        return remaining <= 0 ? TimeSpan.Zero : TimeSpan.FromSeconds(remaining / (double)Stopwatch.Frequency);
     }
 
     private void AbortPendingSends()
@@ -455,9 +487,13 @@ public abstract class TcpTransport : ITransport
     /// <summary>
     /// 直接发送（握手阶段使用，发送任务启动前）
     /// </summary>
-    private async Task<bool> SendDirectAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
+    private async Task<bool> SendDirectAsync(ReadOnlyMemory<byte> data, CancellationToken callerToken, TimeSpan limit)
     {
-        if (cancellationToken.IsCancellationRequested || _stream == null) return false;
+        if (callerToken.IsCancellationRequested || _stream == null) return false;
+        // 握手阶段没有发送循环，期限由本次调用自己的定时器实施。
+        using var sendCancellation = CancellationTokenSource.CreateLinkedTokenSource(callerToken, _cts.Token);
+        sendCancellation.CancelAfter(limit);
+        var cancellationToken = sendCancellation.Token;
         using var abort = cancellationToken.Register(AbortPendingSends);
 
         try
@@ -594,6 +630,13 @@ public abstract class TcpTransport : ITransport
 
         try
         {
+            // 期限按入队顺序实施：排队中已过期或调用方已取消的帧，与写入超时一样退役整条连接
+            // （帧可能已部分写出，连接级语义与之前的按帧定时器一致）。
+            var remaining = item.Deadline == 0 ? Timeout.InfiniteTimeSpan : RemainingUntil(item.Deadline);
+            if (remaining == TimeSpan.Zero)
+                throw new TimeoutException("TCP 发送在写入前已超过 SendTimeout。");
+            item.CancellationToken.ThrowIfCancellationRequested();
+
             var header = new FrameHeader(item.BodyLength, item.MessageId, item.Flags);
 
             // 将帧头写入缓冲区头部预留区（同步、无分配）
@@ -602,8 +645,12 @@ public abstract class TcpTransport : ITransport
 
             var totalLength = FrameHeader.Size + item.BodyLength;
 
-            // 一次性写出整帧（header+body 合并，减少 TCP 分段；不再逐包 Flush）
-            await _stream.WriteAsync(new ReadOnlyMemory<byte>(item.Buffer, 0, totalLength), item.CancellationToken);
+            // 一次性写出整帧（header+body 合并，减少 TCP 分段；不再逐包 Flush）。
+            // 写入超时由发送循环持有的唯一定时器实施：每帧只是 Change，不分配。
+            var writeTimeout = _writeTimeout ??= CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+            writeTimeout.CancelAfter(remaining);
+            await _stream.WriteAsync(new ReadOnlyMemory<byte>(item.Buffer, 0, totalLength), writeTimeout.Token);
+            writeTimeout.CancelAfter(Timeout.InfiniteTimeSpan);
 
             Interlocked.Add(ref _totalBytesSent, totalLength);
             return true;
@@ -1197,6 +1244,7 @@ public abstract class TcpTransport : ITransport
             _logger.LogError(ex, "关闭资源异常");
         }
 
+        _writeTimeout?.Dispose();
         _cts.Dispose();
         _wireSession?.Dispose();
         _sendQueueMetrics.Dispose();

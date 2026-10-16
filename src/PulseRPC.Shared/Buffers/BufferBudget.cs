@@ -59,9 +59,9 @@ internal sealed class OwnedBuffer : IMemoryOwner<byte>
     public static OwnedBuffer Rent(int length, BufferBudget? budget = null, ArrayPool<byte>? pool = null)
     {
         if (length < 0) throw new ArgumentOutOfRangeException(nameof(length));
-        // ArrayPool only promises Length >= minimumLength. With a hard budget we must
-        // know capacity BEFORE allocation, so use exact arrays rather than guessing buckets.
-        if (pool != null && (budget == null || budget.Limit == 0))
+        // ArrayPool only promises Length >= minimumLength, so charge the array that actually
+        // came back; a rejected rental is handed straight back to the pool.
+        if (pool != null)
         {
             var rented = pool.Rent(length);
             if (budget != null && !budget.TryReserve(rented.Length))
@@ -69,15 +69,10 @@ internal sealed class OwnedBuffer : IMemoryOwner<byte>
                 pool.Return(rented);
                 throw new BufferBudgetExceededException();
             }
-            try { return new OwnedBuffer(rented, budget, pool); }
-            catch
-            {
-                try { pool.Return(rented); }
-                finally { budget?.Release(rented.Length); }
-                throw;
-            }
+            return new OwnedBuffer(rented, budget, pool);
         }
 
+        // Exact arrays are reserved before allocation so an oversized request never materializes.
         if (budget != null && !budget.TryReserve(length)) throw new BufferBudgetExceededException();
         try { return new OwnedBuffer(new byte[length], budget, null); }
         catch

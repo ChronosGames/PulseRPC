@@ -761,37 +761,17 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
 
                 if (channel is ServerTransportChannel serverChannel)
                 {
-                    var authContext = serverChannel.AuthenticationContext;
-
-                    // 创建统一上下文，包含 RPC、认证和传输信息
-                    PulseContextData context;
-                    if (authContext != null && authContext.IsAuthenticated)
+                    // 统一上下文 = 连接级模板（认证、身份集合、传输）+ 本次请求的标量字段。
+                    var context = serverChannel.GetRequestContextTemplate() with
                     {
-                        context = PulseContextData.FromAuthenticationContext(authContext, serverChannel.Transport);
-                        context = context with
-                        {
-                            RequestId = envelope.MessageId,
-                            ConnectionId = envelope.ConnectionId,
-                            ServiceName = serviceName,
-                            ServiceKey = serviceKey,
-                            MethodName = methodName,
-                            CancellationToken = dispatchToken,
-                        };
-                    }
-                    else
-                    {
-                        context = PulseContextData.CreateAnonymousClientContext(
-                            envelope.ConnectionId,
-                            serverChannel.Transport,
-                            dispatchToken);
-                        context = context with
-                        {
-                            RequestId = envelope.MessageId,
-                            ServiceName = serviceName,
-                            ServiceKey = serviceKey,
-                            MethodName = methodName
-                        };
-                    }
+                        RequestId = envelope.MessageId,
+                        ConnectionId = envelope.ConnectionId,
+                        ServiceName = serviceName,
+                        ServiceKey = serviceKey,
+                        MethodName = methodName,
+                        CancellationToken = dispatchToken,
+                        StartTimestamp = Stopwatch.GetTimestamp(),
+                    };
 
                     contextScope = PulseContext.SetContext(context);
                     hasContext = true;

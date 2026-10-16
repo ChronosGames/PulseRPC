@@ -87,29 +87,43 @@ public sealed class BufferBudgetTests
     }
 
     [Fact]
-    public void HardBudget_MustReserveExactCapacityWithoutCallingUnpredictablePool()
+    public void HardBudget_MustKeepPoolingAndChargeTheArrayThatActuallyCameBack()
     {
-        var budget = new BufferBudget(64);
+        // A hard quota must not turn every frame into a fresh GC allocation: rent first,
+        // charge the real pooled length, and hand a rejected array straight back.
+        var budget = new BufferBudget(2048);
         var pool = new OversizedArrayPool();
         var owner = OwnedBuffer.Rent(32, budget, pool);
         try
         {
-            Assert.Equal(0, pool.RentCalls);
-            Assert.Equal(32, owner.Capacity);
+            Assert.Equal(1, pool.RentCalls);
+            Assert.Equal(1032, owner.Capacity);
             Assert.Equal(owner.Capacity, owner.Array.Length);
-            Assert.Equal(owner.Capacity, owner.Memory.Length);
             Assert.Equal(owner.Capacity, budget.UsedBytes);
             owner.Memory.Span[0] = 0x5A;
             Assert.Equal((byte)0x5A, owner.Array[0]);
-            Assert.Throws<BufferBudgetExceededException>(() => OwnedBuffer.Rent(33, budget, pool));
-            Assert.Equal(0, pool.RentCalls);
-            Assert.Equal(32, budget.UsedBytes);
+
+            Assert.Throws<BufferBudgetExceededException>(() => OwnedBuffer.Rent(1017, budget, pool));
+            Assert.Equal(2, pool.RentCalls);
+            Assert.Equal(1, pool.ReturnCalls);
+            Assert.Equal(1032, budget.UsedBytes);
         }
         finally { owner.Dispose(); }
 
         owner.Dispose();
-        Assert.Equal(0, pool.ReturnCalls);
+        Assert.Equal(2, pool.ReturnCalls);
         Assert.Equal(0, budget.UsedBytes);
+    }
+
+    [Fact]
+    public void HardBudget_WithoutPoolMustRejectBeforeAllocatingTheExactArray()
+    {
+        var budget = new BufferBudget(64);
+        using var owner = OwnedBuffer.Rent(32, budget);
+
+        Assert.Equal(32, owner.Capacity);
+        Assert.Throws<BufferBudgetExceededException>(() => OwnedBuffer.Rent(33, budget));
+        Assert.Equal(32, budget.UsedBytes);
     }
 
     [Fact]

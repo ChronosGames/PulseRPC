@@ -268,7 +268,8 @@ internal sealed class TcpNodeClient : TcpTransport
             {
                 return false;
             }
-            if (serialize is null && (data.Length <= 0 || data.Length > (_options.MaxSendPacketSize ?? _options.MaxPacketSize)))
+            var maximumSize = _options.MaxSendPacketSize ?? _options.MaxPacketSize;
+            if (serialize is null && (data.Length <= 0 || data.Length > maximumSize))
                 throw new PulseRPC.Server.Processing.RpcAdmissionException("节点发送帧大小超过本地允许范围。");
 
             if (!_writeSlots.Wait(0))
@@ -279,6 +280,15 @@ internal sealed class TcpNodeClient : TcpTransport
             try
             {
                 var started = Stopwatch.GetTimestamp();
+                // 序列化在写锁外完成：写入名额已限制同时存在的帧数，锁内只保留顺序敏感的
+                // 线路变换（加密帧序号必须与写入顺序一致）和真正的写入。
+                using var serialized = serialize is null ? null : Serialize(serialize, maximumSize);
+                if (serialized is not null)
+                {
+                    data = serialized.WrittenMemory;
+                    if (data.IsEmpty) return false;
+                }
+                cancellationToken.ThrowIfCancellationRequested();
                 if (!await AcquireWriteLockAsync(started, cancellationToken).ConfigureAwait(false))
                     return false;
                 var writeStarted = false;
@@ -290,17 +300,6 @@ internal sealed class TcpNodeClient : TcpTransport
                         return false;
                     }
 
-                    var maximumSize = _options.MaxSendPacketSize ?? _options.MaxPacketSize;
-                    var scratchLimit = (int)Math.Min(int.MaxValue - FrameHeader.Size, 3L * maximumSize + 256);
-                    using var serialized = serialize is null ? null : new BoundedBufferWriter(
-                        maximumSize, SendMemoryBudget, scratchLimit, FrameHeader.Size, ArrayPool<byte>.Shared);
-                    if (serialized is not null)
-                    {
-                        serialize!(serialized, SendMemoryBudget);
-                        data = serialized.WrittenMemory;
-                        if (data.IsEmpty) return false;
-                        cancellationToken.ThrowIfCancellationRequested();
-                    }
                     var transformed = TryEncodeWirePayload(data.Span, out var wirePayload);
                     using var payloadOwner = wirePayload;
                     var bodyLength = transformed ? wirePayload.Data.Length : data.Length;
@@ -355,10 +354,6 @@ internal sealed class TcpNodeClient : TcpTransport
                     Interlocked.Add(ref _totalBytesSent, FrameHeader.Size + bodyLength);
                     return true;
                 }
-                catch (Exception ex) when (ex is BufferBudgetExceededException or BufferLimitExceededException)
-                {
-                    throw new PulseRPC.Server.Processing.RpcAdmissionException("节点发送帧超过本地缓冲容量或消息大小上限。");
-                }
                 // Input memory/formatters can throw the same exception types as I/O.
                 // Only a failure after entering the actual stream write retires this peer.
                 catch (Exception ex) when (writeStarted && (ex is IOException or SocketException))
@@ -371,6 +366,10 @@ internal sealed class TcpNodeClient : TcpTransport
                     _writeLock.Release();
                 }
             }
+            catch (Exception ex) when (ex is BufferBudgetExceededException or BufferLimitExceededException)
+            {
+                throw new PulseRPC.Server.Processing.RpcAdmissionException("节点发送帧超过本地缓冲容量或消息大小上限。");
+            }
             finally
             {
                 _writeSlots.Release();
@@ -379,6 +378,22 @@ internal sealed class TcpNodeClient : TcpTransport
         finally
         {
             ExitOperation();
+        }
+    }
+
+    private BoundedBufferWriter Serialize(Action<BoundedBufferWriter, BufferBudget> serialize, int maximumSize)
+    {
+        var scratchLimit = (int)Math.Min(int.MaxValue - FrameHeader.Size, 3L * maximumSize + 256);
+        var writer = new BoundedBufferWriter(maximumSize, SendMemoryBudget, scratchLimit, FrameHeader.Size, ArrayPool<byte>.Shared);
+        try
+        {
+            serialize(writer, SendMemoryBudget);
+            return writer;
+        }
+        catch
+        {
+            writer.Dispose();
+            throw;
         }
     }
 

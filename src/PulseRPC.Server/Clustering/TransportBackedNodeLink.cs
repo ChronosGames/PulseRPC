@@ -226,12 +226,18 @@ public sealed class TransportBackedNodeLink : INodeLink
             LeaseId = leaseId ?? string.Empty,
             Caller = context?.SourceType == CallSourceType.ExternalUser &&
                      session.Supports(NodeTransportCapabilities.ClaimsPrincipal)
-                ? CaptureCaller(context)
+                ? ForwardCaller(context)
                 : null,
         };
     }
 
-    private static NodeCallerContextSnapshot CaptureCaller(IPulseContext context)
+    // 模板派生或上游转发的上下文共享一份快照；其他上下文按请求捕获。
+    private static NodeCallerContextSnapshot ForwardCaller(IPulseContext context)
+        => context is PulseContextData { Identity: CallerIdentity identity }
+            ? identity.GetForwardSnapshot(context)
+            : CaptureCaller(context);
+
+    internal static NodeCallerContextSnapshot CaptureCaller(IPulseContext context)
     {
         var identities = context.User?.Identities
             .Select(identity => new NodeClaimsIdentitySnapshot

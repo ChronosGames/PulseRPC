@@ -7,6 +7,8 @@ using PulseRPC.Shared.Buffers;
 using Microsoft.Extensions.Logging;
 using System.Net;
 using PulseRPC.Messaging;
+using PulseRPC.Server.Clustering;
+using PulseRPC.Server.Contexts;
 using PulseRPC.Server.Security;
 using MessageProcessedEventArgs = PulseRPC.Server.Processing.Engine.MessageProcessedEventArgs;
 using ConnectionState = PulseRPC.Shared.ConnectionState;
@@ -191,11 +193,11 @@ public sealed class ServerTransportChannel : TransportChannelBase, IServerChanne
     internal bool CanSendSerialized => _transport.GetType() == typeof(TcpServerTransport);
 
     internal Task<bool> SendSerializedAsync(Action<BoundedBufferWriter> serializer, int maxPacketSize,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, TimeSpan? timeout = null)
     {
         if (_disposed) return Task.FromResult(false);
         LastActiveTime = DateTime.UtcNow;
-        return ((TcpServerTransport)_transport).SendSerializedAsync(serializer, maxPacketSize, cancellationToken);
+        return ((TcpServerTransport)_transport).SendSerializedAsync(serializer, maxPacketSize, cancellationToken, timeout);
     }
 
     // === IServerChannel 显式实现（处理非空要求）===
@@ -388,6 +390,31 @@ public sealed class ServerTransportChannel : TransportChannelBase, IServerChanne
             _authenticationContext?.Clear();
             _authenticationContext = null;
         }
+    }
+
+    private sealed record RequestContextTemplate(IAuthenticationContext? Authentication, int Version, PulseContextData Context);
+    private RequestContextTemplate? _requestContextTemplate;
+
+    /// <summary>
+    /// 当前连接的请求上下文模板：身份集合与主体按认证状态构建一次，每个请求只做一次记录复制。
+    /// 认证对象被替换或就地修改（版本号变化）时重建；无法观察版本的自定义认证实现不缓存。
+    /// </summary>
+    internal PulseContextData GetRequestContextTemplate()
+    {
+        var authentication = AuthenticationContext;
+        var versioned = authentication as Security.AuthenticationContext;
+        var cacheable = authentication is null || versioned is not null;
+        var version = versioned?.Version ?? 0;
+        var cached = Volatile.Read(ref _requestContextTemplate);
+        if (cached is not null && cacheable && ReferenceEquals(cached.Authentication, authentication) && cached.Version == version)
+            return cached.Context;
+
+        var template = authentication is { IsAuthenticated: true }
+            ? PulseContextData.FromAuthenticationContext(authentication, _transport) with { Identity = CallerIdentity.Local() }
+            : PulseContextData.CreateAnonymousClientContext(ConnectionId, _transport, default);
+        if (cacheable)
+            Volatile.Write(ref _requestContextTemplate, new RequestContextTemplate(authentication, version, template));
+        return template;
     }
 
     /// <inheritdoc />

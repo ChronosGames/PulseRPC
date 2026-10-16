@@ -813,39 +813,8 @@ public sealed class ClusterInternalHub : IClusterInternalHub
             return PulseContext.SetContext(anonymousContext);
         }
 
+        // 主体、认证上下文与权限集合由 CallerIdentity 在首次访问时恢复；继续转发时复用收到的快照。
         var caller = invocation.Caller;
-        var identities = caller.Identities.Select(RestoreIdentity).ToArray();
-        var principal = identities.Length == 0 ? null : new ClaimsPrincipal(identities);
-        AuthenticationContext? authentication = null;
-        if (!string.IsNullOrEmpty(caller.UserId))
-        {
-            var authenticationConnectionId = virtualConnectionId ?? $"forwarded:{caller.CallerId}";
-            var name = principal?.Identity?.Name;
-            if (string.IsNullOrEmpty(name))
-            {
-                name = string.IsNullOrEmpty(caller.CallerId) ? caller.UserId : caller.CallerId;
-            }
-
-            authentication = new AuthenticationContext(authenticationConnectionId);
-            authentication.SetClientAuthentication(
-                caller.UserId,
-                name!,
-                token: null,
-                principal: principal);
-        }
-
-        var claims = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (principal is not null)
-        {
-            foreach (var claim in principal.Claims)
-            {
-                if (claim.Type != ClaimTypes.Role)
-                {
-                    claims[claim.Type] = claim.Value;
-                }
-            }
-        }
-
         var restoredContext = new PulseContextData
         {
             RequestId = invocation.MessageId,
@@ -855,24 +824,20 @@ public sealed class ClusterInternalHub : IClusterInternalHub
             CancellationToken = ambient?.CancellationToken ?? default,
             StartTimestamp = Stopwatch.GetTimestamp(),
             TraceContext = ambient?.TraceContext ?? default,
-            User = principal,
             SourceType = CallSourceType.ExternalUser,
             CallerId = caller.CallerId,
             UserId = caller.UserId,
             Token = null,
-            Permissions = new HashSet<string>(caller.Permissions, StringComparer.Ordinal),
-            Roles = new HashSet<string>(caller.Roles, StringComparer.Ordinal),
-            Claims = claims,
             ExpiresAt = caller.ExpiresAtUtcTicks is { } ticks
                 ? new DateTime(ticks, DateTimeKind.Utc)
                 : null,
-            AuthenticationContext = authentication,
+            Identity = CallerIdentity.FromSnapshot(caller, virtualConnectionId),
         };
 
         return PulseContext.SetContext(restoredContext);
     }
 
-    private static ClaimsIdentity RestoreIdentity(NodeClaimsIdentitySnapshot snapshot)
+    internal static ClaimsIdentity RestoreIdentity(NodeClaimsIdentitySnapshot snapshot)
     {
         var identity = new ClaimsIdentity(
             snapshot.AuthenticationType,

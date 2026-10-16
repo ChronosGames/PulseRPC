@@ -155,7 +155,7 @@ public sealed class TcpMemoryAdmissionTests
     {
         var method = typeof(TcpTransport).GetMethod("SendSerializedAsync", BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(method);
-        return Assert.IsAssignableFrom<Task<bool>>(method.Invoke(transport, new object[] { serialize, 1024, token }));
+        return Assert.IsAssignableFrom<Task<bool>>(method.Invoke(transport, new object?[] { serialize, 1024, token, null }));
     }
 
     [Fact]
@@ -214,13 +214,16 @@ public sealed class TcpMemoryAdmissionTests
     }
 
     [Fact]
-    public async Task SendOverBudget_MustRejectBeforePoolRentOrWriteWithoutClosingConnection()
+    public async Task SendOverBudget_MustReturnTheRentedArrayAndRejectWithoutClosingConnection()
     {
+        // The hard quota keeps using the pool: the array that came back is charged by its real
+        // length, and a rejected rental goes straight back before any write starts.
         await using var fixture = await SendFixture.CreateAsync(FrameHeader.Size + 32 - 1);
 
         Assert.False(await fixture.Transport.SendAsync(new byte[32]).WaitAsync(TimeSpan.FromSeconds(3)));
 
-        Assert.Equal(0, fixture.Pool.RentCalls);
+        Assert.Equal(1, fixture.Pool.RentCalls);
+        Assert.Equal(1, fixture.Pool.ReturnCalls);
         Assert.Equal(0, fixture.Stream.WriteCalls);
         Assert.Equal(0, fixture.Transport.SendMemoryBudget.UsedBytes);
         Assert.True(fixture.Transport.IsConnected);
@@ -232,13 +235,16 @@ public sealed class TcpMemoryAdmissionTests
     public async Task PendingWrite_MustKeepCapacityUntilIoCompletesAndReleaseAfterSuccessOrFailure(bool failWrite)
     {
         const int payloadLength = 32;
-        await using var fixture = await SendFixture.CreateAsync(FrameHeader.Size + payloadLength, failWrite);
+        const int pooledFrameLength = FrameHeader.Size + payloadLength + OversizedPool.Slack;
+        await using var fixture = await SendFixture.CreateAsync(pooledFrameLength, failWrite);
         var pending = fixture.Transport.SendAsync(new byte[payloadLength]);
         await fixture.Stream.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
 
-        Assert.Equal(FrameHeader.Size + payloadLength, fixture.Transport.SendMemoryBudget.UsedBytes);
-        Assert.Equal(0, fixture.Pool.RentCalls);
+        Assert.Equal(pooledFrameLength, fixture.Transport.SendMemoryBudget.UsedBytes);
+        Assert.Equal(1, fixture.Pool.RentCalls);
         Assert.False(await fixture.Transport.SendAsync(new byte[payloadLength]).WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal(2, fixture.Pool.RentCalls);
+        Assert.Equal(1, fixture.Pool.ReturnCalls);
         Assert.True(fixture.Transport.IsConnected);
         Assert.Equal(1, fixture.Stream.WriteCalls);
         fixture.Stream.Release();
@@ -256,7 +262,8 @@ public sealed class TcpMemoryAdmissionTests
     public async Task CancelledWriteIgnoringToken_MustKeepCapacityUntilTheActualWriteEnds()
     {
         const int payloadLength = 32;
-        await using var fixture = await SendFixture.CreateAsync(FrameHeader.Size + payloadLength);
+        const int pooledFrameLength = FrameHeader.Size + payloadLength + OversizedPool.Slack;
+        await using var fixture = await SendFixture.CreateAsync(pooledFrameLength);
         using var cancellation = new CancellationTokenSource();
         var pending = fixture.Transport.SendAsync(new byte[payloadLength], cancellation.Token);
         await fixture.Stream.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
@@ -265,7 +272,7 @@ public sealed class TcpMemoryAdmissionTests
 
         Assert.False(fixture.Transport.IsConnected);
         Assert.False(pending.IsCompleted);
-        Assert.Equal(FrameHeader.Size + payloadLength, fixture.Transport.SendMemoryBudget.UsedBytes);
+        Assert.Equal(pooledFrameLength, fixture.Transport.SendMemoryBudget.UsedBytes);
         fixture.Stream.Release();
         Assert.False(await pending.WaitAsync(TimeSpan.FromSeconds(3)));
         Assert.Equal(0, fixture.Transport.SendMemoryBudget.UsedBytes);
@@ -476,6 +483,7 @@ public sealed class TcpMemoryAdmissionTests
 
     private sealed class OversizedPool : ArrayPool<byte>
     {
+        public const int Slack = 1000;
         private int _rentCalls;
         private int _returnCalls;
         public int RentCalls => Volatile.Read(ref _rentCalls);
@@ -484,7 +492,7 @@ public sealed class TcpMemoryAdmissionTests
         public override byte[] Rent(int minimumLength)
         {
             Interlocked.Increment(ref _rentCalls);
-            return new byte[minimumLength + 1000];
+            return new byte[minimumLength + Slack];
         }
         public override void Return(byte[] array, bool clearArray = false)
         {

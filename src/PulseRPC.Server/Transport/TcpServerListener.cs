@@ -104,9 +104,9 @@ public class TcpServerTransport : TcpTransport, IServerTransport
     }
 
     internal new async Task<bool> SendSerializedAsync(Action<BoundedBufferWriter> serialize, int maxPacketSize,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, TimeSpan? timeout = null)
     {
-        var result = await base.SendSerializedAsync(serialize, maxPacketSize, cancellationToken).ConfigureAwait(false);
+        var result = await base.SendSerializedAsync(serialize, maxPacketSize, cancellationToken, timeout).ConfigureAwait(false);
         if (result) _lastActivityAt = DateTime.UtcNow;
         return result;
     }

@@ -626,11 +626,11 @@ public class ResponseProcessorTests
             Assert.Equal(0, (int)activeSends.GetValue(processor)!);
         }
         Assert.Equal(warmup + iterations, sends);
-        // Includes the header, serialized header, pooled owner, cancellation timer and existing
-        // disabled-log argument arrays. Error-only log closures must not add success-path objects.
+        // Includes the header object, the pooled packet owner and the non-TCP send timer. The header
+        // is serialized straight into the writer and disabled logs must not allocate argument arrays.
         var bytesPerResponse = (double)allocated / iterations;
-        Assert.True(bytesPerResponse <= 768,
-            $"Successful synchronous response allocated {bytesPerResponse:F1} B; budget is 768 B.");
+        Assert.True(bytesPerResponse <= 320,
+            $"Successful synchronous response allocated {bytesPerResponse:F1} B; budget is 320 B.");
     }
 
     [Theory]

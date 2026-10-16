@@ -32,6 +32,16 @@ dotnet run -c Release --project PulseRPC.Benchmark -- client throughput --port 1
 - 网络缓冲优先使用现有池化组件。
 - 对大包、压缩、批处理等能力先确认协议和验证成本。
 
+## Workstation GC 与 gen0 预算
+
+游戏节点默认 Workstation GC。同机 32 并发集群探针上，每次 gen0 晋升约 400 KiB，超过 Workstation 的 256 KiB gen1 下限，因此默认会 gen0/gen1 交替，暂停约占墙钟 14–17%。这不是泄漏，把 GC 设置写进代码也解决不了。
+
+按部署规格用环境变量选择，先在目标机器上用同一 workload 复测工作集和尾延迟：
+
+- 客户端或单进程游戏节点（Workstation）：`DOTNET_GCgen0size=0x2000000`（32 MiB）。同机探针暂停占比约 6%，GC 次数约降到默认的三分之一，gen1 交替基本消失。
+- `DOTNET_GCgen0size=0x4000000`（64 MiB）可把暂停再压到约 3%，但本轮出现更多 gen1、工作集更大；不要默认拉到 64 MiB。
+- 专用服务器进程：`DOTNET_gcServer=1` 与 `DOTNET_GCHeapCount=4`。暂停约 3%；是否关闭 DATAS（`DOTNET_GCDynamicAdaptationMode=0`）以工作集和 p99 为准。
+
 ## 服务端 worker shard
 
 服务端消息执行资源由两个 `PulseServerOptions` 属性控制：

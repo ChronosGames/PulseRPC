@@ -608,22 +608,20 @@ internal sealed class ResponseProcessor : IResponseProcessor
              using var ownedPacket = packetBuffer;
              var sent = false;
 
-             // 发送完整的消息包（包括头长度、头数据和payload数据）
-             using var sendCancellation = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token);
-             sendCancellation.CancelAfter(_options.SendTimeout);
+             // 发送完整的消息包（包括头长度、头数据和payload数据）；失败或超时都关闭原连接 generation。
              try
              {
                  sent = ownedPacket is null
-                     ? await SendSerializedResponseAsync((ServerTransportChannel)session, responseTask, bytesWritten,
-                         sendCancellation.Token).ConfigureAwait(false)
-                     : await session.SendAsync(ownedPacket.Memory[..bytesWritten], sendCancellation.Token).ConfigureAwait(false);
+                     ? await SendSerializedResponseAsync((ServerTransportChannel)session, responseTask, bytesWritten)
+                         .ConfigureAwait(false)
+                     : await SendPacketAsync(session, ownedPacket.Memory[..bytesWritten]).ConfigureAwait(false);
              }
              finally
              {
-                 if (!sent || (sendCancellation.IsCancellationRequested && !_shutdownCts.IsCancellationRequested))
-                     session.Dispose();
+                 if (!sent) session.Dispose();
              }
-             _logger.LogDebug("[响应发送] 连接={ConnectionId}, 消息ID={MessageId}", responseTask.ConnectionId, responseTask.MessageId);
+             if (_logger.IsEnabled(LogLevel.Debug))
+                 _logger.LogDebug("[响应发送] 连接={ConnectionId}, 消息ID={MessageId}", responseTask.ConnectionId, responseTask.MessageId);
 
              if (sent)
              {
@@ -634,7 +632,8 @@ internal sealed class ResponseProcessor : IResponseProcessor
                  var processingTime = (Stopwatch.GetTimestamp() - startTime) * 1000 / Stopwatch.Frequency;
                  metrics.TotalSerializationTime += processingTime;
 
-                 _logger.LogTrace("响应发送成功: 会话={SessionId}, 消息ID={MessageId}, 耗时={ProcessingTime}ms", responseTask.ConnectionId, responseTask.MessageId, processingTime);
+                 if (_logger.IsEnabled(LogLevel.Trace))
+                     _logger.LogTrace("响应发送成功: 会话={SessionId}, 消息ID={MessageId}, 耗时={ProcessingTime}ms", responseTask.ConnectionId, responseTask.MessageId, processingTime);
              }
              else
              {
@@ -663,10 +662,20 @@ internal sealed class ResponseProcessor : IResponseProcessor
          finally { CompleteActiveSend(key); }
     }
 
+     // 内置 TCP 自带发送期限：把响应期限交给它合并成一个定时器，超时与失败都以 false 返回。
      private Task<bool> SendSerializedResponseAsync(ServerTransportChannel session, ResponseTask responseTask,
-         int maximumSize, CancellationToken cancellationToken)
+         int maximumSize)
          => session.SendSerializedAsync(writer => WriteResponsePacket(responseTask, writer, maximumSize),
-             maximumSize, cancellationToken);
+             maximumSize, _shutdownCts.Token, _options.SendTimeout);
+
+     // 其他传输没有统一的发送期限，仍由响应处理器限时。
+     private async Task<bool> SendPacketAsync(IServerChannel session, ReadOnlyMemory<byte> packet)
+     {
+         using var sendCancellation = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token);
+         sendCancellation.CancelAfter(_options.SendTimeout);
+         var sent = await session.SendAsync(packet, sendCancellation.Token).ConfigureAwait(false);
+         return sent && !(sendCancellation.IsCancellationRequested && !_shutdownCts.IsCancellationRequested);
+     }
 
      private void WriteResponsePacket(ResponseTask responseTask, BoundedBufferWriter writer, int maximumSize)
      {
@@ -709,13 +718,14 @@ internal sealed class ResponseProcessor : IResponseProcessor
          SerializeErrorResponse(exception, writer);
      }
 
+     // 先预留 4 字节长度，再把头直接序列化进最终缓冲，最后回填长度。
      private static void WriteResponseHeader(MessageHeader header, BoundedBufferWriter writer)
      {
-         var bytes = MemoryPackSerializer.Serialize(header);
-         var prefix = writer.GetSpan(sizeof(int) + bytes.Length);
-         BinaryPrimitives.WriteInt32LittleEndian(prefix, bytes.Length);
-         bytes.CopyTo(prefix[sizeof(int)..]);
-         writer.Advance(sizeof(int) + bytes.Length);
+         var start = writer.WrittenCount;
+         writer.GetSpan(sizeof(int));
+         writer.Advance(sizeof(int));
+         MemoryPackSerializer.Serialize(writer, header);
+         BinaryPrimitives.WriteInt32LittleEndian(writer.WrittenSpan[start..], writer.WrittenCount - start - sizeof(int));
      }
 
      private void CompleteActiveSend(object key)

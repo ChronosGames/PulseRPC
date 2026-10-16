@@ -228,6 +228,33 @@ public sealed class TcpSendBufferLifecycleTests
     }
 
     [Fact]
+    public async Task UncontendedSend_MustNotCreateATimerOrLinkedTokenSourcePerFrame()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        var connect = socket.ConnectAsync(listener.LocalEndpoint);
+        using var peer = await listener.AcceptSocketAsync();
+        await connect;
+        var stream = new CompletedWriteStream(socket);
+        using var transport = new QueueTestTcpTransport(socket, stream, ArrayPool<byte>.Shared, new TcpTransportOptions());
+        using var cancellation = new CancellationTokenSource();
+        var payload = new byte[32];
+        for (var index = 0; index < 256; index++) Assert.True(await transport.SendAsync(payload, cancellation.Token));
+
+        const int iterations = 2048;
+        var before = GC.GetTotalAllocatedBytes(precise: true);
+        for (var index = 0; index < iterations; index++) Assert.True(await transport.SendAsync(payload, cancellation.Token));
+        var bytesPerSend = (double)(GC.GetTotalAllocatedBytes(precise: true) - before) / iterations;
+
+        Assert.Equal(iterations + 256, stream.WriteCount);
+        // Measured 979 B/frame while every send created a linked CancellationTokenSource, a timer
+        // and an abort delegate; 736 B/frame with the deadline model (frame item completion,
+        // owned buffer and the caller's async box remain). The budget sits just under the old cost.
+        Assert.True(bytesPerSend <= 800, $"uncontended send allocates {bytesPerSend:F0} B/frame; budget is 800 B");
+    }
+
+    [Fact]
     public async Task WaitingSendCancellation_MustNotRentOrCloseConnection()
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -305,6 +332,23 @@ public sealed class TcpSendBufferLifecycleTests
         {
             WriteStarted.TrySetResult(true);
             await _writeGate.Task.WaitAsync(_honorCancellation ? cancellationToken : CancellationToken.None);
+        }
+    }
+
+    private sealed class CompletedWriteStream : NetworkStream
+    {
+        private int _writeCount;
+
+        public CompletedWriteStream(Socket socket) : base(socket, ownsSocket: false) { }
+
+        public int WriteCount => Volatile.Read(ref _writeCount);
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref _writeCount);
+            return cancellationToken.IsCancellationRequested
+                ? ValueTask.FromCanceled(cancellationToken)
+                : ValueTask.CompletedTask;
         }
     }
 
