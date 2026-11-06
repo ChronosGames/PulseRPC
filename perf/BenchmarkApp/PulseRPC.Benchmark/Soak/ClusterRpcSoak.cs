@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Extensions.Logging;
 using PulseRPC.Benchmark.Clustering;
+using PulseRPC.Clustering;
 
 namespace PulseRPC.Benchmark.Soak;
 
@@ -174,15 +175,26 @@ internal static class ClusterRpcSoak
                         nodeStopped = false;
                     }
                     var recovered = false;
+                    ActorPlacement? previousSuccessfulLease = null;
                     while (!run.IsCancellationRequested && Stopwatch.GetElapsedTime(recoveryStarted) < phaseLength)
                     {
                         if (await InvokeAsync(false, "recovery-probe", run.Token).ConfigureAwait(false))
                         {
-                            recovered = true;
-                            failures.EndFault(Stopwatch.GetTimestamp());
-                            metrics.Event("recovery", $"{name}; milliseconds={Stopwatch.GetElapsedTime(recoveryStarted).TotalMilliseconds:F1}; proxyConnections={proxy.ActiveConnections}");
-                            break;
+                            var lease = await topology.GetLeaseStore(ThreeNodeTcpTopology.NodeC)
+                                .ResolveAsync(ThreeNodeTcpTopology.TerminalHub, "terminal", run.Token).ConfigureAwait(false);
+                            // A first reply can use a lease issued while C was offline,
+                            // just before it expires. Require observed owner renewal
+                            // between successful probes before ending fault attribution.
+                            if (IsRecoveryConfirmed(previousSuccessfulLease, lease))
+                            {
+                                recovered = true;
+                                failures.EndFault(Stopwatch.GetTimestamp());
+                                metrics.Event("recovery", $"{name}; milliseconds={Stopwatch.GetElapsedTime(recoveryStarted).TotalMilliseconds:F1}; proxyConnections={proxy.ActiveConnections}; leaseRenewalConfirmed=true");
+                                break;
+                            }
+                            previousSuccessfulLease = lease;
                         }
+                        else previousSuccessfulLease = null;
                         await Task.Delay(50, run.Token).ConfigureAwait(false);
                     }
                     if (!recovered && !run.IsCancellationRequested)
@@ -217,6 +229,13 @@ internal static class ClusterRpcSoak
             else metrics.InvariantFailure("Cluster resources still have unfinished calls after cleanup.");
         }
     }
+
+    internal static bool IsRecoveryConfirmed(ActorPlacement? previousSuccessfulLease, ActorPlacement? currentLease)
+        => previousSuccessfulLease is { IsMigrating: false } previous &&
+           currentLease is { IsMigrating: false } current &&
+           current.NodeId == ThreeNodeTcpTopology.NodeC && previous.NodeId == current.NodeId &&
+           previous.LeaseId == current.LeaseId && current.IsValidAt(DateTime.UtcNow) &&
+           current.ExpiresAtUtcTicks > previous.ExpiresAtUtcTicks;
 
     internal static bool ResponseMatches(string? response, string payload, bool healthy)
     {

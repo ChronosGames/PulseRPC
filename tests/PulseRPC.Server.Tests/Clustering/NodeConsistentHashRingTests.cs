@@ -13,6 +13,42 @@ namespace PulseRPC.Server.Tests.Clustering;
 /// </summary>
 public class NodeConsistentHashRingTests
 {
+    [Theory]
+    [InlineData(1)]
+    [InlineData(150)]
+    public void GetOwner_MustPreserveExistingHashPlacement(int virtualNodes)
+    {
+        var nodes = new[] { "node-a", "node-b", "节点-c" };
+        var ring = new NodeConsistentHashRing(nodes, virtualNodes);
+        var legacy = new SortedDictionary<ulong, string>();
+        foreach (var node in nodes.OrderBy(n => n, StringComparer.Ordinal))
+            for (var v = 0; v < virtualNodes; v++)
+                legacy[Hash($"{node}#{v}")] = node;
+
+        var keys = Enumerable.Range(0, 4096).Select(i => $"RoomHub|房间-{i}")
+            .Concat(new[] { "", "node-a#0", "节点-c#0", new string('x', 256), new string('房', 256), "\uD800" });
+        foreach (var key in keys)
+        {
+            var hash = Hash(key);
+            var expected = legacy.FirstOrDefault(p => p.Key >= hash).Value ?? legacy.First().Value;
+            ring.GetOwner(key).Should().Be(expected, $"placement must remain stable for '{key}'");
+        }
+
+        static ulong Hash(string key) => System.IO.Hashing.XxHash64.HashToUInt64(System.Text.Encoding.UTF8.GetBytes(key));
+    }
+
+    [Fact]
+    public void GetOwner_ShortKeys_MustNotAllocatePerLookup()
+    {
+        var ring = new NodeConsistentHashRing(new[] { "node-a", "node-b", "node-c" });
+        var keys = new[] { "RoomHub|room-42", "RoomHub|房间-42", "" };
+        for (var i = 0; i < 1024; i++) ring.GetOwner(keys[i % keys.Length]);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 10000; i++) ring.GetOwner(keys[i % keys.Length]);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        allocated.Should().Be(0, "routing a short key must not allocate a tree traversal stack or UTF-8 array");
+    }
+
     [Fact]
     public void GetOwner_SameKey_MustAlwaysResolveToSameNode()
     {

@@ -18,7 +18,7 @@ namespace PulseRPC.Server.Clustering;
 /// </remarks>
 public sealed class NodeConsistentHashRing
 {
-    private readonly SortedDictionary<ulong, string> _ring = new();
+    private readonly KeyValuePair<ulong, string>[] _ring;
 
     /// <summary>参与哈希环的全部节点标识（按字典序排列，便于测试断言）。</summary>
     public IReadOnlyList<string> Nodes { get; }
@@ -49,6 +49,7 @@ public sealed class NodeConsistentHashRing
         }
 
         Nodes = nodes;
+        var ring = new SortedDictionary<ulong, string>();
 
         foreach (var nodeId in nodes)
         {
@@ -56,9 +57,10 @@ public sealed class NodeConsistentHashRing
             {
                 var hash = ComputeHash($"{nodeId}#{v}");
                 // 极小概率的虚拟节点哈希碰撞：后写覆盖前写即可，不影响正确性（仍会有 nodes.Length*vnodes 量级的分布）
-                _ring[hash] = nodeId;
+                ring[hash] = nodeId;
             }
         }
+        _ring = ring.ToArray();
     }
 
     /// <summary>
@@ -69,20 +71,23 @@ public sealed class NodeConsistentHashRing
         ArgumentNullException.ThrowIfNull(key);
 
         var hash = ComputeHash(key);
-        foreach (var kvp in _ring)
+        // 节点集合在构造后固定；二分定位顺时针的第一个虚拟节点，避免每次线性遍历树。
+        var left = 0;
+        var right = _ring.Length;
+        while (left < right)
         {
-            if (kvp.Key >= hash)
-            {
-                return kvp.Value;
-            }
+            var middle = left + (right - left) / 2;
+            if (_ring[middle].Key < hash) left = middle + 1;
+            else right = middle;
         }
-
-        return _ring.First().Value;
+        return _ring[left == _ring.Length ? 0 : left].Value;
     }
 
     private static ulong ComputeHash(string key)
     {
-        var bytes = Encoding.UTF8.GetBytes(key);
+        var length = Encoding.UTF8.GetByteCount(key);
+        Span<byte> bytes = length <= 256 ? stackalloc byte[length] : new byte[length];
+        Encoding.UTF8.GetBytes(key, bytes);
         return XxHash64.HashToUInt64(bytes);
     }
 }

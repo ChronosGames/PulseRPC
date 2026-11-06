@@ -10,6 +10,8 @@ namespace PulseRPC.Server.Processing.Engine;
 /// <summary>Bounded ingress with round-robin connection lanes and bounded execution.</summary>
 internal sealed class MessageWorkerShard : IAsyncDisposable
 {
+    private enum ShardState { Running, Stopping, Stopped }
+
     private sealed class ConnectionLane
     {
         internal readonly object Key;
@@ -18,6 +20,30 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
         internal long Bytes;
         internal bool Ready;
         internal ConnectionLane(object key) => Key = key;
+    }
+
+    private sealed class Execution(MessageWorkerShard shard, MessageSlot slot, ConnectionLane lane)
+        : IThreadPoolWorkItem
+    {
+        private MessageSlot _slot = slot;
+        private ConnectionLane? _lane = lane;
+
+        public void Execute()
+        {
+            // Admission/completion may run in a caller's context. Every handler starts in the shard context.
+            if (shard._executionContext is { } context)
+                ExecutionContext.Run(context, static state => ((Execution)state!).Start(), this);
+            else Start();
+        }
+
+        private void Start()
+        {
+            var ownedSlot = _slot;
+            var ownedLane = _lane!;
+            _slot = default;
+            _lane = null;
+            _ = shard.ProcessSlotAsync(ownedSlot, ownedLane);
+        }
     }
 
     private readonly string _shardId;
@@ -34,13 +60,12 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
     private readonly IRuntimeQueueMetricsRegistration _queueMetrics;
     private readonly Dictionary<object, ConnectionLane> _lanes = new();
     private readonly Queue<ConnectionLane> _ready = new();
-    private readonly SemaphoreSlim _workAvailable = new(0, 1);
     private readonly CancellationTokenSource _shutdown = new();
     private readonly object _lifecycleLock = new();
-    private readonly Task _workerTask;
+    private readonly ExecutionContext? _executionContext;
+    private readonly TaskCompletionSource _executionsDrained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task? _disposeTask;
-    private bool _accepting = true;
-    private int _stopping;
+    private volatile ShardState _state;
     private int _queued;
     private int _inFlight;
     private long _pendingBytes;
@@ -73,14 +98,14 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
         _messageFinalizer = messageFinalizer ?? throw new ArgumentNullException(nameof(messageFinalizer));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _queueMetrics = RuntimeQueueMetrics.Register("message-engine.shard", shardId, capacity, () => QueueDepth);
-        _workerTask = Task.Run(ProcessLoopAsync);
+        _executionContext = ExecutionContext.Capture();
     }
 
     public string ShardId => _shardId;
     public int Capacity => _capacity;
     public int QueueDepth => Volatile.Read(ref _queued);
     public double Utilization => (double)QueueDepth / _capacity;
-    public bool IsRunning => Volatile.Read(ref _stopping) == 0;
+    public bool IsRunning => _state == ShardState.Running;
     public long ProcessedCount => Interlocked.Read(ref _processed);
     public long DroppedCount => Interlocked.Read(ref _dropped);
     public CancellationToken ShutdownToken => _shutdown.Token;
@@ -91,7 +116,7 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
     {
         lock (_lifecycleLock)
         {
-            if (!_accepting) return false;
+            if (_state != ShardState.Running) return false;
             object key = slot.ConnectionLease ?? (object?)slot.ConnectionId ?? string.Empty;
             _lanes.TryGetValue(key, out var lane);
             var bytes = slot.Payload.Length;
@@ -112,95 +137,51 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
             _queued++;
             MakeReady(lane);
             _queueMetrics.Observe();
-            SignalWork();
+            ScheduleReady();
             return true;
         }
     }
 
-    // All queue, lane and signal transitions take place under _lifecycleLock.
+    // All queue, lane and lifecycle transitions take place under _lifecycleLock.
     private void MakeReady(ConnectionLane lane)
     {
-        if (_stopping == 0 && !lane.Ready && lane.Pending.Count > 0 && lane.Active < _maxConcurrencyPerConnection)
+        if (_state == ShardState.Running && !lane.Ready && lane.Pending.Count > 0 && lane.Active < _maxConcurrencyPerConnection)
         {
             lane.Ready = true;
             _ready.Enqueue(lane);
         }
     }
 
-    private void SignalWork()
+    private void ScheduleReady()
     {
-        if (_workAvailable.CurrentCount == 0) _workAvailable.Release();
-    }
-
-    private bool TryTake(out MessageSlot slot, out ConnectionLane? lane)
-    {
-        lock (_lifecycleLock)
+        while (_state == ShardState.Running && _inFlight < _maxConcurrency && _ready.Count > 0)
         {
-            slot = default;
-            lane = null;
-            if (_stopping != 0 || _inFlight >= _maxConcurrency || _ready.Count == 0) return false;
-            lane = _ready.Dequeue();
+            var lane = _ready.Dequeue();
             lane.Ready = false;
-            slot = lane.Pending.Dequeue();
+            var slot = lane.Pending.Dequeue();
             _queued--;
             _inFlight++;
             lane.Active++;
             MakeReady(lane);
             _queueMetrics.Observe();
-            return true;
+            // Reserve ownership before publishing; no user code runs on the admitting thread.
+            ThreadPool.UnsafeQueueUserWorkItem(new Execution(this, slot, lane), preferLocal: false);
         }
     }
 
-    private async Task ProcessLoopAsync()
+    private void CompleteExecution(ConnectionLane lane, int bytes)
     {
-        while (true)
+        lock (_lifecycleLock)
         {
-            await _workAvailable.WaitAsync().ConfigureAwait(false);
-            while (TryTake(out var slot, out var lane))
-            {
-                Dispatch(slot, lane!);
-                // The shard lives for the host lifetime; do not retain a completed payload.
-                slot = default;
-                lane = null;
-            }
-            if (Volatile.Read(ref _stopping) != 0)
-            {
-                DropBacklog();
-                lock (_lifecycleLock)
-                {
-                    if (_inFlight == 0) return;
-                }
-            }
+            _inFlight--;
+            lane.Active--;
+            lane.Bytes -= bytes;
+            _pendingBytes -= bytes;
+            if (lane.Active == 0 && lane.Pending.Count == 0) _lanes.Remove(lane.Key);
+            else MakeReady(lane);
+            ScheduleReady();
+            if (_state == ShardState.Stopping && _inFlight == 0) _executionsDrained.TrySetResult();
         }
-    }
-
-    private void Dispatch(MessageSlot slot, ConnectionLane lane)
-    {
-        var bytes = slot.Payload.Length;
-        // A synchronous/CPU-heavy handler must not block admission for other connection lanes.
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await ProcessSlotAsync(slot).ConfigureAwait(false);
-            }
-            finally
-            {
-                // ProcessSlotAsync owns payload finalization through actual handler completion.
-                slot = default;
-                lock (_lifecycleLock)
-                {
-                    _inFlight--;
-                    lane.Active--;
-                    lane.Bytes -= bytes;
-                    _pendingBytes -= bytes;
-                    if (lane.Active == 0 && lane.Pending.Count == 0) _lanes.Remove(lane.Key);
-                    else MakeReady(lane);
-                    lane = null!;
-                    SignalWork();
-                }
-            }
-        });
     }
 
     private void DropBacklog()
@@ -232,14 +213,16 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
         }
     }
 
-    private async Task ProcessSlotAsync(MessageSlot slot)
+    private async Task ProcessSlotAsync(MessageSlot slot, ConnectionLane lane)
     {
         CancellationTokenSource? deadlineCts = null;
-        var handlerToken = slot.ConnectionLease?.CancellationToken ?? _shutdown.Token;
+        var handlerToken = CancellationToken.None;
+        var bytes = slot.Payload.Length;
 
         try
         {
-            if (Volatile.Read(ref _stopping) != 0 || slot.ConnectionLease is { IsActive: false }
+            handlerToken = slot.ConnectionLease?.CancellationToken ?? _shutdown.Token;
+            if (_state != ShardState.Running || slot.ConnectionLease is { IsActive: false }
                 || handlerToken.IsCancellationRequested)
             {
                 slot.Status = MessageStatus.Failed;
@@ -291,6 +274,8 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
         {
             deadlineCts?.Dispose();
             FinalizeSlot(slot);
+            slot = default;
+            CompleteExecution(lane, bytes);
         }
     }
 
@@ -351,9 +336,8 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
         {
             if (_disposeTask == null)
             {
-                _accepting = false;
-                Volatile.Write(ref _stopping, 1);
-                SignalWork();
+                _state = ShardState.Stopping;
+                if (_inFlight == 0) _executionsDrained.TrySetResult();
                 _disposeTask = DisposeCoreAsync();
             }
 
@@ -363,9 +347,14 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
 
     private async Task DisposeCoreAsync()
     {
+        // Publish the shared disposal task before invoking finalizers or cancellation callbacks.
+        await Task.Yield();
         try
         {
-            await _shutdown.CancelAsync().ConfigureAwait(false);
+            var cancellation = _shutdown.CancelAsync();
+            // A cancellation callback can depend on queued payload cleanup, so do not await it first.
+            DropBacklog();
+            await cancellation.ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -375,21 +364,10 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
                 _shardId));
         }
 
-        try
-        {
-            await _workerTask.ConfigureAwait(false);
-        }
-        catch (Exception ex)
-        {
-            SafeLog(() => _logger.LogError(
-                ex,
-                "消息 shard worker 异常退出: ShardId={ShardId}",
-                _shardId));
-        }
-
-        _workAvailable.Dispose();
+        await _executionsDrained.Task.ConfigureAwait(false);
         _queueMetrics.Dispose();
         _shutdown.Dispose();
+        _state = ShardState.Stopped;
     }
 
     private static void SafeLog(Action logAction)

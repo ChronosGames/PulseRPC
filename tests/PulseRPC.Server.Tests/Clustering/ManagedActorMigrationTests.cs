@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Reflection;
 using System.Text;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -146,6 +148,36 @@ public sealed class ManagedActorMigrationTests
         // restore the retained snapshot and confirm a single managed target.
         await cluster.Source.MigrateOutAsync(Hub, Key, "b", cluster.Actor);
         ((Actor)await cluster.TargetManager.GetOrCreateServiceAsync(Hub, Key)).Value.Should().Be("score=42");
+    }
+
+    [Fact]
+    public async Task Retirement_ClearsCompletedCreationBeforeMigrationRetry()
+    {
+        await using var manager = new PulseServiceManager(
+            Substitute.For<IServiceProvider>(), NullLogger<PulseServiceManager>.Instance);
+        manager.Register<Actor>((_, _) => new Actor());
+        const string migrationId = "retry";
+        await manager.ReserveMigrationAsync(Hub, Key, migrationId, null, CancellationToken.None);
+        var snapshot = Encoding.UTF8.GetBytes("score=42");
+        ValueTask Restore(IPulseService service, CancellationToken token)
+            => ((Actor)service).RestoreStateAsync(snapshot, token);
+        var first = (Actor)await manager.ActivateMigrationAsync(
+            Hub, Key, migrationId, Restore, CancellationToken.None);
+
+        // Hold the state between creation completion and its asynchronous pending-entry cleanup.
+        var pending = (ConcurrentDictionary<string, Lazy<Task<IPulseService>>>)typeof(PulseServiceManager)
+            .GetField("_pendingCreations", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(manager)!;
+        pending.TryAdd($"{Hub}:{Key}", new Lazy<Task<IPulseService>>(() => Task.FromResult<IPulseService>(first)))
+            .Should().BeTrue();
+
+        await manager.RetireMigrationAsync(Hub, Key, migrationId);
+        first.Disposed.Should().BeTrue();
+        var retry = (Actor)await manager.ActivateMigrationAsync(
+            Hub, Key, migrationId, Restore, CancellationToken.None);
+        retry.Should().NotBeSameAs(first);
+        retry.Value.Should().Be("score=42");
+        manager.CompleteMigration(Hub, Key, migrationId);
+        (await manager.GetOrCreateServiceAsync(Hub, Key)).Should().BeSameAs(retry);
     }
 
     [Fact]

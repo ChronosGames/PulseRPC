@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Sockets;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using MemoryPack;
 using Microsoft.Extensions.Logging;
@@ -97,8 +98,12 @@ internal sealed class TcpNodeClient : TcpTransport
 {
     private readonly string _id;
     private readonly TimeSpan _connectTimeout;
-    private readonly SemaphoreSlim _writeLock = new(1, 1);
-    private readonly SemaphoreSlim _writeSlots;
+    private readonly Channel<byte> _writePermit = Channel.CreateBounded<byte>(new BoundedChannelOptions(1)
+    {
+        // 完成当前写入不能同步执行下一位写入者，否则其工作会拖住当前调用的完成和名额归还。
+        AllowSynchronousContinuations = false,
+    });
+    private int _availableWriteSlots;
     private readonly TaskCompletionSource<bool> _handshakeCompletion =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly object _lifecycleGate = new();
@@ -121,8 +126,9 @@ internal sealed class TcpNodeClient : TcpTransport
     {
         _id = id;
         _connectTimeout = connectTimeout;
-        _writeSlots = new SemaphoreSlim(options.SendQueueCapacity, options.SendQueueCapacity);
+        _availableWriteSlots = options.SendQueueCapacity;
         _connectionToken = _cts.Token;
+        _writePermit.Writer.TryWrite(0);
     }
 
     public override string Id => _id;
@@ -250,11 +256,12 @@ internal sealed class TcpNodeClient : TcpTransport
         => SendCoreAsync(data, null, cancellationToken);
 
     internal Task<bool> SendSerializedNodeFrameAsync(Action<BoundedBufferWriter, BufferBudget> serialize,
-        CancellationToken cancellationToken)
-        => SendCoreAsync(default, serialize, cancellationToken);
+        CancellationToken cancellationToken, TimeSpan requestTimeout = default)
+        => SendCoreAsync(default, serialize, cancellationToken, requestTimeout);
 
     private async Task<bool> SendCoreAsync(ReadOnlyMemory<byte> data,
-        Action<BoundedBufferWriter, BufferBudget>? serialize, CancellationToken cancellationToken)
+        Action<BoundedBufferWriter, BufferBudget>? serialize, CancellationToken cancellationToken,
+        TimeSpan requestTimeout = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!TryEnterOperation())
@@ -272,7 +279,7 @@ internal sealed class TcpNodeClient : TcpTransport
             if (serialize is null && (data.Length <= 0 || data.Length > maximumSize))
                 throw new PulseRPC.Server.Processing.RpcAdmissionException("节点发送帧大小超过本地允许范围。");
 
-            if (!_writeSlots.Wait(0))
+            if (!TryAcquireWriteSlot())
             {
                 throw new PulseRPC.Server.Processing.RpcAdmissionException("节点连接的最大并发写入数已达到上限。");
             }
@@ -289,7 +296,7 @@ internal sealed class TcpNodeClient : TcpTransport
                     if (data.IsEmpty) return false;
                 }
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!await AcquireWriteLockAsync(started, cancellationToken).ConfigureAwait(false))
+                if (!await AcquireWriteLockAsync(started, cancellationToken, requestTimeout).ConfigureAwait(false))
                     return false;
                 var writeStarted = false;
                 try
@@ -322,7 +329,7 @@ internal sealed class TcpNodeClient : TcpTransport
                     payloadOwner.Dispose();
 
                     // 一旦取得写锁，不再用单个调用者的取消令牌中断半帧写入；连接级 Dispose
-                    // 仍可通过 _cts 终止写操作。调用者取消会在响应等待阶段被观察。
+                    // 仍可通过 _cts 终止写操作。RPC 可结束外层等待，帧仍保留到实际写入结束。
                     var remaining = GetRemainingSendTime(started);
                     if (remaining <= TimeSpan.Zero)
                         throw new TimeoutException("节点 TCP 发送在写入前已超过 SendTimeout。");
@@ -363,7 +370,7 @@ internal sealed class TcpNodeClient : TcpTransport
                 }
                 finally
                 {
-                    _writeLock.Release();
+                    _writePermit.Writer.TryWrite(0);
                 }
             }
             catch (Exception ex) when (ex is BufferBudgetExceededException or BufferLimitExceededException)
@@ -372,7 +379,7 @@ internal sealed class TcpNodeClient : TcpTransport
             }
             finally
             {
-                _writeSlots.Release();
+                ReleaseWriteSlot();
             }
         }
         finally
@@ -380,6 +387,20 @@ internal sealed class TcpNodeClient : TcpTransport
             ExitOperation();
         }
     }
+
+    // 写入名额只做立即准入，不承载等待者；持有到原写操作和帧清理真正结束。
+    private bool TryAcquireWriteSlot()
+    {
+        while (true)
+        {
+            var available = Volatile.Read(ref _availableWriteSlots);
+            if (available == 0) return false;
+            if (Interlocked.CompareExchange(ref _availableWriteSlots, available - 1, available) == available)
+                return true;
+        }
+    }
+
+    private void ReleaseWriteSlot() => Interlocked.Increment(ref _availableWriteSlots);
 
     private BoundedBufferWriter Serialize(Action<BoundedBufferWriter, BufferBudget> serialize, int maximumSize)
     {
@@ -397,9 +418,10 @@ internal sealed class TcpNodeClient : TcpTransport
         }
     }
 
-    private async ValueTask<bool> AcquireWriteLockAsync(long started, CancellationToken callerToken)
+    private async ValueTask<bool> AcquireWriteLockAsync(long started, CancellationToken callerToken,
+        TimeSpan requestTimeout)
     {
-        if (_writeLock.Wait(0))
+        if (_writePermit.Reader.TryRead(out _))
             return true;
 
         // 只有竞争路径才创建链接 CTS 和计时器；取消必须作用于真正的锁等待，不能只取消外层观察。
@@ -407,10 +429,13 @@ internal sealed class TcpNodeClient : TcpTransport
         var remaining = GetRemainingSendTime(started);
         if (remaining <= TimeSpan.Zero)
             throw new TimeoutException("等待节点 TCP 写锁超过 SendTimeout。");
-        waitCts.CancelAfter(remaining);
+        // Ask 的请求期限在进入发送前已经启动，覆盖等锁阶段；更晚的发送计时器无需重复启动。
+        // 真正开始写入后仍由独立 SendTimeout 控制，不能用 RPC 取消提前归还帧。
+        if (requestTimeout <= TimeSpan.Zero || requestTimeout > _options.SendTimeout)
+            waitCts.CancelAfter(remaining);
         try
         {
-            await _writeLock.WaitAsync(waitCts.Token).ConfigureAwait(false);
+            await _writePermit.Reader.ReadAsync(waitCts.Token).ConfigureAwait(false);
             return true;
         }
         catch (OperationCanceledException ex) when (ex.CancellationToken == waitCts.Token)
@@ -585,8 +610,7 @@ internal sealed class TcpNodeClient : TcpTransport
         try
         {
             base.Dispose();
-            _writeLock.Dispose();
-            _writeSlots.Dispose();
+            _writePermit.Writer.TryComplete();
         }
         catch (Exception ex)
         {
@@ -708,34 +732,46 @@ internal sealed class TcpNodeTransportConnection : IDisposable
                 // 关闭可能已遍历完旧 pending 集合；登记后必须再次检查，不能遗留迟到的请求。
                 ThrowIfClosed();
                 using var timeoutCts = _requestTimeout > TimeSpan.Zero
-                    ? new CancellationTokenSource(_requestTimeout)
+                    ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken)
                     : null;
-                using var linkedCts = timeoutCts is null
-                    ? null
-                    : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
-                var effectiveToken = linkedCts?.Token ?? cancellationToken;
+                timeoutCts?.CancelAfter(_requestTimeout);
+                var effectiveToken = timeoutCts?.Token ?? cancellationToken;
+                // 直接取消已有的响应信号，避免每个请求再创建一个 WaitAsync 代理任务。
+                using var cancelResponse = effectiveToken.UnsafeRegister(static (state, token) =>
+                    ((TaskCompletionSource<ReadOnlyMemory<byte>>)state!).TrySetCanceled(token), completion);
 
                 try
                 {
-                    var sent = serialize is null
-                        ? await _transport.SendNodeFrameAsync(frame, effectiveToken).ConfigureAwait(false)
-                        : await _transport.SendSerializedNodeFrameAsync(serialize, effectiveToken).ConfigureAwait(false);
+                    var send = serialize is null
+                        ? CopyAndSendFrameAsync(frame, effectiveToken)
+                        : _transport.SendSerializedNodeFrameAsync(serialize, effectiveToken, _requestTimeout);
+                    bool sent;
+                    try
+                    {
+                        // The caller's deadline bounds the RPC wait, including sending.
+                        // An active write still owns its frame and connection-level deadline.
+                        sent = await send.WaitAsync(effectiveToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        _ = ObserveSendCompletionAsync(send);
+                        throw;
+                    }
                     if (!sent)
                     {
                         throw Volatile.Read(ref _closeReason)
                             ?? new IOException("节点请求未能写入 TCP 连接（连接已关闭或有界写队列已满）。");
                     }
 
-                    return await completion.Task
-                        .WaitAsync(effectiveToken)
-                        .ConfigureAwait(false);
+                    return await completion.Task.ConfigureAwait(false);
                 }
                 catch (OperationCanceledException ex)
-                    when (linkedCts is not null && ex.CancellationToken == effectiveToken)
+                    when (timeoutCts is not null && ex.CancellationToken == effectiveToken)
                 {
+                    var deadlineCancelled = timeoutCts.IsCancellationRequested;
                     if (cancellationToken.IsCancellationRequested)
                         throw new OperationCanceledException(ex.Message, ex, cancellationToken);
-                    if (timeoutCts!.IsCancellationRequested)
+                    if (deadlineCancelled)
                         throw new TimeoutException(
                             $"节点请求 MessageId '{header.MessageId}' 在 {_requestTimeout} 内未收到响应。",
                             ex);
@@ -773,6 +809,24 @@ internal sealed class TcpNodeTransportConnection : IDisposable
         }
 
         return header;
+    }
+
+    private Task<bool> CopyAndSendFrameAsync(ReadOnlyMemory<byte> frame, CancellationToken cancellationToken)
+        // Serialization copies borrowed input before the first write-lock wait, so
+        // an early RPC timeout cannot leave the transport reading caller-owned data.
+        => _transport.SendSerializedNodeFrameAsync((writer, _) =>
+        {
+            var destination = writer.GetSpan(frame.Length);
+            frame.Span.CopyTo(destination);
+            writer.Advance(frame.Length);
+        }, cancellationToken, _requestTimeout);
+
+    private static async Task ObserveSendCompletionAsync(Task<bool> send)
+    {
+        // The transport retains the write slot and frame until actual I/O ends;
+        // observe a late failure even after this RPC has stopped waiting.
+        try { await send.ConfigureAwait(false); }
+        catch { }
     }
 
     private void OnDataReceived(object? sender, TransportDataEventArgs eventArgs)

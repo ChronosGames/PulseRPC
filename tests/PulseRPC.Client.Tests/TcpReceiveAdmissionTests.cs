@@ -12,6 +12,89 @@ namespace PulseRPC.Client.Tests;
 public sealed class TcpReceiveAdmissionTests
 {
     [Fact]
+    public async Task OversizedFrameAfterCompletedFrame_MustRejectBeforeReadingItsBody()
+    {
+        await using var fixture = await ReceiveFixture.CreateAsync(new TcpTransportOptions
+        {
+            RecvBufferSize = 256,
+            MaxReceivePacketSize = 128,
+            MaxBufferedReceiveBytes = 64
+        });
+        var payload = Enumerable.Repeat((byte)0x5A, 64).ToArray();
+        var frames = new byte[2 * FrameHeader.Size + payload.Length + 256];
+        BinaryPrimitives.WriteUInt16LittleEndian(frames, ProtocolConstants.ProtocolMagic);
+        BinaryPrimitives.WriteInt32LittleEndian(frames.AsSpan(2), payload.Length);
+        payload.CopyTo(frames, FrameHeader.Size);
+        var next = FrameHeader.Size + payload.Length;
+        BinaryPrimitives.WriteUInt16LittleEndian(frames.AsSpan(next), ProtocolConstants.ProtocolMagic);
+        BinaryPrimitives.WriteInt32LittleEndian(frames.AsSpan(next + 2), 256);
+        fixture.Stream.Enqueue(frames);
+        fixture.Start();
+        await fixture.Transport.ReceiveTask.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal(payload, Assert.Single(fixture.Received).ToArray());
+        Assert.Equal(2 * FrameHeader.Size + payload.Length, fixture.Stream.ReadBytes);
+        Assert.Equal(ConnectionState.Disconnected, fixture.Transport.State);
+    }
+
+    [Theory]
+    [InlineData(64, 512)]
+    [InlineData(1024, 64)]
+    public async Task CoalescedFrames_MustKeepBoundariesAndReadEveryByteOnce(int payloadSize, int bufferSize)
+    {
+        await using var fixture = await ReceiveFixture.CreateAsync(new TcpTransportOptions
+        {
+            RecvBufferSize = bufferSize,
+            MaxBufferedReceiveBytes = payloadSize,
+            ReceiveBodyTimeout = TimeSpan.FromSeconds(2)
+        });
+        var payloads = Enumerable.Range(1, 3)
+            .Select(value => Enumerable.Repeat((byte)value, payloadSize).ToArray()).ToArray();
+        var frames = new byte[3 * (FrameHeader.Size + payloadSize)];
+        for (var i = 0; i < payloads.Length; i++)
+        {
+            var offset = i * (FrameHeader.Size + payloadSize);
+            BinaryPrimitives.WriteUInt16LittleEndian(frames.AsSpan(offset), ProtocolConstants.ProtocolMagic);
+            BinaryPrimitives.WriteInt32LittleEndian(frames.AsSpan(offset + 2), payloadSize);
+            payloads[i].CopyTo(frames, offset + FrameHeader.Size);
+        }
+        fixture.Stream.Enqueue(frames);
+        fixture.Stream.Complete();
+        fixture.Start();
+        await fixture.Transport.ReceiveTask.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal(payloads.Length, fixture.Received.Count);
+        for (var i = 0; i < payloads.Length; i++)
+            Assert.Equal(payloads[i], fixture.Received[i].ToArray());
+        Assert.Equal(frames.Length, fixture.Stream.ReadBytes);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task CompleteFrameFollowedByStalledBody_MustStillEnforceTheNextDeadline(int fragmentSize)
+    {
+        await using var fixture = await ReceiveFixture.CreateAsync(new TcpTransportOptions
+        {
+            RecvBufferSize = 16,
+            MaxBufferedReceiveBytes = 128,
+            ReceiveBodyTimeout = TimeSpan.FromMilliseconds(150)
+        });
+        var payload = Enumerable.Repeat((byte)0x5A, 128).ToArray();
+        fixture.Stream.EnqueueHeader(payload.Length);
+        fixture.Stream.Enqueue(payload);
+        fixture.Stream.EnqueueHeader(payload.Length);
+        if (fragmentSize != 0) fixture.Stream.Enqueue(new byte[fragmentSize]);
+
+        fixture.Start();
+        await fixture.Transport.ReceiveTask.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal(payload, Assert.Single(fixture.Received).ToArray());
+        Assert.True(fixture.Stream.ReadCancellationObserved);
+        Assert.Equal(ConnectionState.Disconnected, fixture.Transport.State);
+    }
+
+    [Fact]
     public async Task BodyOverBudget_MustRejectBeforeReadingBody()
     {
         await using var fixture = await ReceiveFixture.CreateAsync(new TcpTransportOptions
@@ -217,8 +300,10 @@ public sealed class TcpReceiveAdmissionTests
         private readonly Channel<byte[]> _segments = Channel.CreateUnbounded<byte[]>();
         private ReadOnlyMemory<byte> _current;
         private int _readCalls;
+        private int _readBytes;
         private int _readCancellationObserved;
         public int ReadCalls => Volatile.Read(ref _readCalls);
+        public int ReadBytes => Volatile.Read(ref _readBytes);
         public bool ReadCancellationObserved => Volatile.Read(ref _readCancellationObserved) != 0;
         public TaskCompletionSource<bool> FirstReadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<bool> BodyReadStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -253,6 +338,7 @@ public sealed class TcpReceiveAdmissionTests
                 var count = Math.Min(buffer.Length, _current.Length);
                 _current[..count].CopyTo(buffer);
                 _current = _current[count..];
+                Interlocked.Add(ref _readBytes, count);
                 return count;
             }
             catch (OperationCanceledException)

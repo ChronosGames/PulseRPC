@@ -132,9 +132,10 @@ public static class RuntimeQueueMetrics
             var depth = ReadDepth();
             UpdateHighWatermark(depth);
             var saturated = depth >= Capacity ? 1 : 0;
-            if (saturated == 1 && Interlocked.Exchange(ref _wasSaturated, 1) == 0)
+            if (saturated == 1 && Volatile.Read(ref _wasSaturated) == 0 &&
+                Interlocked.Exchange(ref _wasSaturated, 1) == 0)
                 Interlocked.Increment(ref _saturationEvents);
-            else if (saturated == 0)
+            else if (saturated == 0 && Volatile.Read(ref _wasSaturated) != 0)
                 Interlocked.Exchange(ref _wasSaturated, 0);
         }
 

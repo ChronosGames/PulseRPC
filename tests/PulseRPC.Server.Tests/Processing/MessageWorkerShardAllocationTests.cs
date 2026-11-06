@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Linq.Expressions;
 using Microsoft.Extensions.Logging.Abstractions;
 using PulseRPC.Messaging;
 using PulseRPC.Server.Processing.Engine;
@@ -25,9 +26,16 @@ public sealed class MessageWorkerShardAllocationTests
                 return ValueTask.FromResult(ProcessingResult.SuccessResult(null));
             },
             _ => finalized++, NullLogger.Instance);
-        var process = typeof(MessageWorkerShard)
-            .GetMethod("ProcessSlotAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .CreateDelegate<Func<MessageSlot, Task>>(shard);
+        var laneType = typeof(MessageWorkerShard).GetNestedType("ConnectionLane", BindingFlags.NonPublic)!;
+        var lane = Activator.CreateInstance(laneType, BindingFlags.Instance | BindingFlags.NonPublic,
+            binder: null, args: ["allocation"], culture: null)!;
+        var inFlight = typeof(MessageWorkerShard).GetField("_inFlight", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var active = laneType.GetField("Active", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var slotParameter = Expression.Parameter(typeof(MessageSlot));
+        var method = typeof(MessageWorkerShard).GetMethod("ProcessSlotAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var process = Expression.Lambda<Func<MessageSlot, Task>>(
+            Expression.Call(Expression.Constant(shard), method, slotParameter, Expression.Constant(lane, laneType)),
+            slotParameter).Compile();
         var slot = new MessageSlot
         {
             ConnectionId = "allocation",
@@ -38,8 +46,10 @@ public sealed class MessageWorkerShardAllocationTests
         long allocated = 0;
         for (var index = 0; index < warmup + iterations; index++)
         {
-            // Invoke the actual processing/finalization path. Reflection setup and Task.Run
-            // scheduling are outside this allocation contract; the handler completes inline.
+            // Ownership is normally reserved by the scheduler; setup stays outside the measured region.
+            inFlight.SetValue(shard, 1);
+            active.SetValue(lane, 1);
+            // Invoke actual processing, finalization and slot return; the handler completes inline.
             var before = GC.GetAllocatedBytesForCurrentThread();
             var completed = process(slot);
             var bytes = GC.GetAllocatedBytesForCurrentThread() - before;

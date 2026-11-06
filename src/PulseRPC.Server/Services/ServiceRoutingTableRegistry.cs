@@ -12,19 +12,13 @@ namespace PulseRPC.Server;
 public static class ServiceRoutingTableRegistry
 {
     private static readonly Lock _lock = new();
-    private static readonly List<IServiceRoutingTable> _routingTables = new();
+    private static IServiceRoutingTable[] _routingTables = Array.Empty<IServiceRoutingTable>();
     private static readonly IServiceRoutingTable _compositeRoutingTable = new CompositeServiceRoutingTable();
 
     /// <summary>获取所有已注册路由表的组合视图。</summary>
     public static IServiceRoutingTable? Instance
     {
-        get
-        {
-            using (_lock.EnterScope())
-            {
-                return _routingTables.Count == 0 ? null : _compositeRoutingTable;
-            }
-        }
+        get => GetSnapshot().Length == 0 ? null : _compositeRoutingTable;
     }
 
     /// <summary>检查是否至少注册了一个路由表。</summary>
@@ -37,12 +31,15 @@ public static class ServiceRoutingTableRegistry
 
         using (_lock.EnterScope())
         {
-            if (_routingTables.Contains(routingTable))
+            if (Array.IndexOf(_routingTables, routingTable) >= 0)
             {
                 return;
             }
 
-            _routingTables.Add(routingTable);
+            var snapshot = new IServiceRoutingTable[_routingTables.Length + 1];
+            _routingTables.CopyTo(snapshot, 0);
+            snapshot[^1] = routingTable;
+            Volatile.Write(ref _routingTables, snapshot);
             System.Diagnostics.Debug.WriteLine($"[PulseRPC] ServiceRoutingTable registered: {routingTable.GetType().FullName}");
         }
     }
@@ -52,17 +49,12 @@ public static class ServiceRoutingTableRegistry
     {
         using (_lock.EnterScope())
         {
-            _routingTables.Clear();
+            Volatile.Write(ref _routingTables, Array.Empty<IServiceRoutingTable>());
         }
     }
 
     private static IServiceRoutingTable[] GetSnapshot()
-    {
-        using (_lock.EnterScope())
-        {
-            return _routingTables.ToArray();
-        }
-    }
+        => Volatile.Read(ref _routingTables);
 
     private sealed class CompositeServiceRoutingTable : IServiceRoutingTable
     {
@@ -146,39 +138,41 @@ public static class ServiceRoutingTableRegistry
                 cancellationToken);
 
         private static IServiceRoutingTable ResolveByHub(string hub, ushort protocolId)
-            => ResolveSingle(
-                table => table.IsProtocolIdValid(hub, protocolId),
-                $"canonical Hub '{hub}' and protocol ID 0x{protocolId:X4}");
+            => ResolveSingle(hub, protocolId, byHub: true);
 
         private static IServiceRoutingTable ResolveByProtocolId(ushort protocolId)
-            => ResolveSingle(
-                table => ContainsProtocolId(table, protocolId),
-                $"protocol ID 0x{protocolId:X4}");
+            => ResolveSingle(null, protocolId, byHub: false);
 
         private static IServiceRoutingTable ResolveSingle(
-            Func<IServiceRoutingTable, bool> predicate,
-            string routeDescription)
+            string? hub, ushort protocolId, bool byHub)
         {
             IServiceRoutingTable? match = null;
+            var duplicate = false;
             foreach (var routingTable in GetSnapshot())
             {
-                if (!predicate(routingTable))
+                if (!(byHub ? routingTable.IsProtocolIdValid(hub!, protocolId) : ContainsProtocolId(routingTable, protocolId)))
                 {
                     continue;
                 }
 
                 if (match is not null)
                 {
-                    throw new InvalidOperationException(
-                        $"Multiple generated service routing tables contain {routeDescription}. " +
-                        "Use unique canonical Hub names and protocol IDs for composed assemblies.");
+                    duplicate = true;
+                    break;
                 }
 
                 match = routingTable;
             }
 
-            return match ?? throw new ProtocolIdNotFoundException(
-                $"No generated service routing table contains {routeDescription}.");
+            if (match is not null && !duplicate) return match;
+            var routeDescription = byHub
+                ? $"canonical Hub '{hub}' and protocol ID 0x{protocolId:X4}"
+                : $"protocol ID 0x{protocolId:X4}";
+            if (duplicate)
+                throw new InvalidOperationException(
+                    $"Multiple generated service routing tables contain {routeDescription}. " +
+                    "Use unique canonical Hub names and protocol IDs for composed assemblies.");
+            throw new ProtocolIdNotFoundException($"No generated service routing table contains {routeDescription}.");
         }
 
         private static bool ContainsProtocolId(IServiceRoutingTable routingTable, ushort protocolId)

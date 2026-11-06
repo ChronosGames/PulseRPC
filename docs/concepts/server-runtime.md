@@ -37,7 +37,7 @@ builder.Services.AddPulseServer(options =>
 
 ## 固定 worker shard
 
-`MessageEngine` 在构造时一次性创建固定数量的 worker shard。每个 shard 有一个单消费者有界队列：
+`MessageEngine` 在构造时一次性创建固定数量的逻辑 shard。每个 shard 管理按连接划分的有界队列、就绪轮转和执行名额，业务处理运行在共享 .NET 线程池上：
 
 1. 连接注册时以 round-robin 选择 shard；
 2. 同一 connection generation 在整个生命周期内保持绑定；
@@ -46,7 +46,9 @@ builder.Services.AddPulseServer(options =>
 5. 同 ID 重连使用新 lease，旧积压不会进入新连接；
 6. 停机等待所有 lease、worker、dispatcher 和 response processor 完成释放。
 
-worker 数不会随连接数增长。当前核心路径不创建每连接处理器，不运行 adaptive scheduler，也不构造 L1/L2/L3 或 `TieredMemoryPool`。
+shard 通过 `Running → Stopping → Stopped` 状态机协调准入、执行完成和停止。异步等待释放线程，但保留请求的执行名额与载荷预算，直到业务和最终清理完成；同一连接 lane 按配置限制并发。详见[消息执行契约与所有权](transport-model.md#消息执行契约与所有权)。
+
+逻辑 shard 数不会随连接数增长，也不对应固定数量的专用线程。当前核心路径不创建每连接处理器，不运行 adaptive scheduler，也不构造 L1/L2/L3 或 `TieredMemoryPool`。
 
 ## 单一 Channel Registry
 

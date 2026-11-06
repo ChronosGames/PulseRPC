@@ -19,6 +19,7 @@ public sealed class KcpCore : IDisposable
     private readonly ILogger _logger;
     private readonly object _syncRoot = new();
     private bool _updateInProgress;
+    private bool _sendFlushPending;
 
     // 协议状态
     private uint _mtu = 1400;
@@ -337,12 +338,22 @@ public sealed class KcpCore : IDisposable
     /// 更新KCP状态
     /// </summary>
     public void Update(uint current)
+        => Update(current, flushPendingSend: false);
+
+    internal void FlushPendingSend(uint current)
+        => Update(current, flushPendingSend: true);
+
+    private void Update(uint current, bool flushPendingSend)
     {
         List<byte[]>? outputs = null;
 
         lock (_syncRoot)
         {
-            if (_disposed || _updateInProgress)
+            if (_disposed)
+                return;
+
+            _sendFlushPending |= flushPendingSend;
+            if (_updateInProgress)
                 return;
 
             _updateInProgress = true;
@@ -370,7 +381,12 @@ public sealed class KcpCore : IDisposable
                     _tsFlush += _interval;
                     if (TimeDiff(_current, _tsFlush) >= 0)
                         _tsFlush = _current + _interval;
+                }
 
+                // Explicit sends may flush between ticks without moving the periodic deadline.
+                if (slap >= 0 || _sendFlushPending)
+                {
+                    _sendFlushPending = false;
                     outputs = new List<byte[]>();
                     Flush(outputs);
                 }
@@ -422,7 +438,7 @@ public sealed class KcpCore : IDisposable
             var tmFlush = int.MaxValue;
             var tmPacket = int.MaxValue;
 
-            if (_updated == 0)
+            if (_updated == 0 || _sendFlushPending)
                 return current;
 
             if (TimeDiff(current, tsFlush) >= 10000 || TimeDiff(current, tsFlush) < -10000)

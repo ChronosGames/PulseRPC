@@ -17,19 +17,68 @@ namespace PulseRPC.Server.Tests.Clustering;
 [Collection(ThreeNodeTcpEndToEndCollection.Name)]
 public sealed class TcpNodeWriteCancellationTests
 {
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task DisposedOwnedNetworkWrite_MustRetainProvenanceReleaseResourcesAndRecover(bool disposeStream)
+    [Fact]
+    public async Task CancelledWriteWaiters_ReleaseCapacityAndDoNotBlockRemainingWriters()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         await using var topology = await ThreeNodeTcpTopology.StartAsync(cancellationToken: timeout.Token);
         var owner = (TcpNodeTransport)topology.GetNodeTransport(ThreeNodeTcpTopology.NodeB);
         var (connection, client) = await AcquireConnectionAsync(owner, timeout.Token);
-        var requestSlots = GetConnectionField<SemaphoreSlim>(connection, "_requestSlots");
-        var writeSlots = GetWriteSlots(client);
-        var availableRequests = requestSlots.CurrentCount;
-        var availableWrites = writeSlots.CurrentCount;
+        using var original = GetClientField<NetworkStream>(client, "_stream");
+        using var stream = new ControlledWriteStream(GetClientField<Socket>(client, "_socket"));
+        SetStream(client, stream);
+        var available = GetAvailableWriteSlots(client);
+        var initialBudget = client.SendMemoryBudget.UsedBytes;
+        var frame = NodeWireProtocol.BuildFrame(MessageType.Request, "UnsentWriteWaiterTest", 1,
+            ReadOnlyMemory<byte>.Empty, MessageFlags.RequireResponse);
+        using var cancelled = new CancellationTokenSource();
+        var first = client.SendNodeFrameAsync(frame, timeout.Token);
+        Task<bool>[] abandoned = [];
+        Task<bool>[] remaining = [];
+        try
+        {
+            await stream.Entered.Task.WaitAsync(timeout.Token);
+            abandoned = Enumerable.Range(0, 8).Select(_ => client.SendNodeFrameAsync(frame, cancelled.Token)).ToArray();
+            remaining = Enumerable.Range(0, 8).Select(_ => client.SendNodeFrameAsync(frame, timeout.Token)).ToArray();
+            GetAvailableWriteSlots(client).Should().Be(available - 17);
+            cancelled.Cancel();
+            foreach (var request in abandoned)
+                (await Record.ExceptionAsync(async () => await request.WaitAsync(timeout.Token)))
+                    .Should().BeAssignableTo<OperationCanceledException>();
+
+            GetAvailableWriteSlots(client).Should().Be(available - 9, "cancelled queued writes must return their admission slots");
+            stream.WriteCount.Should().Be(1, "only the owner may enter the stream while its write is unfinished");
+            stream.Complete();
+            (await first.WaitAsync(timeout.Token)).Should().BeTrue();
+            (await Task.WhenAll(remaining).WaitAsync(timeout.Token)).Should().OnlyContain(sent => sent);
+            stream.WriteCount.Should().Be(9, "cancelled waiters must never reach the stream");
+            GetAvailableWriteSlots(client).Should().Be(available);
+            client.SendMemoryBudget.UsedBytes.Should().Be(initialBudget);
+            connection.IsConnected.Should().BeTrue();
+        }
+        finally
+        {
+            cancelled.Cancel();
+            stream.Complete();
+            await Record.ExceptionAsync(async () =>
+                await Task.WhenAll(abandoned.Concat(remaining).Prepend(first)).WaitAsync(timeout.Token));
+            SetStream(client, original);
+        }
+
+        (await topology.InvokeAsync("after-cancelled-writers", timeout.Token))
+            .Should().Be("after-cancelled-writers|node-a>node-b>node-c");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SendFrameAsync_DisposedOwnedNetworkWrite_MustRetainProvenanceReleaseResourcesAndRecover(bool disposeStream)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await using var topology = await ThreeNodeTcpTopology.StartAsync(cancellationToken: timeout.Token);
+        var owner = (TcpNodeTransport)topology.GetNodeTransport(ThreeNodeTcpTopology.NodeB);
+        var (connection, client) = await AcquireConnectionAsync(owner, timeout.Token);
+        var availableWrites = GetAvailableWriteSlots(client);
         var initialBudget = client.SendMemoryBudget.UsedBytes;
         var connectionToken = GetClientField<CancellationTokenSource>(client, "_cts").Token;
         var stream = GetClientField<NetworkStream>(client, "_stream");
@@ -40,7 +89,7 @@ public sealed class TcpNodeWriteCancellationTests
             ReadOnlyMemory<byte>.Empty, MessageFlags.RequireResponse);
         var closed = false;
         using var input = new AdmittedReadMemory(frame,
-            () => !GetPending(connection).IsEmpty && writeSlots.CurrentCount == availableWrites - 1 &&
+            () => GetAvailableWriteSlots(client) == availableWrites - 1 &&
                 client.SendMemoryBudget.UsedBytes > initialBudget,
             () =>
             {
@@ -55,13 +104,14 @@ public sealed class TcpNodeWriteCancellationTests
         Exception? failure;
         try
         {
+            // SendFrameAsync copies input at the actual write boundary. Ask now
+            // snapshots input before waiting, so its input hook runs too early
+            // to inject a failure originating from NetworkStream.WriteAsync.
             failure = await Record.ExceptionAsync(async () =>
-                await connection.AskFrameAsync(input.Buffer, timeout.Token).AsTask().WaitAsync(timeout.Token));
+                await connection.SendFrameAsync(input.Buffer, timeout.Token).AsTask().WaitAsync(timeout.Token));
 
             closed.Should().BeTrue("the test must reach an admitted write with a live frame owner");
-            GetPending(connection).Should().BeEmpty();
-            requestSlots.CurrentCount.Should().Be(availableRequests);
-            writeSlots.CurrentCount.Should().Be(availableWrites);
+            GetAvailableWriteSlots(client).Should().Be(availableWrites);
             client.SendMemoryBudget.UsedBytes.Should().Be(initialBudget);
         }
         finally
@@ -91,16 +141,15 @@ public sealed class TcpNodeWriteCancellationTests
         var owner = (TcpNodeTransport)topology.GetNodeTransport(ThreeNodeTcpTopology.NodeB);
         var (connection, client) = await AcquireConnectionAsync(owner, timeout.Token);
         var requestSlots = GetConnectionField<SemaphoreSlim>(connection, "_requestSlots");
-        var writeSlots = GetWriteSlots(client);
         var availableRequests = requestSlots.CurrentCount;
-        var availableWrites = writeSlots.CurrentCount;
+        var availableWrites = GetAvailableWriteSlots(client);
         var initialBudget = client.SendMemoryBudget.UsedBytes;
         var frame = NodeWireProtocol.BuildFrame(MessageType.Request, "UnsentDisposedPreparationTest", 1,
             ReadOnlyMemory<byte>.Empty, MessageFlags.RequireResponse);
         Exception originalFailure = new ObjectDisposedException(nameof(AdmittedReadMemory));
         if (wrapped) originalFailure = new IOException("Failure from input memory.", originalFailure);
         using var input = new AdmittedReadMemory(frame,
-            () => !GetPending(connection).IsEmpty && writeSlots.CurrentCount == availableWrites - 1 &&
+            () => !GetPending(connection).IsEmpty && GetAvailableWriteSlots(client) == availableWrites - 1 &&
                 client.SendMemoryBudget.UsedBytes > initialBudget,
             () =>
             {
@@ -115,7 +164,7 @@ public sealed class TcpNodeWriteCancellationTests
             failure.Should().BeSameAs(originalFailure, "input access is outside the owned network write boundary");
             GetPending(connection).Should().BeEmpty();
             requestSlots.CurrentCount.Should().Be(availableRequests);
-            writeSlots.CurrentCount.Should().Be(availableWrites);
+            GetAvailableWriteSlots(client).Should().Be(availableWrites);
             client.SendMemoryBudget.UsedBytes.Should().Be(initialBudget);
             ClassifyForward(failure!).Expected.Should().BeFalse();
         }
@@ -175,10 +224,8 @@ public sealed class TcpNodeWriteCancellationTests
         var owner = (TcpNodeTransport)topology.GetNodeTransport(ThreeNodeTcpTopology.NodeB);
         var (connection, client) = await AcquireConnectionAsync(owner, timeout.Token);
         var requestSlots = GetConnectionField<SemaphoreSlim>(connection, "_requestSlots");
-        var writeSlots = (SemaphoreSlim)typeof(TcpNodeClient)
-            .GetField("_writeSlots", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(client)!;
         var availableRequests = requestSlots.CurrentCount;
-        var availableWrites = writeSlots.CurrentCount;
+        var availableWrites = GetAvailableWriteSlots(client);
         var initialBudget = client.SendMemoryBudget.UsedBytes;
         using var original = GetClientField<NetworkStream>(client, "_stream");
         using var stream = new ControlledWriteStream(GetClientField<Socket>(client, "_socket"));
@@ -196,7 +243,7 @@ public sealed class TcpNodeWriteCancellationTests
             request.IsCompleted.Should().BeFalse();
             GetPending(connection).Should().ContainSingle();
             requestSlots.CurrentCount.Should().Be(availableRequests - 1);
-            writeSlots.CurrentCount.Should().Be(availableWrites - 1);
+            GetAvailableWriteSlots(client).Should().Be(availableWrites - 1);
             client.SendMemoryBudget.UsedBytes.Should().BeGreaterThan(initialBudget,
                 "the unfinished write must retain its frame capacity");
 
@@ -206,7 +253,7 @@ public sealed class TcpNodeWriteCancellationTests
             failure.Should().BeSameAs(originalFailure, "an OS I/O abort is not a caller cancellation");
             GetPending(connection).Should().BeEmpty();
             requestSlots.CurrentCount.Should().Be(availableRequests);
-            writeSlots.CurrentCount.Should().Be(availableWrites);
+            GetAvailableWriteSlots(client).Should().Be(availableWrites);
             client.SendMemoryBudget.UsedBytes.Should().Be(initialBudget);
         }
         finally
@@ -237,7 +284,7 @@ public sealed class TcpNodeWriteCancellationTests
         var owner = (TcpNodeTransport)topology.GetNodeTransport(ThreeNodeTcpTopology.NodeB);
         var (connection, client) = await AcquireConnectionAsync(owner, timeout.Token);
         var slots = GetConnectionField<SemaphoreSlim>(connection, "_requestSlots");
-        var availableSlots = slots.CurrentCount;
+        var availableSlots = GetAvailableWriteSlots(client);
         var lifetime = GetClientField<CancellationTokenSource>(client, "_cts");
         var connectionToken = lifetime.Token;
         using var original = GetClientField<NetworkStream>(client, "_stream");
@@ -284,7 +331,7 @@ public sealed class TcpNodeWriteCancellationTests
         }
 
         GetPending(connection).Should().BeEmpty();
-        slots.CurrentCount.Should().Be(availableSlots);
+        GetAvailableWriteSlots(client).Should().Be(availableSlots);
         Record.Exception(() => _ = lifetime.Token).Should().BeOfType<ObjectDisposedException>();
         topology.TerminalExecutionCount.Should().Be(executions, "the controlled write sent no bytes and must never be replayed");
         (await topology.InvokeAsync("after-write-cancellation", timeout.Token))
@@ -437,9 +484,9 @@ public sealed class TcpNodeWriteCancellationTests
     private static T GetClientField<T>(TcpNodeClient client, string name)
         => (T)typeof(TcpTransport).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(client)!;
 
-    private static SemaphoreSlim GetWriteSlots(TcpNodeClient client)
-        => (SemaphoreSlim)typeof(TcpNodeClient)
-            .GetField("_writeSlots", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(client)!;
+    private static int GetAvailableWriteSlots(TcpNodeClient client)
+        => (int)typeof(TcpNodeClient)
+            .GetField("_availableWriteSlots", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(client)!;
 
     private static void SetStream(TcpNodeClient client, NetworkStream stream)
         => typeof(TcpTransport).GetField("_stream", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(client, stream);
@@ -467,10 +514,14 @@ public sealed class TcpNodeWriteCancellationTests
     private sealed class ControlledWriteStream(Socket socket) : NetworkStream(socket, ownsSocket: false)
     {
         private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _writeCount;
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Action<CancellationToken>? OnWrite { get; set; }
         public CancellationToken WriteToken { get; private set; }
         public Exception? Failure { get; private set; }
+        public int WriteCount => Volatile.Read(ref _writeCount);
+
+        public void Complete() => _completion.TrySetResult();
 
         public void Fail(Exception exception)
         {
@@ -480,6 +531,7 @@ public sealed class TcpNodeWriteCancellationTests
 
         public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         {
+            Interlocked.Increment(ref _writeCount);
             WriteToken = cancellationToken;
             Entered.TrySetResult();
             OnWrite?.Invoke(cancellationToken);

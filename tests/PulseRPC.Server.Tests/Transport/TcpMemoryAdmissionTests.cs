@@ -18,6 +18,161 @@ namespace PulseRPC.Server.Tests.Transport;
 public sealed class TcpMemoryAdmissionTests
 {
     [Fact]
+    public async Task WriteDeadline_MustCancelPendingIoWithoutReturningItsBufferEarly()
+    {
+        await using var fixture = await SendFixture.CreateAsync(0, failWrite: true,
+            sendTimeout: TimeSpan.FromMilliseconds(100));
+        var send = fixture.Transport.SendAsync(new byte[32]);
+        await fixture.Stream.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        try
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                Task.Delay(Timeout.InfiniteTimeSpan, fixture.Stream.WriteCancellation).WaitAsync(TimeSpan.FromSeconds(3)));
+            Assert.False(send.IsCompleted);
+            Assert.True(fixture.Transport.SendMemoryBudget.UsedBytes > 0);
+            Assert.Equal(0, fixture.Pool.ReturnCalls);
+        }
+        finally { fixture.Stream.Release(); }
+        Assert.False(await send.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal(0, fixture.Transport.SendMemoryBudget.UsedBytes);
+        Assert.Equal(1, fixture.Pool.ReturnCalls);
+    }
+
+    [Fact]
+    public async Task QueuedFrame_ExpiredBehindPendingIoMustNotBeWritten()
+    {
+        await using var fixture = await SendFixture.CreateAsync(0,
+            sendTimeout: TimeSpan.FromMilliseconds(100));
+        var first = fixture.Transport.SendAsync(new byte[32]);
+        await fixture.Stream.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var second = fixture.Transport.SendAsync(new byte[32]);
+        try { await Task.Delay(250); }
+        finally { fixture.Stream.Release(); }
+        await first.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.False(await second.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal(1, fixture.Stream.WriteCalls);
+        Assert.Equal(0, fixture.Transport.SendMemoryBudget.UsedBytes);
+        Assert.Equal(2, fixture.Pool.ReturnCalls);
+    }
+
+    [Fact]
+    public async Task IdleSender_MustNotRequirePumpingTheProducerTaskScheduler()
+    {
+        await using var fixture = await SendFixture.CreateAsync(0);
+        fixture.Stream.Release();
+        Assert.True(await fixture.Transport.SendAsync(new byte[32]));
+        await Task.Delay(30);
+        var scheduler = new QueuedScheduler();
+        var sends = new List<Task<bool>>();
+        var producer = Task.Factory.StartNew(() =>
+        {
+            for (var i = 0; i < 128; i++)
+                sends.Add(SendSerialized(fixture.Transport, writer => writer.Write(new byte[32])));
+        }, CancellationToken.None, TaskCreationOptions.None, scheduler);
+        scheduler.RunOne();
+        await producer;
+        try { Assert.All(await Task.WhenAll(sends).WaitAsync(TimeSpan.FromSeconds(3)), Assert.True); }
+        finally { scheduler.RunPending(); }
+    }
+
+    private sealed class QueuedScheduler : TaskScheduler
+    {
+        private readonly ConcurrentQueue<Task> _tasks = new();
+        protected override IEnumerable<Task> GetScheduledTasks() => _tasks.ToArray();
+        protected override void QueueTask(Task task) => _tasks.Enqueue(task);
+        protected override bool TryExecuteTaskInline(Task task, bool taskWasPreviouslyQueued) => false;
+        public void RunOne() { if (_tasks.TryDequeue(out var task)) TryExecuteTask(task); }
+        public void RunPending() { while (!_tasks.IsEmpty) RunOne(); }
+    }
+
+    [Fact]
+    public async Task CompletedSend_CancellationRegisteredAfterCompletionMustKeepConnectionUsable()
+    {
+        await using var fixture = await SendFixture.CreateAsync(0);
+        fixture.Stream.Release();
+        var signal = new TcpSendSignal(fixture.Transport);
+        using var slots = new SemaphoreSlim(0, 1);
+        using var owner = OwnedBuffer.Rent(32, fixture.Transport.SendMemoryBudget, ArrayPool<byte>.Shared);
+        var item = new TcpSendItem(owner, 16, slots, signal);
+        Assert.True(item.TryBeginWrite());
+        item.ReturnBuffer();
+        item.Complete(true);
+        signal.OnCallerCancelled();
+        Assert.True(await signal.Task);
+        Assert.True(await fixture.Transport.SendAsync(new byte[32]).WaitAsync(TimeSpan.FromSeconds(3)));
+    }
+
+    [Fact]
+    public async Task IdleSender_MustNotRequirePumpingTheProducerSynchronizationContext()
+    {
+        await using var fixture = await SendFixture.CreateAsync(0);
+        fixture.Stream.Release();
+        Assert.True(await fixture.Transport.SendAsync(new byte[32]));
+        await Task.Delay(30);
+        var context = new QueuedContext();
+        var previous = SynchronizationContext.Current;
+        var sends = new List<Task<bool>>();
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(context);
+            for (var i = 0; i < 128; i++)
+                sends.Add(SendSerialized(fixture.Transport, writer => writer.Write(new byte[32])));
+        }
+        finally { SynchronizationContext.SetSynchronizationContext(previous); }
+        try
+        {
+            Assert.All(await Task.WhenAll(sends).WaitAsync(TimeSpan.FromSeconds(3)), Assert.True);
+            Assert.False(context.Pending);
+        }
+        finally { context.RunPending(); }
+    }
+
+    [Fact]
+    public async Task SenderLifetimeCancellation_MustWakeAnIdleSendQueue()
+    {
+        await using var fixture = await SendFixture.CreateAsync(0);
+        fixture.Stream.Release();
+        Assert.True(await fixture.Transport.SendAsync(new byte[32]));
+        var sender = (Task)typeof(TcpTransport).GetField("_sendTask", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(fixture.Transport)!;
+        var lifetime = (CancellationTokenSource)typeof(TcpTransport).GetField("_cts", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(fixture.Transport)!;
+        await Task.Delay(30);
+        Assert.False(sender.IsCompleted);
+        lifetime.Cancel();
+        await sender.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(0, fixture.Transport.SendMemoryBudget.UsedBytes);
+    }
+
+    [Fact]
+    public async Task SendCompletion_BlockedCallerContinuationMustNotBlockTheSender()
+    {
+        await using var fixture = await SendFixture.CreateAsync(0);
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = fixture.Transport.SendAsync(new byte[32]);
+        await fixture.Stream.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var second = fixture.Transport.SendAsync(new byte[32]);
+        var continuation = first.ContinueWith(_ =>
+        {
+            entered.TrySetResult();
+            release.Wait(TimeSpan.FromSeconds(10));
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        try
+        {
+            fixture.Stream.Release();
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.True(await second.WaitAsync(TimeSpan.FromSeconds(3)));
+            Assert.Equal(2, fixture.Stream.WriteCalls);
+        }
+        finally
+        {
+            release.Set();
+            await continuation.WaitAsync(TimeSpan.FromSeconds(3));
+        }
+    }
+
+    [Fact]
     public async Task SerializedSend_AfterAdmissionWaitMustSerializeOnTheCallingContext()
     {
         await using var fixture = await SendFixture.CreateAsync(0, queueCapacity: 1);
@@ -151,11 +306,11 @@ public sealed class TcpMemoryAdmissionTests
     }
 
     private static Task<bool> SendSerialized(TcpTransport transport, Action<BoundedBufferWriter> serialize,
-        CancellationToken token = default)
+        CancellationToken token = default, TimeSpan? timeout = null)
     {
         var method = typeof(TcpTransport).GetMethod("SendSerializedAsync", BindingFlags.Instance | BindingFlags.NonPublic);
         Assert.NotNull(method);
-        return Assert.IsAssignableFrom<Task<bool>>(method.Invoke(transport, new object?[] { serialize, 1024, token, null }));
+        return Assert.IsAssignableFrom<Task<bool>>(method.Invoke(transport, new object?[] { serialize, 1024, token, timeout }));
     }
 
     [Fact]
@@ -256,6 +411,134 @@ public sealed class TcpMemoryAdmissionTests
             Assert.True(await fixture.Transport.SendAsync(new byte[payloadLength]).WaitAsync(TimeSpan.FromSeconds(3)));
             Assert.Equal(0, fixture.Transport.SendMemoryBudget.UsedBytes);
         }
+    }
+
+    [Fact]
+    public async Task AlreadyQueuedSmallFrames_MustShareOneWriteAndPreserveFrameOrder()
+    {
+        await using var fixture = await SendFixture.CreateAsync(0);
+        fixture.Stream.CaptureWrites = true;
+        var first = fixture.Transport.SendAsync(new byte[32]);
+        await fixture.Stream.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var second = fixture.Transport.SendAsync(Enumerable.Repeat((byte)1, 32).ToArray());
+        var third = fixture.Transport.SendAsync(Enumerable.Repeat((byte)2, 32).ToArray());
+        fixture.Stream.Release();
+
+        Assert.All(await Task.WhenAll(first, second, third).WaitAsync(TimeSpan.FromSeconds(3)), Assert.True);
+        Assert.Equal(2, fixture.Stream.WriteCalls);
+        var wire = fixture.Stream.CompletedWrites.SelectMany(bytes => bytes).ToArray();
+        Assert.Equal(3 * (FrameHeader.Size + 32), wire.Length);
+        for (var frame = 0; frame < 3; frame++)
+        {
+            var offset = frame * (FrameHeader.Size + 32);
+            Assert.Equal(ProtocolConstants.ProtocolMagic, BinaryPrimitives.ReadUInt16LittleEndian(wire.AsSpan(offset)));
+            Assert.Equal(32, BinaryPrimitives.ReadInt32LittleEndian(wire.AsSpan(offset + 2)));
+            Assert.All(wire.Skip(offset + FrameHeader.Size).Take(32), value => Assert.Equal((byte)frame, value));
+        }
+        Assert.Equal(0, fixture.Transport.SendMemoryBudget.UsedBytes);
+        Assert.Equal(fixture.Pool.RentCalls, fixture.Pool.ReturnCalls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CoalescingWithoutSpareMemory_MustFallBackToIndividualWrites(bool failReturn)
+    {
+        const int frameCapacity = FrameHeader.Size + 32 + OversizedPool.Slack;
+        await using var fixture = await SendFixture.CreateAsync(3 * frameCapacity, failReturn: failReturn);
+        var first = fixture.Transport.SendAsync(new byte[32]);
+        await fixture.Stream.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var second = fixture.Transport.SendAsync(new byte[32]);
+        var third = fixture.Transport.SendAsync(new byte[32]);
+        fixture.Stream.Release();
+
+        Assert.All(await Task.WhenAll(first, second, third).WaitAsync(TimeSpan.FromSeconds(3)), Assert.True);
+        Assert.Equal(3, fixture.Stream.WriteCalls);
+        Assert.True(fixture.Transport.IsConnected);
+        Assert.Equal(0, fixture.Transport.SendMemoryBudget.UsedBytes);
+        Assert.Equal(fixture.Pool.RentCalls, fixture.Pool.ReturnCalls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CoalescedWrite_MustKeepAllOwnersUntilActualCompletion(bool failWrite)
+    {
+        await using var fixture = await SendFixture.CreateAsync(0, queueCapacity: 2);
+        fixture.Stream.HoldLaterWrites = true;
+        fixture.Stream.FailLaterWrites = failWrite;
+        using var cancellation = new CancellationTokenSource();
+        var first = fixture.Transport.SendAsync(new byte[32]);
+        await fixture.Stream.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var second = fixture.Transport.SendAsync(new byte[32], cancellation.Token);
+        var third = fixture.Transport.SendAsync(new byte[32]);
+        fixture.Stream.Release();
+        await fixture.Stream.SecondWriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.True(await first.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal(2 * (FrameHeader.Size + 32), fixture.Stream.PendingMemory.Length);
+        var held = fixture.Transport.SendMemoryBudget.UsedBytes;
+        if (!failWrite) cancellation.Cancel();
+        Assert.False(second.IsCompleted);
+        Assert.False(third.IsCompleted);
+        Assert.Equal(held, fixture.Transport.SendMemoryBudget.UsedBytes);
+        Assert.Equal(1, fixture.Pool.ReturnCalls);
+
+        fixture.Stream.ReleaseLater();
+        Assert.False(await second.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal(!failWrite, await third.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal(0, fixture.Transport.SendMemoryBudget.UsedBytes);
+        Assert.Equal(fixture.Pool.RentCalls, fixture.Pool.ReturnCalls);
+    }
+
+    [Fact]
+    public async Task CoalescedWrite_MustUseTheEarlierFrameDeadline()
+    {
+        await using var fixture = await SendFixture.CreateAsync(0);
+        fixture.Stream.HoldLaterWrites = true;
+        fixture.Stream.FailLaterWrites = true;
+        var first = fixture.Transport.SendAsync(new byte[32]);
+        await fixture.Stream.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var second = SendSerialized(fixture.Transport, writer => writer.Write(new byte[32]),
+            timeout: TimeSpan.FromSeconds(2));
+        var third = SendSerialized(fixture.Transport, writer => writer.Write(new byte[32]),
+            timeout: TimeSpan.FromMilliseconds(100));
+        fixture.Stream.Release();
+        await fixture.Stream.SecondWriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal(2 * (FrameHeader.Size + 32), fixture.Stream.PendingMemory.Length);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = fixture.Stream.WriteCancellation.Register(() => cancelled.TrySetResult());
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(1));
+        Assert.False(second.IsCompleted);
+        Assert.False(third.IsCompleted);
+        Assert.True(fixture.Transport.SendMemoryBudget.UsedBytes > 0);
+        fixture.Stream.ReleaseLater();
+        Assert.True(await first);
+        Assert.False(await second.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.False(await third.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal(0, fixture.Transport.SendMemoryBudget.UsedBytes);
+    }
+
+    [Fact]
+    public async Task Coalescing_MustSkipCancelledQueuedFrameWithoutClosingConnection()
+    {
+        await using var fixture = await SendFixture.CreateAsync(0);
+        fixture.Stream.CaptureWrites = true;
+        using var cancellation = new CancellationTokenSource();
+        var first = fixture.Transport.SendAsync(new byte[32]);
+        await fixture.Stream.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var cancelled = fixture.Transport.SendAsync(Enumerable.Repeat((byte)1, 32).ToArray(), cancellation.Token);
+        var third = fixture.Transport.SendAsync(Enumerable.Repeat((byte)2, 32).ToArray());
+        cancellation.Cancel();
+        Assert.False(await cancelled.WaitAsync(TimeSpan.FromSeconds(3)));
+        fixture.Stream.Release();
+        Assert.True(await first.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.True(await third.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.True(fixture.Transport.IsConnected);
+        Assert.Equal(2, fixture.Stream.WriteCalls);
+        var last = fixture.Stream.CompletedWrites.Last();
+        Assert.Equal(FrameHeader.Size + 32, last.Length);
+        Assert.All(last.Skip(FrameHeader.Size), value => Assert.Equal((byte)2, value));
+        Assert.Equal(0, fixture.Transport.SendMemoryBudget.UsedBytes);
     }
 
     [Fact]
@@ -457,7 +740,7 @@ public sealed class TcpMemoryAdmissionTests
         public OversizedPool Pool { get; } = pool;
 
         public static async Task<SendFixture> CreateAsync(long sendBudget, bool failWrite = false,
-            bool failReturn = false, int queueCapacity = 1024)
+            bool failReturn = false, int queueCapacity = 1024, TimeSpan? sendTimeout = null)
         {
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
@@ -470,7 +753,7 @@ public sealed class TcpMemoryAdmissionTests
                 await connect;
                 var stream = new ControlledWriteStream(socket, failWrite);
                 var pool = new OversizedPool { FailReturn = failReturn };
-                return new SendFixture(new SendTestTransport(socket, stream, pool, sendBudget, queueCapacity), stream, pool, peer);
+                return new SendFixture(new SendTestTransport(socket, stream, pool, sendBudget, queueCapacity, sendTimeout), stream, pool, peer);
             }
             catch
             {
@@ -483,6 +766,7 @@ public sealed class TcpMemoryAdmissionTests
         public ValueTask DisposeAsync()
         {
             Stream.Release();
+            Stream.ReleaseLater();
             Transport.Dispose();
             peer.Dispose();
             return ValueTask.CompletedTask;
@@ -492,8 +776,9 @@ public sealed class TcpMemoryAdmissionTests
     private sealed class SendTestTransport : TcpTransport
     {
         public SendTestTransport(Socket socket, NetworkStream stream, ArrayPool<byte> pool, long sendBudget,
-            int queueCapacity)
-            : base(new TcpTransportOptions { MaxBufferedSendBytes = sendBudget, SendQueueCapacity = queueCapacity }, NullLogger.Instance, pool)
+            int queueCapacity, TimeSpan? sendTimeout)
+            : base(new TcpTransportOptions { MaxBufferedSendBytes = sendBudget, SendQueueCapacity = queueCapacity,
+                SendTimeout = sendTimeout ?? TimeSpan.FromSeconds(10) }, NullLogger.Instance, pool)
         {
             _socket = socket;
             _stream = stream;
@@ -507,23 +792,35 @@ public sealed class TcpMemoryAdmissionTests
     private sealed class ControlledWriteStream(Socket socket, bool failWrite) : NetworkStream(socket, ownsSocket: false)
     {
         private readonly TaskCompletionSource<bool> _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<bool> _laterGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _writeCalls;
         public int WriteCalls => Volatile.Read(ref _writeCalls);
         public ReadOnlyMemory<byte> PendingMemory { get; private set; }
+        public CancellationToken WriteCancellation { get; private set; }
         public TaskCompletionSource<bool> WriteStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<bool> SecondWriteStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ConcurrentQueue<byte[]> CompletedWrites { get; } = new();
+        public bool CaptureWrites { get; set; }
+        public bool HoldLaterWrites { get; set; }
+        public bool FailLaterWrites { get; set; }
         public void Release() => _gate.TrySetResult(true);
+        public void ReleaseLater() => _laterGate.TrySetResult(true);
 
         public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
             => WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
         public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            Interlocked.Increment(ref _writeCalls);
+            var call = Interlocked.Increment(ref _writeCalls);
             PendingMemory = buffer;
+            WriteCancellation = cancellationToken;
             WriteStarted.TrySetResult(true);
+            if (call == 2) SecondWriteStarted.TrySetResult(true);
             // Actual I/O completion is controlled independently of cancellation.
             await _gate.Task;
-            if (failWrite) throw new IOException("Controlled write failure.");
+            if (HoldLaterWrites && call > 1) await _laterGate.Task;
+            if (failWrite || FailLaterWrites && call > 1) throw new IOException("Controlled write failure.");
+            if (CaptureWrites) CompletedWrites.Enqueue(buffer.ToArray());
         }
     }
 

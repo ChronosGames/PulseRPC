@@ -1,0 +1,1824 @@
+{
+  "schemaVersion": 1,
+  "id": "p1-opt40-20261105",
+  "protocol": "p1-original-v1",
+  "accepted": true,
+  "acceptedUtc": "2026-11-05T01:53:52.0983073+00:00",
+  "scope": "Historical same-machine P1 acceptance, not a fresh result or a production capacity promise. Original fixed/client/incremental controls must be supplied from the archive; these numbers are not substitute controls.",
+  "environment": {
+    "runtime": ".NET 10.0.14",
+    "os": "Microsoft Windows 10.0.19045",
+    "architecture": "X64",
+    "logicalProcessors": 16,
+    "serverGc": false,
+    "gcLatencyMode": "Interactive"
+  },
+  "source": {
+    "preCommitHead": "c2a157199648a8ec245fd79037489a3b614567f6",
+    "workingTreeWasDirty": true,
+    "hashEncoding": "UTF-8 without BOM, CRLF/CR normalized to LF",
+    "measuredChangedSources": [
+      {
+        "path": "docs/concepts/clustering-and-routing.md",
+        "sha256Utf8Lf": "2ADF997EFF2A2FAF88823939E9BA2C26D004CBD7087BFDCF17E470B641516FA7"
+      },
+      {
+        "path": "docs/concepts/transport-model.md",
+        "sha256Utf8Lf": "D628B485948BB5055ADDB91D3EBF4369F8B94E717688F2B804B7F9E543568FC1"
+      },
+      {
+        "path": "perf/BenchmarkApp/PulseRPC.Benchmark/Soak/ClusterRpcSoak.cs",
+        "sha256Utf8Lf": "5D8030081165929B6613576C596DDCC6ACA0DF3C3621BF2CFA1A9564A9BF20EA"
+      },
+      {
+        "path": "perf/BenchmarkApp/PulseRPC.Benchmark/Soak/SoakMetrics.cs",
+        "sha256Utf8Lf": "B6E82A8D0D54E842A69353B6DE3C793482FA4392A716AAAD188A02D881A66D08"
+      },
+      {
+        "path": "perf/BenchmarkApp/README.md",
+        "sha256Utf8Lf": "44098EF76D1092FDD9D255553099FAA682B94C5082E58864EEB4B146FBFEBD04"
+      },
+      {
+        "path": "src/PulseRPC.Server/Clustering/ClusterPulseRouter.cs",
+        "sha256Utf8Lf": "7AD1D2DC97BC030087FB31333BD4F3239B08ED3B4A3E05A806CAD3A49C07F493"
+      },
+      {
+        "path": "src/PulseRPC.Server/Clustering/NodeConsistentHashRing.cs",
+        "sha256Utf8Lf": "BC32BE3B1F99FF96D4E10ACC1D461959B7CB8EC3A31C1BFFB9AD899E38CF5700"
+      },
+      {
+        "path": "src/PulseRPC.Server/Clustering/TcpNodeTransportConnection.cs",
+        "sha256Utf8Lf": "B1FB55232732FFF4A7D397AE91F28E91B11AE0B3C931EE4D769DC221484A342F"
+      },
+      {
+        "path": "src/PulseRPC.Server/Processing/Engine/MessageWorkerShard.cs",
+        "sha256Utf8Lf": "7F4A913CB1429F5884A9CF62DB7C1B6081FB3CF6968FF0B6455E3B658C37E387"
+      },
+      {
+        "path": "src/PulseRPC.Server/Processing/Pipeline/ResponseProcessor.cs",
+        "sha256Utf8Lf": "EACEFC6EDE2380EB0EDD78AD6E5CEE81C715D637DAA329FAC0CCD5408E86453B"
+      },
+      {
+        "path": "src/PulseRPC.Server/Processing/Pipeline/ResponseQueue.cs",
+        "sha256Utf8Lf": "BC0B7AF4C080CA868EE541B3FB531C1D1450303095170FBB7AD884C6FC7DC424"
+      },
+      {
+        "path": "src/PulseRPC.Server/Services/Management/PulseServiceManager.cs",
+        "sha256Utf8Lf": "C4C2B1F06C930985E2BF39C06C958D9A32AF85A83B4AEBBCEE2F8F5E764A499F"
+      },
+      {
+        "path": "src/PulseRPC.Server/Services/ServiceRoutingTableRegistry.cs",
+        "sha256Utf8Lf": "783160595B1D62F3B7C5CE14CD00186C9C84C8921BF0384AD778D3406BDCF713"
+      },
+      {
+        "path": "src/PulseRPC.Server/Transport/KcpServerListener.cs",
+        "sha256Utf8Lf": "9D46276F12D1368F311B924DCB6943FFEFB8B504ED8A8CBBB346DD399D160C38"
+      },
+      {
+        "path": "src/PulseRPC.Shared/Diagnostics/RuntimeQueueMetrics.cs",
+        "sha256Utf8Lf": "B9434576C10C9C3887249C4402CFCFCEF1A5137A0ADEC44686BF81C17EDAFF72"
+      },
+      {
+        "path": "src/PulseRPC.Shared/Kcp/KcpCore.cs",
+        "sha256Utf8Lf": "5EABA8E3A0D9F6BB9E0ED6191931BAAC63857461CC680547EF2FE4C08C3F9056"
+      },
+      {
+        "path": "src/PulseRPC.Shared/Tcp/TcpTransport.cs",
+        "sha256Utf8Lf": "CD953BDBCA97532F15643C42F5EB9EA3FD28E2725AE945CE9210F648DB8975BB"
+      },
+      {
+        "path": "tests/PulseRPC.Client.Tests/TcpReceiveAdmissionTests.cs",
+        "sha256Utf8Lf": "892705387FFE609D6740320333B4261658EC4527DD824395930F3D8CD5A5E4FF"
+      },
+      {
+        "path": "tests/PulseRPC.Client.Tests/TcpSendBufferLifecycleTests.cs",
+        "sha256Utf8Lf": "050C5E4E4B6FB2609BE2FCD786BADD04873B2FE583220BDD53F6A5501EBE52D9"
+      },
+      {
+        "path": "tests/PulseRPC.Server.Tests/Clustering/ClusterSoakPhaseAttributionTests.cs",
+        "sha256Utf8Lf": "9F4BE33BF6E9F67037CEA845AC786B00481BDF913B61FDC54D6FF2F5DD32A8F3"
+      },
+      {
+        "path": "tests/PulseRPC.Server.Tests/Clustering/ManagedActorMigrationTests.cs",
+        "sha256Utf8Lf": "8EA96A757A03F29F01908253BC12918E31743A384CB5AB57B29495819514BEF6"
+      },
+      {
+        "path": "tests/PulseRPC.Server.Tests/Clustering/NodeConsistentHashRingTests.cs",
+        "sha256Utf8Lf": "158EAE46FA50FFF35EF2354E5A0D9A22E635F41886506E6C07323A22CCD3F96F"
+      },
+      {
+        "path": "tests/PulseRPC.Server.Tests/Clustering/NodeLinkSerializationAdmissionTests.cs",
+        "sha256Utf8Lf": "2ADE9B22B23D34E06ECE3C23C9E5D8924BFCD42A74D5DDE6EA208D7E52BFAEF0"
+      },
+      {
+        "path": "tests/PulseRPC.Server.Tests/Clustering/TcpNodeTransportConnectionTests.cs",
+        "sha256Utf8Lf": "FF99DA9F77A9DA15D778AA6F3ECCE6FF3A542214CC3462CCBA7C224A7184428F"
+      },
+      {
+        "path": "tests/PulseRPC.Server.Tests/Clustering/TcpNodeWriteCancellationTests.cs",
+        "sha256Utf8Lf": "694B0C8E19E9C7E2BBB43F426CDA99E8F177EAB031A8083D596FC52320967CE4"
+      },
+      {
+        "path": "tests/PulseRPC.Server.Tests/Extensions/LatencyHistogramTests.cs",
+        "sha256Utf8Lf": "3477ECEE93E718B16F3ACC7E668B1D6AB87D03F70BED604178F6DA028A851F2E"
+      },
+      {
+        "path": "tests/PulseRPC.Server.Tests/Processing/MessageDispatcherTests.cs",
+        "sha256Utf8Lf": "5E499751C8355D7BE3712FB881C63D761637E84A40181B6B4D5C6EC8348BA32C"
+      },
+      {
+        "path": "tests/PulseRPC.Server.Tests/Processing/MessageWorkerConcurrencyTests.cs",
+        "sha256Utf8Lf": "0BC7506B0CEE113BE1EBB8FEBDEDC6B89ACE0586CBF495AFC771A408566ED550"
+      },
+      {
+        "path": "tests/PulseRPC.Server.Tests/Processing/MessageWorkerShardAllocationTests.cs",
+        "sha256Utf8Lf": "FE455930130B0397723D07E1199FAEC8A8380C9BB89AE0D5D44E7828F1EEF35D"
+      },
+      {
+        "path": "tests/PulseRPC.Server.Tests/Processing/ResponseProcessorTests.cs",
+        "sha256Utf8Lf": "1BAF961C1BDA413B6A4295132AF94E6C795328019D1631CBC892E65F4C0725DC"
+      },
+      {
+        "path": "tests/PulseRPC.Server.Tests/Transport/KcpServerTransportTests.cs",
+        "sha256Utf8Lf": "18A1337060DAB702E0A99C62CB78E9C26F5A11ABAD479BA31E808F4F96AD19C3"
+      },
+      {
+        "path": "tests/PulseRPC.Server.Tests/Transport/TcpMemoryAdmissionTests.cs",
+        "sha256Utf8Lf": "99D6898C4B38A8CF7DBB68E6825D3E42487A5BF69AEA4C69BD3E25C476616818"
+      },
+      {
+        "path": "scripts/compare-rpc-soak.ps1",
+        "sha256Utf8Lf": "DC495140ABDE6BB3FF8B2D86C9026363CF7FE857E2AB2372FF22A6AEFC045325"
+      },
+      {
+        "path": "scripts/tests/compare-rpc-soak.tests.ps1",
+        "sha256Utf8Lf": "36A22C817C8AB2C3520CB3492DB7B62C0D860664E8BF73BDCD7E44495A201852"
+      },
+      {
+        "path": "tests/PulseRPC.Server.Tests/Clustering/ClusterRecoveryLeaseTests.cs",
+        "sha256Utf8Lf": "5F5CD51C7FCD57728C04B0D148708FF661E0A94A937834F8C99A19E4F612979B"
+      },
+      {
+        "path": "tests/PulseRPC.Server.Tests/Processing/ResponseQueueTests.cs",
+        "sha256Utf8Lf": "21618B0575AAA6D889DF606E4C1BF7897F47495E6AD061123164686F84274B35"
+      },
+      {
+        "path": "tests/PulseRPC.Server.Tests/Transport/KcpSendFlushTests.cs",
+        "sha256Utf8Lf": "652F0DEA48670BAE51AFCAAD47432FDB7974FCDFEC2FDC02652A4CFB24BD4D52"
+      }
+    ]
+  },
+  "verification": {
+    "build": "Release forced Rebuild; 0 warnings and errors",
+    "tests": [
+      {
+        "suite": "server",
+        "passed": 1159,
+        "total": 1159,
+        "failed": 0
+      },
+      {
+        "suite": "client",
+        "passed": 161,
+        "total": 161,
+        "failed": 0
+      },
+      {
+        "suite": "infrastructure",
+        "passed": 18,
+        "total": 18,
+        "failed": 0
+      }
+    ],
+    "totalTests": 1338.0,
+    "architectureSmokePassed": true,
+    "originalRuns": 25,
+    "inputFilesVerified": {
+      "sources": 37,
+      "assemblies": 145
+    }
+  },
+  "fixedGate": {
+    "medianChangePercent": 11.147796808533794,
+    "requiredPercent": 10,
+    "passed": true,
+    "allFiveP99Improved": true
+  },
+  "fixedPairs": [
+    {
+      "round": 1,
+      "before": 18512.172387071874,
+      "after": 20575.871749628146,
+      "throughputChangePercent": 11.147796808533794,
+      "p50ChangePercent": -4.242936963043387,
+      "p99ChangePercent": -17.71627922671627,
+      "cpuChangePercent": -17.791561463978432,
+      "allocationChangePercent": -6.666549295473212,
+      "failures": 0,
+      "mismatches": 0
+    },
+    {
+      "round": 2,
+      "before": 16520.44248477089,
+      "after": 17974.65634725573,
+      "throughputChangePercent": 8.802511578157702,
+      "p50ChangePercent": 0.0,
+      "p99ChangePercent": -14.072325060830515,
+      "cpuChangePercent": -22.74635824253226,
+      "allocationChangePercent": -6.6927330925336985,
+      "failures": 0,
+      "mismatches": 0
+    },
+    {
+      "round": 3,
+      "before": 16089.517040206689,
+      "after": 19720.405339247824,
+      "throughputChangePercent": 22.566794826518244,
+      "p50ChangePercent": -17.72297287566055,
+      "p99ChangePercent": -15.914079024990746,
+      "cpuChangePercent": -4.594011122140218,
+      "allocationChangePercent": -7.848186855646134,
+      "failures": 0,
+      "mismatches": 0
+    },
+    {
+      "round": 4,
+      "before": 18663.58701748792,
+      "after": 17634.83376365051,
+      "throughputChangePercent": -5.512087536406918,
+      "p50ChangePercent": 18.93528261487063,
+      "p99ChangePercent": -10.266999130340349,
+      "cpuChangePercent": -22.20002429905271,
+      "allocationChangePercent": -6.36161947101217,
+      "failures": 0,
+      "mismatches": 0
+    },
+    {
+      "round": 5,
+      "before": 16699.258068106326,
+      "after": 20412.743261487463,
+      "throughputChangePercent": 22.237426227177526,
+      "p50ChangePercent": -17.723946186264826,
+      "p99ChangePercent": -12.190304357133908,
+      "cpuChangePercent": -13.486338162447298,
+      "allocationChangePercent": -5.780454206668562,
+      "failures": 0,
+      "mismatches": 0
+    }
+  ],
+  "clientShortMedianThroughputChangePercent": 6.164003837553245,
+  "clientPairs": [
+    {
+      "round": 1,
+      "before": 58998.93179818623,
+      "after": 66782.15165118779,
+      "throughputChangePercent": 13.192136901096951,
+      "hasFailures": false,
+      "latency": [
+        {
+          "traffic": "kcp.loss",
+          "phase": "baseline",
+          "missingComparison": false,
+          "beforeCount": 1283,
+          "afterCount": 2603,
+          "beforeP50": 31.377744301930864,
+          "afterP50": 15.352181258631576,
+          "p50ChangePercent": -51.073024526855924,
+          "beforeP99": 45.34695901219085,
+          "afterP99": 21.246419263402142,
+          "p99ChangePercent": -53.14698112900942
+        },
+        {
+          "traffic": "kcp.loss",
+          "phase": "fault",
+          "missingComparison": false,
+          "beforeCount": 960,
+          "afterCount": 1461,
+          "beforeP50": 32.06484933048976,
+          "afterP50": 16.383,
+          "p50ChangePercent": -48.906667762128656,
+          "beforeP99": 107.85523101629825,
+          "afterP99": 81.38539357204785,
+          "p99ChangePercent": -24.54200616403157
+        },
+        {
+          "traffic": "kcp.loss",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 1264,
+          "afterCount": 2559,
+          "beforeP50": 31.377744301930864,
+          "afterP50": 15.688372150965431,
+          "p50ChangePercent": -50.0015934861193,
+          "beforeP99": 47.35468468302386,
+          "afterP99": 30.705362517263154,
+          "p99ChangePercent": -35.158764707664304
+        },
+        {
+          "traffic": "kcp.loss",
+          "phase": "transition",
+          "missingComparison": false,
+          "beforeCount": 4,
+          "afterCount": 2,
+          "beforeP50": 29.403513484850908,
+          "afterP50": 16.03192466524488,
+          "p50ChangePercent": -45.476159937468886,
+          "beforeP99": 32.06484933048976,
+          "afterP99": 16.383,
+          "p99ChangePercent": -48.906667762128656
+        },
+        {
+          "traffic": "kcp.loss.connect",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 1,
+          "afterCount": 1,
+          "beforeP50": 1.960171518870679,
+          "afterP50": 1.5782238852177313,
+          "p50ChangePercent": -19.48541900420023,
+          "beforeP99": 1.960171518870679,
+          "afterP99": 1.5782238852177313,
+          "p99ChangePercent": -19.48541900420023
+        },
+        {
+          "traffic": "kcp.normal",
+          "phase": "baseline",
+          "missingComparison": false,
+          "beforeCount": 10274,
+          "afterCount": 20771,
+          "beforeP50": 31.377744301930864,
+          "afterP50": 15.688372150965431,
+          "p50ChangePercent": -50.0015934861193,
+          "beforeP99": 39.820225491840006,
+          "afterP99": 18.257112390691102,
+          "p99ChangePercent": -54.15115769640138
+        },
+        {
+          "traffic": "kcp.normal",
+          "phase": "fault",
+          "missingComparison": false,
+          "beforeCount": 10322,
+          "afterCount": 20759,
+          "beforeP50": 31.377744301930864,
+          "afterP50": 15.688372150965431,
+          "p50ChangePercent": -50.0015934861193,
+          "beforeP99": 33.48452576709809,
+          "afterP99": 31.377744301930864,
+          "p99ChangePercent": -6.291806190778882
+        },
+        {
+          "traffic": "kcp.normal",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 10183,
+          "afterCount": 20681,
+          "beforeP50": 31.377744301930864,
+          "afterP50": 15.688372150965431,
+          "p50ChangePercent": -50.0015934861193,
+          "beforeP99": 47.35468468302386,
+          "afterP99": 30.705362517263154,
+          "p99ChangePercent": -35.158764707664304
+        },
+        {
+          "traffic": "kcp.normal",
+          "phase": "transition",
+          "missingComparison": false,
+          "beforeCount": 48,
+          "afterCount": 46,
+          "beforeP50": 32.06484933048976,
+          "afterP50": 16.383,
+          "p50ChangePercent": -48.906667762128656,
+          "beforeP99": 32.767,
+          "afterP99": 47.35468468302386,
+          "p99ChangePercent": 44.519439323172264
+        },
+        {
+          "traffic": "tcp.callback",
+          "phase": "baseline",
+          "missingComparison": false,
+          "beforeCount": 642,
+          "afterCount": 651,
+          "beforeP50": 0,
+          "afterP50": 0,
+          "p50ChangePercent": null,
+          "beforeP99": 0,
+          "afterP99": 0,
+          "p99ChangePercent": null
+        },
+        {
+          "traffic": "tcp.callback",
+          "phase": "fault",
+          "missingComparison": false,
+          "beforeCount": 77,
+          "afterCount": 77,
+          "beforeP50": 262.143,
+          "afterP50": 262.143,
+          "p50ChangePercent": 0.0,
+          "beforeP99": 267.88320613678474,
+          "afterP99": 267.88320613678474,
+          "p99ChangePercent": 0.0
+        },
+        {
+          "traffic": "tcp.callback",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 633,
+          "afterCount": 651,
+          "beforeP50": 0,
+          "afterP50": 0,
+          "p50ChangePercent": null,
+          "beforeP99": 0,
+          "afterP99": 0,
+          "p99ChangePercent": null
+        },
+        {
+          "traffic": "tcp.normal",
+          "phase": "baseline",
+          "missingComparison": false,
+          "beforeCount": 1122480,
+          "afterCount": 1288773,
+          "beforeP50": 0.21898327015967717,
+          "afterP50": 0.18398314329306198,
+          "p50ChangePercent": -15.983014063628676,
+          "beforeP99": 1.5112699734420474,
+          "afterP99": 1.4788651463444957,
+          "p99ChangePercent": -2.1442116674724176
+        },
+        {
+          "traffic": "tcp.normal",
+          "phase": "fault",
+          "missingComparison": false,
+          "beforeCount": 1181721,
+          "afterCount": 1314080,
+          "beforeP50": 0.20965670120370752,
+          "afterP50": 0.1800193359837562,
+          "p50ChangePercent": -14.136140199570802,
+          "beforeP99": 1.4471546878700494,
+          "afterP99": 1.3269637039626339,
+          "p99ChangePercent": -8.30533079254402
+        },
+        {
+          "traffic": "tcp.normal",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 1197581,
+          "afterCount": 1331369,
+          "beforeP50": 0.20965670120370752,
+          "afterP50": 0.1761404648913705,
+          "p50ChangePercent": -15.98624614424885,
+          "beforeP99": 1.416123719130964,
+          "afterP99": 1.3269637039626339,
+          "p99ChangePercent": -6.2960611395623705
+        },
+        {
+          "traffic": "tcp.normal",
+          "phase": "transition",
+          "missingComparison": false,
+          "beforeCount": 2682,
+          "afterCount": 4150,
+          "beforeP50": 0.20965670120370752,
+          "afterP50": 0.1800193359837562,
+          "p50ChangePercent": -14.136140199570802,
+          "beforeP99": 1.4788651463444957,
+          "afterP99": 1.5782238852177313,
+          "p99ChangePercent": 6.718580062477875
+        },
+        {
+          "traffic": "tcp.slowcallback",
+          "phase": "baseline",
+          "missingComparison": false,
+          "beforeCount": 641,
+          "afterCount": 651,
+          "beforeP50": 0.45844552320079546,
+          "afterP50": 0.5336681766028358,
+          "p50ChangePercent": 16.408198923363337,
+          "beforeP99": 15.352181258631576,
+          "afterP99": 2.3312391239817045,
+          "p99ChangePercent": -84.81493225810506
+        },
+        {
+          "traffic": "tcp.slowcallback",
+          "phase": "fault",
+          "missingComparison": false,
+          "beforeCount": 645,
+          "afterCount": 648,
+          "beforeP50": 0.4295389646099018,
+          "afterP50": 0.5222113401109078,
+          "p50ChangePercent": 21.574847251673447,
+          "beforeP99": 2.00311558315561,
+          "afterP99": 15.688372150965431,
+          "p99ChangePercent": 683.1985474473091
+        },
+        {
+          "traffic": "tcp.slowcallback",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 633,
+          "afterCount": 651,
+          "beforeP50": 0.43896654031935434,
+          "afterP50": 0.4486005530555647,
+          "p50ChangePercent": 2.1947032065818606,
+          "beforeP99": 16.383,
+          "afterP99": 15.352181258631576,
+          "p99ChangePercent": -6.292002327830204
+        },
+        {
+          "traffic": "tcp.slowcallback",
+          "phase": "transition",
+          "missingComparison": false,
+          "beforeCount": 2,
+          "afterCount": 2,
+          "beforeP50": 0.5453758851465337,
+          "afterP50": 0.7389325731722479,
+          "p50ChangePercent": 35.490510911333885,
+          "beforeP99": 0.5948271276941197,
+          "afterP99": 1.6481420999160363,
+          "p99ChangePercent": 177.0791753068073
+        },
+        {
+          "traffic": "tcp.slowcallback.connect",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 1,
+          "afterCount": 1,
+          "beforeP50": 1.7588661612774175,
+          "afterP50": 1.3269637039626339,
+          "p50ChangePercent": -24.55573180173666,
+          "beforeP99": 1.7588661612774175,
+          "afterP99": 1.3269637039626339,
+          "p99ChangePercent": -24.55573180173666
+        },
+        {
+          "traffic": "tcp.slowread",
+          "phase": "baseline",
+          "missingComparison": false,
+          "beforeCount": 184,
+          "afterCount": 185,
+          "beforeP50": 0.5222113401109078,
+          "afterP50": 0.5820597809954261,
+          "p50ChangePercent": 11.460578560359803,
+          "beforeP99": 2.0918453604436307,
+          "afterP99": 2.1376727064113434,
+          "p99ChangePercent": 2.1907616516162465
+        },
+        {
+          "traffic": "tcp.slowread",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 183,
+          "afterCount": 184,
+          "beforeP50": 0.569566012209097,
+          "afterP50": 0.5948271276941197,
+          "p50ChangePercent": 4.435151491404121,
+          "beforeP99": 15.688372150965431,
+          "afterP99": 15.688372150965431,
+          "p99ChangePercent": 0.0
+        },
+        {
+          "traffic": "tcp.slowread.connect",
+          "phase": "fault",
+          "missingComparison": false,
+          "beforeCount": 9,
+          "afterCount": 9,
+          "beforeP50": 2.6549274079252676,
+          "afterP50": 3.921343037741358,
+          "p50ChangePercent": 47.70057463852655,
+          "beforeP99": 5.08564959825299,
+          "afterP99": 6.595568399664145,
+          "p99ChangePercent": 29.689792272158087
+        },
+        {
+          "traffic": "tcp.slowread.connect",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 1,
+          "afterCount": 1,
+          "beforeP50": 4.00723116631122,
+          "afterP50": 3.921343037741358,
+          "p50ChangePercent": -2.1433285229942145,
+          "beforeP99": 4.00723116631122,
+          "afterP99": 3.921343037741358,
+          "p99ChangePercent": -2.1433285229942145
+        }
+      ]
+    },
+    {
+      "round": 2,
+      "before": 62574.829389956794,
+      "after": 62927.539496120095,
+      "throughputChangePercent": 0.563661314943853,
+      "hasFailures": false,
+      "latency": [
+        {
+          "traffic": "kcp.loss",
+          "phase": "baseline",
+          "missingComparison": false,
+          "beforeCount": 1294,
+          "afterCount": 2552,
+          "beforeP50": 31.377744301930864,
+          "afterP50": 15.688372150965431,
+          "p50ChangePercent": -50.0015934861193,
+          "beforeP99": 34.217763302581496,
+          "afterP99": 31.377744301930864,
+          "p99ChangePercent": -8.299838231788726
+        },
+        {
+          "traffic": "kcp.loss",
+          "phase": "fault",
+          "missingComparison": false,
+          "beforeCount": 932,
+          "afterCount": 1409,
+          "beforeP50": 32.06484933048976,
+          "afterP50": 16.383,
+          "p50ChangePercent": -48.906667762128656,
+          "beforeP99": 107.85523101629825,
+          "afterP99": 96.78427830029104,
+          "p99ChangePercent": -10.264641419510056
+        },
+        {
+          "traffic": "kcp.loss",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 1276,
+          "afterCount": 2543,
+          "beforeP50": 31.377744301930864,
+          "afterP50": 15.688372150965431,
+          "p50ChangePercent": -50.0015934861193,
+          "beforeP99": 46.33995001184158,
+          "afterP99": 30.705362517263154,
+          "p99ChangePercent": -33.73889589993776
+        },
+        {
+          "traffic": "kcp.loss",
+          "phase": "transition",
+          "missingComparison": true,
+          "beforeCount": 0,
+          "afterCount": 2,
+          "beforeP50": null,
+          "afterP50": 15.352181258631576,
+          "p50ChangePercent": null,
+          "beforeP99": null,
+          "afterP99": 15.352181258631576,
+          "p99ChangePercent": null
+        },
+        {
+          "traffic": "kcp.loss.connect",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 1,
+          "afterCount": 1,
+          "beforeP50": 1.6128043853904759,
+          "afterP50": 1.3560423225955751,
+          "p50ChangePercent": -15.920223501422093,
+          "beforeP99": 1.6128043853904759,
+          "afterP99": 1.3560423225955751,
+          "p99ChangePercent": -15.920223501422093
+        },
+        {
+          "traffic": "kcp.normal",
+          "phase": "baseline",
+          "missingComparison": false,
+          "beforeCount": 10366,
+          "afterCount": 20682,
+          "beforeP50": 31.377744301930864,
+          "afterP50": 15.688372150965431,
+          "p50ChangePercent": -50.0015934861193,
+          "beforeP99": 34.217763302581496,
+          "afterP99": 30.705362517263154,
+          "p99ChangePercent": -10.26484622696936
+        },
+        {
+          "traffic": "kcp.normal",
+          "phase": "fault",
+          "missingComparison": false,
+          "beforeCount": 10321,
+          "afterCount": 20570,
+          "beforeP50": 31.377744301930864,
+          "afterP50": 15.688372150965431,
+          "p50ChangePercent": -50.0015934861193,
+          "beforeP99": 38.13193617242366,
+          "afterP99": 30.047388487730668,
+          "p99ChangePercent": -21.201513734148104
+        },
+        {
+          "traffic": "kcp.normal",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 10266,
+          "afterCount": 20678,
+          "beforeP50": 31.377744301930864,
+          "afterP50": 15.688372150965431,
+          "p50ChangePercent": -50.0015934861193,
+          "beforeP99": 37.314825983707266,
+          "afterP99": 31.377744301930864,
+          "p99ChangePercent": -15.910784856316107
+        },
+        {
+          "traffic": "kcp.normal",
+          "phase": "transition",
+          "missingComparison": false,
+          "beforeCount": 26,
+          "afterCount": 29,
+          "beforeP50": 31.377744301930864,
+          "afterP50": 15.352181258631576,
+          "p50ChangePercent": -51.073024526855924,
+          "beforeP99": 32.767,
+          "afterP99": 15.688372150965431,
+          "p99ChangePercent": -52.12142658477911
+        },
+        {
+          "traffic": "tcp.callback",
+          "phase": "baseline",
+          "missingComparison": false,
+          "beforeCount": 643,
+          "afterCount": 650,
+          "beforeP50": 0,
+          "afterP50": 0,
+          "p50ChangePercent": null,
+          "beforeP99": 0,
+          "afterP99": 0,
+          "p99ChangePercent": null
+        },
+        {
+          "traffic": "tcp.callback",
+          "phase": "fault",
+          "missingComparison": false,
+          "beforeCount": 76,
+          "afterCount": 77,
+          "beforeP50": 256.52579464391806,
+          "afterP50": 262.143,
+          "p50ChangePercent": 2.189723401453292,
+          "beforeP99": 267.88320613678474,
+          "afterP99": 267.88320613678474,
+          "p99ChangePercent": 0.0
+        },
+        {
+          "traffic": "tcp.callback",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 640,
+          "afterCount": 648,
+          "beforeP50": 0,
+          "afterP50": 0,
+          "p50ChangePercent": null,
+          "beforeP99": 0,
+          "afterP99": 0,
+          "p99ChangePercent": null
+        },
+        {
+          "traffic": "tcp.callback",
+          "phase": "transition",
+          "missingComparison": false,
+          "beforeCount": 2,
+          "afterCount": 1,
+          "beforeP50": 0,
+          "afterP50": 0,
+          "p50ChangePercent": null,
+          "beforeP99": 267.88320613678474,
+          "afterP99": 0,
+          "p99ChangePercent": -100.0
+        },
+        {
+          "traffic": "tcp.normal",
+          "phase": "baseline",
+          "missingComparison": false,
+          "beforeCount": 1191579,
+          "afterCount": 1164471,
+          "beforeP50": 0.20072554817380947,
+          "afterP50": 0.20072554817380947,
+          "p50ChangePercent": 0.0,
+          "beforeP99": 1.544384373855665,
+          "afterP99": 1.5112699734420474,
+          "p99ChangePercent": -2.1441812656356585
+        },
+        {
+          "traffic": "tcp.normal",
+          "phase": "fault",
+          "missingComparison": false,
+          "beforeCount": 1261773,
+          "afterCount": 1252768,
+          "beforeP50": 0.19217304673195812,
+          "afterP50": 0.19217304673195812,
+          "p50ChangePercent": 0.0,
+          "beforeP99": 1.3857576800633782,
+          "afterP99": 1.3269637039626339,
+          "p99ChangePercent": -4.242731391397037
+        },
+        {
+          "traffic": "tcp.normal",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 1263558,
+          "afterCount": 1286726,
+          "beforeP50": 0.1880337466802559,
+          "afterP50": 0.19217304673195812,
+          "p50ChangePercent": 2.2013601945298333,
+          "beforeP99": 1.3857576800633782,
+          "afterP99": 1.2985081801643348,
+          "p99ChangePercent": -6.296158495405413
+        },
+        {
+          "traffic": "tcp.normal",
+          "phase": "transition",
+          "missingComparison": false,
+          "beforeCount": 2430,
+          "afterCount": 1322,
+          "beforeP50": 0.20514276248950455,
+          "afterP50": 0.20072554817380947,
+          "p50ChangePercent": -2.1532391696836406,
+          "beforeP99": 12.36207499084532,
+          "afterP99": 1.544384373855665,
+          "p99ChangePercent": -87.5070780997579
+        },
+        {
+          "traffic": "tcp.slowcallback",
+          "phase": "baseline",
+          "missingComparison": false,
+          "beforeCount": 643,
+          "afterCount": 650,
+          "beforeP50": 0.42031340240741505,
+          "afterP50": 0.46850607012079165,
+          "p50ChangePercent": 11.465888890847896,
+          "beforeP99": 9.12805619534555,
+          "afterP99": 16.03192466524488,
+          "p99ChangePercent": 75.63350095740704
+        },
+        {
+          "traffic": "tcp.slowcallback",
+          "phase": "fault",
+          "missingComparison": false,
+          "beforeCount": 644,
+          "afterCount": 649,
+          "beforeP50": 0.3770674933605118,
+          "afterP50": 0.4486005530555647,
+          "p50ChangePercent": 18.970890080588454,
+          "beforeP99": 2.2323598364984476,
+          "afterP99": 15.352181258631576,
+          "p99ChangePercent": 587.7108702471611
+        },
+        {
+          "traffic": "tcp.slowcallback",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 640,
+          "afterCount": 648,
+          "beforeP50": 0.4295389646099018,
+          "afterP50": 0.4486005530555647,
+          "p50ChangePercent": 4.437685522423829,
+          "beforeP99": 15.688372150965431,
+          "afterP99": 15.688372150965431,
+          "p99ChangePercent": 0.0
+        },
+        {
+          "traffic": "tcp.slowcallback",
+          "phase": "transition",
+          "missingComparison": false,
+          "beforeCount": 2,
+          "afterCount": 2,
+          "beforeP50": 1.0917517702930675,
+          "afterP50": 0.4892928797176697,
+          "p50ChangePercent": -55.18277203376323,
+          "beforeP99": 1.6481420999160363,
+          "afterP99": 0.5000288957889024,
+          "p99ChangePercent": -69.66105678543275
+        },
+        {
+          "traffic": "tcp.slowcallback.connect",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 1,
+          "afterCount": 1,
+          "beforeP50": 2.7725153601267563,
+          "afterP50": 1.1906542553882393,
+          "p50ChangePercent": -57.05508894515903,
+          "beforeP99": 2.7725153601267563,
+          "afterP99": 1.1906542553882393,
+          "p99ChangePercent": -57.05508894515903
+        },
+        {
+          "traffic": "tcp.slowread",
+          "phase": "baseline",
+          "missingComparison": false,
+          "beforeCount": 184,
+          "afterCount": 185,
+          "beforeP50": 0.5222113401109078,
+          "afterP50": 0.6775211612977876,
+          "p50ChangePercent": 29.7407982664442,
+          "beforeP99": 2.00311558315561,
+          "afterP99": 2.5980163603286694,
+          "p99ChangePercent": 29.698774358086833
+        },
+        {
+          "traffic": "tcp.slowread",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 182,
+          "afterCount": 184,
+          "beforeP50": 0.5000288957889024,
+          "afterP50": 0.62120664831,
+          "p50ChangePercent": 24.234149974455743,
+          "beforeP99": 15.352181258631576,
+          "afterP99": 16.383,
+          "p99ChangePercent": 6.714477402283525
+        },
+        {
+          "traffic": "tcp.slowread.connect",
+          "phase": "fault",
+          "missingComparison": false,
+          "beforeCount": 9,
+          "afterCount": 9,
+          "beforeP50": 2.7725153601267563,
+          "afterP50": 3.1574477704354624,
+          "p50ChangePercent": 13.883869350000921,
+          "beforeP99": 6.315895540870925,
+          "afterP99": 4.6634782479634085,
+          "p99ChangePercent": -26.162834426480362
+        },
+        {
+          "traffic": "tcp.slowread.connect",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 1,
+          "afterCount": 1,
+          "beforeP50": 2.2812640488363876,
+          "afterP50": 2.047,
+          "p50ChangePercent": -10.269045749258154,
+          "beforeP99": 2.2812640488363876,
+          "afterP99": 2.047,
+          "p99ChangePercent": -10.269045749258154
+        }
+      ]
+    },
+    {
+      "round": 3,
+      "before": 59306.73469712867,
+      "after": 62962.4040997872,
+      "throughputChangePercent": 6.164003837553245,
+      "hasFailures": false,
+      "latency": [
+        {
+          "traffic": "kcp.loss",
+          "phase": "baseline",
+          "missingComparison": false,
+          "beforeCount": 1274,
+          "afterCount": 2617,
+          "beforeP50": 31.377744301930864,
+          "afterP50": 15.688372150965431,
+          "p50ChangePercent": -50.0015934861193,
+          "beforeP99": 47.35468468302386,
+          "afterP99": 22.187122881014048,
+          "p99ChangePercent": -53.14693143977814
+        },
+        {
+          "traffic": "kcp.loss",
+          "phase": "fault",
+          "missingComparison": false,
+          "beforeCount": 935,
+          "afterCount": 1503,
+          "beforeP50": 32.06484933048976,
+          "afterP50": 16.383,
+          "p50ChangePercent": -48.906667762128656,
+          "beforeP99": 125.51397720772346,
+          "afterP99": 94.71036936604773,
+          "p99ChangePercent": -24.54197415057312
+        },
+        {
+          "traffic": "kcp.loss",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 1278,
+          "afterCount": 2506,
+          "beforeP50": 31.377744301930864,
+          "afterP50": 15.688372150965431,
+          "p50ChangePercent": -50.0015934861193,
+          "beforeP99": 47.35468468302386,
+          "afterP99": 30.705362517263154,
+          "p99ChangePercent": -35.158764707664304
+        },
+        {
+          "traffic": "kcp.loss",
+          "phase": "transition",
+          "missingComparison": false,
+          "beforeCount": 6,
+          "afterCount": 4,
+          "beforeP50": 31.377744301930864,
+          "afterP50": 15.688372150965431,
+          "p50ChangePercent": -50.0015934861193,
+          "beforeP99": 46.33995001184158,
+          "afterP99": 46.33995001184158,
+          "p99ChangePercent": 0.0
+        },
+        {
+          "traffic": "kcp.loss.connect",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 1,
+          "afterCount": 1,
+          "beforeP50": 1.544384373855665,
+          "afterP50": 3.2266087707809517,
+          "p50ChangePercent": 108.92524072394582,
+          "beforeP99": 1.544384373855665,
+          "afterP99": 3.2266087707809517,
+          "p99ChangePercent": 108.92524072394582
+        },
+        {
+          "traffic": "kcp.normal",
+          "phase": "baseline",
+          "missingComparison": false,
+          "beforeCount": 10234,
+          "afterCount": 20813,
+          "beforeP50": 31.377744301930864,
+          "afterP50": 15.688372150965431,
+          "p50ChangePercent": -50.0015934861193,
+          "beforeP99": 47.35468468302386,
+          "afterP99": 21.711677161529202,
+          "p99ChangePercent": -54.15094133376712
+        },
+        {
+          "traffic": "kcp.normal",
+          "phase": "fault",
+          "missingComparison": false,
+          "beforeCount": 10315,
+          "afterCount": 20431,
+          "beforeP50": 31.377744301930864,
+          "afterP50": 15.688372150965431,
+          "p50ChangePercent": -50.0015934861193,
+          "beforeP99": 46.33995001184158,
+          "afterP99": 30.705362517263154,
+          "p99ChangePercent": -33.73889589993776
+        },
+        {
+          "traffic": "kcp.normal",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 10262,
+          "afterCount": 20340,
+          "beforeP50": 31.377744301930864,
+          "afterP50": 15.688372150965431,
+          "p50ChangePercent": -50.0015934861193,
+          "beforeP99": 47.35468468302386,
+          "afterP99": 30.705362517263154,
+          "p99ChangePercent": -35.158764707664304
+        },
+        {
+          "traffic": "kcp.normal",
+          "phase": "transition",
+          "missingComparison": false,
+          "beforeCount": 49,
+          "afterCount": 48,
+          "beforeP50": 31.377744301930864,
+          "afterP50": 15.352181258631576,
+          "p50ChangePercent": -51.073024526855924,
+          "beforeP99": 46.33995001184158,
+          "afterP99": 16.741762883549047,
+          "p99ChangePercent": -63.8718581283085
+        },
+        {
+          "traffic": "tcp.callback",
+          "phase": "baseline",
+          "missingComparison": false,
+          "beforeCount": 644,
+          "afterCount": 655,
+          "beforeP50": 0,
+          "afterP50": 0,
+          "p50ChangePercent": null,
+          "beforeP99": 0,
+          "afterP99": 0,
+          "p99ChangePercent": null
+        },
+        {
+          "traffic": "tcp.callback",
+          "phase": "fault",
+          "missingComparison": false,
+          "beforeCount": 77,
+          "afterCount": 77,
+          "beforeP50": 262.143,
+          "afterP50": 262.143,
+          "p50ChangePercent": 0.0,
+          "beforeP99": 267.88320613678474,
+          "afterP99": 267.88320613678474,
+          "p99ChangePercent": 0.0
+        },
+        {
+          "traffic": "tcp.callback",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 636,
+          "afterCount": 639,
+          "beforeP50": 0,
+          "afterP50": 0,
+          "p50ChangePercent": null,
+          "beforeP99": 0,
+          "afterP99": 0,
+          "p99ChangePercent": null
+        },
+        {
+          "traffic": "tcp.callback",
+          "phase": "transition",
+          "missingComparison": false,
+          "beforeCount": 1,
+          "afterCount": 1,
+          "beforeP50": 0,
+          "afterP50": 0,
+          "p50ChangePercent": null,
+          "beforeP99": 0,
+          "afterP99": 0,
+          "p99ChangePercent": null
+        },
+        {
+          "traffic": "tcp.normal",
+          "phase": "baseline",
+          "missingComparison": false,
+          "beforeCount": 1109735,
+          "afterCount": 1212075,
+          "beforeP50": 0.2142694823049509,
+          "afterP50": 0.19640298565221642,
+          "p50ChangePercent": -8.33833006013739,
+          "beforeP99": 1.544384373855665,
+          "afterP99": 1.4788651463444957,
+          "p99ChangePercent": -4.2424171482385535
+        },
+        {
+          "traffic": "tcp.normal",
+          "phase": "fault",
+          "missingComparison": false,
+          "beforeCount": 1199941,
+          "afterCount": 1239165,
+          "beforeP50": 0.20965670120370752,
+          "afterP50": 0.19217304673195812,
+          "p50ChangePercent": -8.339182278157597,
+          "beforeP99": 1.416123719130964,
+          "afterP99": 1.3560423225955751,
+          "p99ChangePercent": -4.242665787157285
+        },
+        {
+          "traffic": "tcp.normal",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 1213052,
+          "afterCount": 1255759,
+          "beforeP50": 0.20965670120370752,
+          "afterP50": 0.19217304673195812,
+          "p50ChangePercent": -8.339182278157597,
+          "beforeP99": 1.3560423225955751,
+          "afterP99": 1.2985081801643348,
+          "p99ChangePercent": -4.242798434278605
+        },
+        {
+          "traffic": "tcp.normal",
+          "phase": "transition",
+          "missingComparison": false,
+          "beforeCount": 2013,
+          "afterCount": 2176,
+          "beforeP50": 0.20965670120370752,
+          "afterP50": 0.1880337466802559,
+          "p50ChangePercent": -10.313505077255902,
+          "beforeP99": 1.2985081801643348,
+          "afterP99": 1.3560423225955751,
+          "p99ChangePercent": 4.430787830998417
+        },
+        {
+          "traffic": "tcp.slowcallback",
+          "phase": "baseline",
+          "missingComparison": false,
+          "beforeCount": 644,
+          "afterCount": 655,
+          "beforeP50": 0.43896654031935434,
+          "afterP50": 0.511,
+          "p50ChangePercent": 16.409783676960956,
+          "beforeP99": 15.352181258631576,
+          "afterP99": 8.370381441774523,
+          "p99ChangePercent": -45.4775754613477
+        },
+        {
+          "traffic": "tcp.slowcallback",
+          "phase": "fault",
+          "missingComparison": false,
+          "beforeCount": 645,
+          "afterCount": 646,
+          "beforeP50": 0.42031340240741505,
+          "afterP50": 0.4787869143322368,
+          "p50ChangePercent": 13.911883749103637,
+          "beforeP99": 15.352181258631576,
+          "afterP99": 15.352181258631576,
+          "p99ChangePercent": 0.0
+        },
+        {
+          "traffic": "tcp.slowcallback",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 636,
+          "afterCount": 639,
+          "beforeP50": 0.40245109634761894,
+          "afterP50": 0.46850607012079165,
+          "p50ChangePercent": 16.413167804149165,
+          "beforeP99": 15.352181258631576,
+          "afterP99": 2.00311558315561,
+          "p99ChangePercent": -86.95224118703405
+        },
+        {
+          "traffic": "tcp.slowcallback",
+          "phase": "transition",
+          "missingComparison": false,
+          "beforeCount": 1,
+          "afterCount": 1,
+          "beforeP50": 0.4486005530555647,
+          "afterP50": 0.43896654031935434,
+          "p50ChangePercent": -2.1475704099314985,
+          "beforeP99": 0.4486005530555647,
+          "afterP99": 0.43896654031935434,
+          "p99ChangePercent": -2.1475704099314985
+        },
+        {
+          "traffic": "tcp.slowcallback.connect",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 1,
+          "afterCount": 1,
+          "beforeP50": 1.0917517702930675,
+          "afterP50": 2.5980163603286694,
+          "p50ChangePercent": 137.96768011021987,
+          "beforeP99": 1.0917517702930675,
+          "afterP99": 2.5980163603286694,
+          "p99ChangePercent": 137.96768011021987
+        },
+        {
+          "traffic": "tcp.slowread",
+          "phase": "baseline",
+          "missingComparison": false,
+          "beforeCount": 183,
+          "afterCount": 185,
+          "beforeP50": 0.569566012209097,
+          "afterP50": 0.6078740428813931,
+          "p50ChangePercent": 6.725828060511563,
+          "beforeP99": 4.095,
+          "afterP99": 3.2266087707809517,
+          "p99ChangePercent": -21.206135023664174
+        },
+        {
+          "traffic": "tcp.slowread",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 183,
+          "afterCount": 183,
+          "beforeP50": 0.5820597809954261,
+          "afterP50": 0.6078740428813931,
+          "p50ChangePercent": 4.434984640550166,
+          "beforeP99": 16.383,
+          "afterP99": 2.0918453604436307,
+          "p99ChangePercent": -87.23160983675987
+        },
+        {
+          "traffic": "tcp.slowread",
+          "phase": "transition",
+          "missingComparison": false,
+          "beforeCount": 7,
+          "afterCount": 1,
+          "beforeP50": 1004.1188176617876,
+          "afterP50": 0.4787869143322368,
+          "p50ChangePercent": -99.95231770325277,
+          "beforeP99": 1004.1188176617876,
+          "afterP99": 0.4787869143322368,
+          "p99ChangePercent": -99.95231770325277
+        },
+        {
+          "traffic": "tcp.slowread.connect",
+          "phase": "fault",
+          "missingComparison": false,
+          "beforeCount": 8,
+          "afterCount": 9,
+          "beforeP50": 2.5423247991264954,
+          "afterP50": 2.71308464519115,
+          "p50ChangePercent": 6.716680973388023,
+          "beforeP99": 6.7400144385186405,
+          "afterP99": 5.3108548158505355,
+          "p99ChangePercent": -21.20410328055935
+        },
+        {
+          "traffic": "tcp.slowread.connect",
+          "phase": "recovery",
+          "missingComparison": false,
+          "beforeCount": 1,
+          "afterCount": 1,
+          "beforeP50": 2.3823085107764785,
+          "afterP50": 3.6745641856063633,
+          "p50ChangePercent": 54.24384243200697,
+          "beforeP99": 2.3823085107764785,
+          "afterP99": 3.6745641856063633,
+          "p99ChangePercent": 54.24384243200697
+        }
+      ]
+    }
+  ],
+  "incrementalMedianThroughputChangePercent": 3.607867257938979,
+  "incrementalPairs": [
+    {
+      "round": 1,
+      "before": 16991.485841042333,
+      "after": 18538.158535741204,
+      "throughputChangePercent": 9.102633572885876,
+      "p50ChangePercent": -6.295872650137402,
+      "p99ChangePercent": -10.267052854545454,
+      "cpuChangePercent": -14.422761368963899,
+      "allocationChangePercent": -4.660806813447438,
+      "failures": 0,
+      "mismatches": 0
+    },
+    {
+      "round": 2,
+      "before": 18934.3641840507,
+      "after": 17804.683851092384,
+      "throughputChangePercent": -5.966296633873236,
+      "p50ChangePercent": 16.385094566811766,
+      "p99ChangePercent": -10.267052854545454,
+      "cpuChangePercent": -20.81300156348679,
+      "allocationChangePercent": -4.750774283755133,
+      "failures": 0,
+      "mismatches": 0
+    },
+    {
+      "round": 3,
+      "before": 17984.483849493383,
+      "after": 18633.340153808578,
+      "throughputChangePercent": 3.607867257938979,
+      "p50ChangePercent": 0.0,
+      "p99ChangePercent": -6.293089555032749,
+      "cpuChangePercent": -11.460953037527045,
+      "allocationChangePercent": -5.087445936704327,
+      "failures": 0,
+      "mismatches": 0
+    }
+  ],
+  "clientLong": {
+    "before": 65591.45329700038,
+    "after": 67386.46576299448,
+    "throughputChangePercent": 2.736656036368368,
+    "hasFailures": false,
+    "latency": [
+      {
+        "traffic": "kcp.loss",
+        "phase": "baseline",
+        "missingComparison": false,
+        "beforeCount": 12773,
+        "afterCount": 25076,
+        "beforeP50": 31.377744301930864,
+        "afterP50": 16.03192466524488,
+        "p50ChangePercent": -48.906701160611036,
+        "beforeP99": 46.33995001184158,
+        "afterP99": 30.047388487730668,
+        "p99ChangePercent": -35.158780965338885
+      },
+      {
+        "traffic": "kcp.loss",
+        "phase": "fault",
+        "missingComparison": false,
+        "beforeCount": 9403,
+        "afterCount": 14560,
+        "beforeP50": 32.06484933048976,
+        "afterP50": 16.741762883549047,
+        "p50ChangePercent": -47.787801180685186,
+        "beforeP99": 125.51397720772346,
+        "afterP99": 94.71036936604773,
+        "p99ChangePercent": -24.54197415057312
+      },
+      {
+        "traffic": "kcp.loss",
+        "phase": "recovery",
+        "missingComparison": false,
+        "beforeCount": 12644,
+        "afterCount": 24890,
+        "beforeP50": 32.06484933048976,
+        "afterP50": 16.03192466524488,
+        "p50ChangePercent": -50.00155933993279,
+        "beforeP99": 46.33995001184158,
+        "afterP99": 30.047388487730668,
+        "p99ChangePercent": -35.158780965338885
+      },
+      {
+        "traffic": "kcp.loss",
+        "phase": "transition",
+        "missingComparison": false,
+        "beforeCount": 40,
+        "afterCount": 43,
+        "beforeP50": 32.06484933048976,
+        "afterP50": 17.108381651290745,
+        "p50ChangePercent": -46.644434611383744,
+        "beforeP99": 79.64145098368002,
+        "afterP99": 62.756488603861726,
+        "p99ChangePercent": -21.201223949672045
+      },
+      {
+        "traffic": "kcp.loss.connect",
+        "phase": "recovery",
+        "missingComparison": false,
+        "beforeCount": 10,
+        "afterCount": 10,
+        "beforeP50": 1.544384373855665,
+        "afterP50": 1.4788651463444957,
+        "p50ChangePercent": -4.2424171482385535,
+        "beforeP99": 2.9587302926889913,
+        "afterP99": 16.03192466524488,
+        "p99ChangePercent": 441.8515065350732
+      },
+      {
+        "traffic": "kcp.normal",
+        "phase": "baseline",
+        "missingComparison": false,
+        "beforeCount": 102486,
+        "afterCount": 201266,
+        "beforeP50": 31.377744301930864,
+        "afterP50": 16.03192466524488,
+        "p50ChangePercent": -48.906701160611036,
+        "beforeP99": 46.33995001184158,
+        "afterP99": 18.656912991853634,
+        "p99ChangePercent": -59.73903082095233
+      },
+      {
+        "traffic": "kcp.normal",
+        "phase": "fault",
+        "missingComparison": false,
+        "beforeCount": 102257,
+        "afterCount": 200702,
+        "beforeP50": 32.06484933048976,
+        "afterP50": 16.03192466524488,
+        "p50ChangePercent": -50.00155933993279,
+        "beforeP99": 46.33995001184158,
+        "afterP99": 30.047388487730668,
+        "p99ChangePercent": -35.158780965338885
+      },
+      {
+        "traffic": "kcp.normal",
+        "phase": "recovery",
+        "missingComparison": false,
+        "beforeCount": 101940,
+        "afterCount": 201069,
+        "beforeP50": 32.06484933048976,
+        "afterP50": 16.03192466524488,
+        "p50ChangePercent": -50.00155933993279,
+        "beforeP99": 45.34695901219085,
+        "afterP99": 18.656912991853634,
+        "p99ChangePercent": -58.85741095265505
+      },
+      {
+        "traffic": "kcp.normal",
+        "phase": "transition",
+        "missingComparison": false,
+        "beforeCount": 474,
+        "afterCount": 496,
+        "beforeP50": 32.06484933048976,
+        "afterP50": 16.03192466524488,
+        "p50ChangePercent": -50.00155933993279,
+        "beforeP99": 47.35468468302386,
+        "afterP99": 32.06484933048976,
+        "p99ChangePercent": -32.28790447002036
+      },
+      {
+        "traffic": "tcp.callback",
+        "phase": "baseline",
+        "missingComparison": false,
+        "beforeCount": 6406,
+        "afterCount": 6322,
+        "beforeP50": 0,
+        "afterP50": 0,
+        "p50ChangePercent": null,
+        "beforeP99": 0,
+        "afterP99": 0,
+        "p99ChangePercent": null
+      },
+      {
+        "traffic": "tcp.callback",
+        "phase": "fault",
+        "missingComparison": false,
+        "beforeCount": 776,
+        "afterCount": 777,
+        "beforeP50": 256.52579464391806,
+        "afterP50": 256.52579464391806,
+        "p50ChangePercent": 0.0,
+        "beforeP99": 267.88320613678474,
+        "afterP99": 267.88320613678474,
+        "p99ChangePercent": 0.0
+      },
+      {
+        "traffic": "tcp.callback",
+        "phase": "recovery",
+        "missingComparison": false,
+        "beforeCount": 6455,
+        "afterCount": 6396,
+        "beforeP50": 0,
+        "afterP50": 0,
+        "p50ChangePercent": null,
+        "beforeP99": 0,
+        "afterP99": 0,
+        "p99ChangePercent": null
+      },
+      {
+        "traffic": "tcp.callback",
+        "phase": "transition",
+        "missingComparison": false,
+        "beforeCount": 42,
+        "afterCount": 8,
+        "beforeP50": 0,
+        "afterP50": 0,
+        "p50ChangePercent": null,
+        "beforeP99": 267.88320613678474,
+        "afterP99": 256.52579464391806,
+        "p99ChangePercent": -4.239687756711197
+      },
+      {
+        "traffic": "tcp.normal",
+        "phase": "baseline",
+        "missingComparison": false,
+        "beforeCount": 12928638,
+        "afterCount": 13210681,
+        "beforeP50": 0.19217304673195812,
+        "afterP50": 0.19217304673195812,
+        "p50ChangePercent": 0.0,
+        "beforeP99": 1.416123719130964,
+        "afterP99": 1.3857576800633782,
+        "p99ChangePercent": -2.1443069314749263
+      },
+      {
+        "traffic": "tcp.normal",
+        "phase": "fault",
+        "missingComparison": false,
+        "beforeCount": 12999872,
+        "afterCount": 13311001,
+        "beforeP50": 0.19217304673195812,
+        "afterP50": 0.19217304673195812,
+        "p50ChangePercent": 0.0,
+        "beforeP99": 1.3560423225955751,
+        "afterP99": 1.2985081801643348,
+        "p99ChangePercent": -4.242798434278605
+      },
+      {
+        "traffic": "tcp.normal",
+        "phase": "recovery",
+        "missingComparison": false,
+        "beforeCount": 13020228,
+        "afterCount": 13172891,
+        "beforeP50": 0.19217304673195812,
+        "afterP50": 0.19217304673195812,
+        "p50ChangePercent": 0.0,
+        "beforeP99": 1.3857576800633782,
+        "afterP99": 1.3857576800633782,
+        "p99ChangePercent": 0.0
+      },
+      {
+        "traffic": "tcp.normal",
+        "phase": "transition",
+        "missingComparison": false,
+        "beforeCount": 30929,
+        "afterCount": 35572,
+        "beforeP50": 0.1880337466802559,
+        "afterP50": 0.19217304673195812,
+        "p50ChangePercent": 2.2013601945298333,
+        "beforeP99": 1.3857576800633782,
+        "afterP99": 1.3857576800633782,
+        "p99ChangePercent": 0.0
+      },
+      {
+        "traffic": "tcp.slowcallback",
+        "phase": "baseline",
+        "missingComparison": false,
+        "beforeCount": 6404,
+        "afterCount": 6320,
+        "beforeP50": 0.40245109634761894,
+        "afterP50": 0.45844552320079546,
+        "p50ChangePercent": 13.913349314076928,
+        "beforeP99": 2.047,
+        "afterP99": 2.2323598364984476,
+        "p99ChangePercent": 9.05519474833647
+      },
+      {
+        "traffic": "tcp.slowcallback",
+        "phase": "fault",
+        "missingComparison": false,
+        "beforeCount": 6398,
+        "afterCount": 6307,
+        "beforeP50": 0.39380597130443284,
+        "afterP50": 0.45844552320079546,
+        "p50ChangePercent": 16.414060884412752,
+        "beforeP99": 2.71308464519115,
+        "afterP99": 3.36950721925932,
+        "p99ChangePercent": 24.194695702976187
+      },
+      {
+        "traffic": "tcp.slowcallback",
+        "phase": "recovery",
+        "missingComparison": false,
+        "beforeCount": 6340,
+        "afterCount": 6279,
+        "beforeP50": 0.4112855249790091,
+        "afterP50": 0.45844552320079546,
+        "p50ChangePercent": 11.46648626260145,
+        "beforeP99": 1.960171518870679,
+        "afterP99": 2.1376727064113434,
+        "p99ChangePercent": 9.055390603926794
+      },
+      {
+        "traffic": "tcp.slowcallback",
+        "phase": "transition",
+        "missingComparison": false,
+        "beforeCount": 14,
+        "afterCount": 15,
+        "beforeP50": 0.4295389646099018,
+        "afterP50": 0.5820597809954261,
+        "p50ChangePercent": 35.50802813058891,
+        "beforeP99": 2.2323598364984476,
+        "afterP99": 2.3312391239817045,
+        "p99ChangePercent": 4.429361515406649
+      },
+      {
+        "traffic": "tcp.slowcallback.connect",
+        "phase": "recovery",
+        "missingComparison": false,
+        "beforeCount": 10,
+        "afterCount": 10,
+        "beforeP50": 1.1401320244181938,
+        "afterP50": 1.1156799182492239,
+        "p50ChangePercent": -2.144673217248483,
+        "beforeP99": 2.3823085107764785,
+        "afterP99": 3.36950721925932,
+        "p99ChangePercent": 41.4387433036991
+      },
+      {
+        "traffic": "tcp.slowread",
+        "phase": "baseline",
+        "missingComparison": false,
+        "beforeCount": 1820,
+        "afterCount": 1805,
+        "beforeP50": 0.5453758851465337,
+        "afterP50": 0.62120664831,
+        "p50ChangePercent": 13.904311728614815,
+        "beforeP99": 2.1376727064113434,
+        "afterP99": 15.688372150965431,
+        "p99ChangePercent": 633.8996331811042
+      },
+      {
+        "traffic": "tcp.slowread",
+        "phase": "recovery",
+        "missingComparison": false,
+        "beforeCount": 1813,
+        "afterCount": 1797,
+        "beforeP50": 0.5336681766028358,
+        "afterP50": 0.6348311997816238,
+        "p50ChangePercent": 18.95616557516322,
+        "beforeP99": 2.047,
+        "afterP99": 3.08976874771133,
+        "p99ChangePercent": 50.94131644901465
+      },
+      {
+        "traffic": "tcp.slowread",
+        "phase": "transition",
+        "missingComparison": false,
+        "beforeCount": 1,
+        "afterCount": 6,
+        "beforeP50": 0.5000288957889024,
+        "afterP50": 844.3597551570107,
+        "p50ChangePercent": 168762.19221888224,
+        "beforeP99": 0.5000288957889024,
+        "afterP99": 862.8488481303859,
+        "p99ChangePercent": 172459.79712313577
+      },
+      {
+        "traffic": "tcp.slowread.connect",
+        "phase": "fault",
+        "missingComparison": false,
+        "beforeCount": 90,
+        "afterCount": 89,
+        "beforeP50": 2.5423247991264954,
+        "afterP50": 2.5980163603286694,
+        "p50ChangePercent": 2.1905761695479864,
+        "beforeP99": 4.869992343051146,
+        "afterP99": 6.595568399664145,
+        "p99ChangePercent": 35.43282894633655
+      },
+      {
+        "traffic": "tcp.slowread.connect",
+        "phase": "recovery",
+        "missingComparison": false,
+        "beforeCount": 10,
+        "afterCount": 10,
+        "beforeP50": 2.2323598364984476,
+        "afterP50": 2.5980163603286694,
+        "p50ChangePercent": 16.379820038501048,
+        "beforeP99": 3.595804424444517,
+        "afterP99": 3.7550485609663333,
+        "p99ChangePercent": 4.428609504990422
+      }
+    ]
+  },
+  "correctness": {
+    "unexpectedFailures": 0,
+    "dataMismatches": 0,
+    "invariantFailures": 0,
+    "soakCleanupReports": [
+      {
+        "run": "client-p1-600",
+        "unexpected": 0,
+        "mismatches": 0,
+        "invariants": 0,
+        "releasedQueueRegistrations": 0,
+        "releasedQueues": 0
+      },
+      {
+        "run": "client-p1-r1",
+        "unexpected": 0,
+        "mismatches": 0,
+        "invariants": 0,
+        "releasedQueueRegistrations": 0,
+        "releasedQueues": 0
+      },
+      {
+        "run": "client-p1-r2",
+        "unexpected": 0,
+        "mismatches": 0,
+        "invariants": 0,
+        "releasedQueueRegistrations": 0,
+        "releasedQueues": 0
+      },
+      {
+        "run": "client-p1-r3",
+        "unexpected": 0,
+        "mismatches": 0,
+        "invariants": 0,
+        "releasedQueueRegistrations": 0,
+        "releasedQueues": 0
+      },
+      {
+        "run": "client-pump-600",
+        "unexpected": 0,
+        "mismatches": 0,
+        "invariants": 0,
+        "releasedQueueRegistrations": 0,
+        "releasedQueues": 0
+      },
+      {
+        "run": "client-pump-r1",
+        "unexpected": 0,
+        "mismatches": 0,
+        "invariants": 0,
+        "releasedQueueRegistrations": 0,
+        "releasedQueues": 0
+      },
+      {
+        "run": "client-pump-r2",
+        "unexpected": 0,
+        "mismatches": 0,
+        "invariants": 0,
+        "releasedQueueRegistrations": 0,
+        "releasedQueues": 0
+      },
+      {
+        "run": "client-pump-r3",
+        "unexpected": 0,
+        "mismatches": 0,
+        "invariants": 0,
+        "releasedQueueRegistrations": 0,
+        "releasedQueues": 0
+      },
+      {
+        "run": "cluster-p1-600",
+        "unexpected": 0,
+        "mismatches": 0,
+        "invariants": 0,
+        "releasedQueueRegistrations": 0,
+        "releasedQueues": 0
+      }
+    ],
+    "clusterAccounting": {
+      "issued": 13873377,
+      "warmupOperations": 32,
+      "recordedOutcomes": 13873342,
+      "shutdownObserved": 3,
+      "accounted": 13873377,
+      "unaccounted": 0,
+      "valid": true,
+      "interpretation": "Recorded outcomes include recovery probes. Shutdown observations are separate; pending is not a completed terminal and fails the run. This equation accounts issued operations, not business-effect exactly-once semantics."
+    },
+    "expectedFencing": {
+      "leaseFencedCount": 33.0,
+      "recoveryProbeLeaseFencedCount": 2,
+      "classification": "Existing matched forwarding evidence plus fault overlap; raw examples and aggregates retained. This is not a claim of zero injected/expected failures.",
+      "noPolicyRelaxation": true
+    }
+  },
+  "negativeRoundsRetained": "Fixed r4 throughput -5.5121%, p50 +18.9353%; incremental r2 throughput -5.9663%, p50 +16.3851%; client r2 TCP normal recovery p50 +2.2014%. Fault-connection, handshake and transition distributions are also retained, including long KCP reconnect recovery p99 +441.85% with 10 samples per side. All 25 original runs completed; no pooled quantiles, added latency tolerance or discarded failed runs.",
+  "limitations": [
+    "Closed-loop fixed concurrency; not an open-loop queueing/capacity test.",
+    "In-process three-node topology and CAS lease store; not multi-process crash/Redis partition validation.",
+    "Quantiles stay per traffic and phase; no pooled p99 or added latency tolerance.",
+    "Short individual throughput/p50 regressions are retained; median and sustained comparisons support this acceptance."
+  ],
+  "rawEvidence": {
+    "cohort": "artifacts/soak/20261104-p1/opt40-retest1",
+    "frozen": "artifacts/soak/20261104-p1/opt40-clean",
+    "manifestSha256": "F5E48C0A269798D5A52DE2CB474F9EC0FC2F479B7E24DCF0E99A24F0946A2922",
+    "acceptanceSha256": "1C0DA88806C704AB7D71C4ABFCFDB3A5768483120A4FEC1768F8E0F7402BF423",
+    "auditSha256": "75D852FE1B563E8F43DA66B8C8A9F950786601DAE1F7539864A18D5F39ADA14F",
+    "storage": "External/local artifact archive; no DLLs or large traces committed."
+  },
+  "securityServicesTouched": false,
+  "sendPathsUnified": false,
+  "latencyScope": "The README TCP/KCP latency figures refer to normal traffic during baseline, fault and recovery. Client pairs here also retain every fault-connection, handshake and transition distribution, including missing comparisons and regressions."
+}

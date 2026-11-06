@@ -49,6 +49,27 @@ public sealed class LatencyHistogramTests
     }
 
     [Fact]
+    public void RuntimeQueueRegistration_ConcurrentObservationsCountEachSaturationTransitionOnce()
+    {
+        var depth = 0;
+        using var registration = RuntimeQueueMetrics.Register("queue-test", "concurrent", 2,
+            () => Volatile.Read(ref depth));
+        for (var transition = 1; transition <= 3; transition++)
+        {
+            Volatile.Write(ref depth, 2);
+            Parallel.For(0, 256, _ => registration.Observe());
+            registration.GetSnapshot().SaturationEvents.Should().Be(transition);
+
+            Volatile.Write(ref depth, 1);
+            Parallel.For(0, 256, _ => registration.Observe());
+            var snapshot = registration.GetSnapshot();
+            snapshot.Depth.Should().Be(1);
+            snapshot.HighWatermark.Should().Be(2);
+            snapshot.SaturationEvents.Should().Be(transition);
+        }
+    }
+
+    [Fact]
     public void OverflowBucket_MustNotClampReportedPercentileToTenMinutes()
     {
         var histogram = new LatencyHistogram();

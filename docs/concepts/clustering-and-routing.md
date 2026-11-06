@@ -56,6 +56,8 @@ claims 快照建立在“已认证节点可代表其入口认证结果”的集�
 
 `AtMostOnce` 发送和 `Ask` 遇到网络失败或确认丢失时直接报告失败，不自动换属主重投；缺少应答不能证明远端业务未执行。`ClusterTopologyOptions.CallTimeout` 默认 30 秒，限制一次路由调用的总等待，包含目录查询、节点调用、退避和租约交接。业务主动重试仍需处理重复效果。
 
+节点 RPC 的超时或调用方取消也会结束发送阶段的等待。已经开始写入的帧继续由连接级期限管理，并持有写入名额和缓冲直至实际 I/O 结束；单次 RPC 取消不会因此关闭共用连接。调用方结束等待后，远端仍可能收到并执行该请求。
+
 默认 `IActorLeaseStore` 仍是供单进程开发使用的 `InMemoryActorLeaseStore`，但多成员拓扑会在解析 `IActorDirectory` 时 fail closed，除非测试显式设置 `AllowInMemoryStoreForMultiNode=true`。生产多节点应调用 `AddRedisActorLeases(...)`；`RedisActorLeaseStore` 以单键 Lua 脚本原子完成 owner/lease compare-and-set、TTL、续租和 compare-and-delete。也可以提供等价的 Etcd/数据库实现。
 
 所有本地和远程候选都必须先取得共享租约；wire v2 携带 lease id，执行节点在反序列化和激活前核对当前 owner、lease id、TTL 与本节点身份，并在接纳远程调用后启动 owner 心跳。网络失败不会主动释放远端租约，接管方必须等待旧租约失效，避免把网络分区误当成节点退出。
