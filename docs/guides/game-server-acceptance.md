@@ -75,7 +75,7 @@ Redis 决定路由属主，PostgreSQL 独立签发单调递增的写入代次。
 
 验收各端 TCP 收发缓冲显式设为 64 KiB；框架节点默认仍为 8 KiB。调大缓冲增加每连接内存，需与载荷和并发一起核算。短时吞吐、P99 和 RSS 不能推出数据库饱和容量、生产 CCU 或长期无泄漏。
 
-微基准使用 schema 2：独立并发 worker、启动屏障、固定分配操作量、显式预热、每 worker 计数、原始样本、CPU/GC/锁争用指标。`scripts/benchmark-game-server.sh <baseline-ref> full` 将同一候选测量代码应用到基线运行时，五轮交替 AB/BA 比较；拒绝配置、CPU、运行时不一致或 worker 饥饿的数据。dotnet-trace 在另外的运行中采集，带探针的数据不参加吞吐比较。
+微基准比较器支持 schema 2 和 3。每组测量均记录独立并发 worker、启动屏障、固定分配操作量、显式预热、每 worker 计数、原始样本及 CPU、GC 和锁争用指标。`scripts/benchmark-game-server.sh <baseline-ref> full` 将同一候选测量代码应用到基线运行时，五轮交替 AB/BA 比较。比较器拒绝 schema、配置、CPU 或运行时不一致的数据，也拒绝存在 worker 饥饿的结果。实际测量 schema 记录在 `comparison.json`。dotnet-trace 在另外的运行中采集，带探针的数据不参加吞吐比较。
 
 第一阶段微基准中，同步完成的热路径可能让懒枚举 worker 被首个 worker 耗尽，不能作为可靠并发回归证据。纠正测量后第一次五轮比较中，热点吞吐约 +1.19%、生命周期吞吐约 -0.25%，先前 -12.87%/-11.40% 未复现；共享 runner 结果仍需专用硬件复核，不能据此承诺加速。
 
