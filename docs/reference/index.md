@@ -53,6 +53,7 @@
 
 ## 协议和传输事实
 
+- 发送完成、准入、取消、编码顺序与资源所有权的逐项测试映射见[发送契约与验证映射](send-contracts.md)。
 - TCP/KCP 实现位于 `PulseRPC.Shared`。
 - `TcpTransportOptions.MaxSendPacketSize/MaxReceivePacketSize` 分别限制发送/接收原文，未设置时沿用 `MaxPacketSize`；`ReceiveBufferSize` 为独立托管读取块，未设置时沿用 socket 的 `RecvBufferSize`。
 - TCP 和节点 TCP 的 `MaxBufferedSendBytes/MaxBufferedReceiveBytes` 是 owner 内共享的活跃暂存容量配额（默认 `0`）；`ReceiveBodyTimeout` 默认 30 秒，只限制完整合法帧头之后的包体读取。预算与公开数据所有权边界见[传输模型](../concepts/transport-model.md#tcp-与-kcp)。
