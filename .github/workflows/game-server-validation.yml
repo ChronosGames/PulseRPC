@@ -39,7 +39,7 @@ jobs:
           # Keep the pinned SDK separate from newer SDKs on the hosted runner.
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
         with:
-          dotnet-version: '10.0.401'
+          dotnet-version: '10.0.405'
       - name: Build and run correctness suites
         run: bash scripts/verify-game-server.sh
       - name: Verify test execution, including real Redis
@@ -84,7 +84,7 @@ jobs:
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
         with:
-          dotnet-version: '10.0.401'
+          dotnet-version: '10.0.405'
       - name: Build the game server persistence and cluster sample
         run: |
           dotnet build samples/GameServer/GameServer.Host/GameServer.Host.csproj -c Release --warnaserror
@@ -131,7 +131,7 @@ jobs:
         env:
           DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
         with:
-          dotnet-version: '10.0.401'
+          dotnet-version: '10.0.405'
       - name: Compare baseline and candidate on the same runner
         env:
           PULSERPC_CAPTURE_TRACE: '1'

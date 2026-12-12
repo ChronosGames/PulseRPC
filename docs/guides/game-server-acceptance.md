@@ -4,7 +4,7 @@
 
 ## 运行环境
 
-验收需要 Linux、.NET SDK 10.0.401、Python 3、OpenSSL、stunnel4，以及专用 Redis 7 和 PostgreSQL 17 容器。脚本会暂停数据库和节点进程，只能对隔离测试环境执行。开发者本机无需安装 SDK 10；PR 的 `Game server validation` workflow 负责远程构建、测试和上传原始结果。
+验收需要 Linux、.NET SDK 10.0.405、Python 3、OpenSSL、stunnel4，以及专用 Redis 7 和 PostgreSQL 17 容器。脚本会暂停数据库和节点进程，只能对隔离测试环境执行。开发者本机无需安装 SDK 10，PR 的 `Game server validation` workflow 负责远程构建、测试和上传原始结果。
 
 从仓库根目录执行：
 
@@ -102,7 +102,7 @@ PR 的 `Game server validation / acceptance-smoke` 使用托管 Ubuntu runner，
 手动运行 `Controlled game server capacity`：
 
 1. 将 workflow 合入 `main`，选择 `main`。其他分支会跳过自托管作业，PR 不会自动进入持久 runner。
-2. 填已有专用 Linux x64 runner 的标签。机器需提供 Python 3、Git、Docker Engine 和 Compose v2，并允许拉取官方 .NET SDK 10.0.401、Redis 7、PostgreSQL 17 镜像及构建时下载 NuGet/系统软件包。runner 服务账户的主目录需要有足够空间保存证据。无需在宿主安装 .NET 或 stunnel。
+2. 填已有专用 Linux x64 runner 的标签。机器需提供 Python 3、Git、Docker Engine 和 Compose v2，并允许拉取官方 .NET SDK 10.0.405、Redis 7、PostgreSQL 17 镜像及构建时下载 NuGet/系统软件包。runner 服务账户的主目录需要有足够空间保存证据。无需在宿主安装 .NET 或 stunnel。
 3. 默认 `mode=soak`、`profile=perf/game-server/acceptance-soak.json`，一次负载进程连续运行 86400 秒。默认规模和预算同 smoke，环境标识明确为单机隔离验收。需要不同负载或业务 SLO 时，先修改并审阅该配置，再运行。模板中的占位环境或缺失 SLO 不能通过严格验收。
 4. 需要调试时选择 `smoke`，填写 600–1800 秒。`soak` 忽略 `smoke_seconds`，使用配置中的 86400 秒。短测不会标为完成 24 小时。工作流不会自动注册 runner、购买机器、创建凭据或触发生产部署。
 

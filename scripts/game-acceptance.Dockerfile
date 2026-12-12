@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/dotnet/sdk:10.0.401
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405
 RUN apt-get update && apt-get install -y --no-install-recommends python3 openssl stunnel4 git \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /workspace
