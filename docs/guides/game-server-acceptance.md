@@ -102,9 +102,9 @@ PR 的 `Game server validation / acceptance-smoke` 使用托管 Ubuntu runner，
 手动运行 `Controlled game server capacity`：
 
 1. 将 workflow 合入 `main`，选择 `main`。其他分支会跳过自托管作业，PR 不会自动进入持久 runner。
-2. 填已有专用 Linux x64 runner 的标签。机器需提供 Python 3、Git、Docker Engine 和 Compose v2，并允许拉取官方 .NET SDK 10.0.401、Redis 7、PostgreSQL 17 镜像及构建时下载 NuGet/系统软件包。无需在宿主安装 .NET 或 stunnel。
+2. 填已有专用 Linux x64 runner 的标签。机器需提供 Python 3、Git、Docker Engine 和 Compose v2，并允许拉取官方 .NET SDK 10.0.401、Redis 7、PostgreSQL 17 镜像及构建时下载 NuGet/系统软件包。runner 服务账户的主目录需要有足够空间保存证据。无需在宿主安装 .NET 或 stunnel。
 3. 默认 `mode=soak`、`profile=perf/game-server/acceptance-soak.json`，一次负载进程连续运行 86400 秒。默认规模和预算同 smoke，环境标识明确为单机隔离验收。需要不同负载或业务 SLO 时，先修改并审阅该配置，再运行。模板中的占位环境或缺失 SLO 不能通过严格验收。
-4. 需要调试时选择 `smoke`，填写 600–1800 秒。短测不会标为完成 24 小时。工作流不会自动注册 runner、购买机器、创建凭据或触发生产部署。
+4. 需要调试时选择 `smoke`，填写 600–1800 秒。`soak` 忽略 `smoke_seconds`，使用配置中的 86400 秒。短测不会标为完成 24 小时。工作流不会自动注册 runner、购买机器、创建凭据或触发生产部署。
 
 宿主手动复现：
 
@@ -117,8 +117,10 @@ python3 scripts/run-game-acceptance.py --mode soak \
 
 两种模式复用同一生命周期。每次使用随机 Compose 项目名、独立内部网络与数据库；所有端口均不映射到宿主，管理接口及应用端口只在工作负载容器内监听 loopback。JWT 密钥和数据库密码临时随机生成，无需 `GAME_ACCEPTANCE_*` 仓库 secrets。证书/私钥不进入产物，工作负载容器不挂载 Docker socket。清理仅针对本次项目及其卷/本地镜像，不使用全局 prune，不停止其他服务。
 
-严格证据包含提交 SHA、解析后的配置/哈希、单次负载结果、定期 JSONL、三个节点 `/metrics`、初末健康状态、日志、`cluster-status.json` 和宿主 `orchestration.json`。无 SLO、缺指标、采集失败、节点退出、计数不一致、资产对账失败、中断、超时、清理失败均不能作为成功。指标用于完整性验证与人工分析；没有自动证明无内存泄漏或生产数据库容量。
+严格证据包含提交 SHA、原始与解析后的配置及哈希、单次负载结果、定期 JSONL、三个节点 `/metrics`、初末健康状态、日志、`cluster-status.json` 和宿主 `orchestration.json`。归档保留两份配置的原始字节，配置中只填写可归档的环境标识和负载参数。应用诊断日志和健康探针响应正文在导出时脱敏。缺少 SLO 或指标、指标采集或写入失败、Compose 日志采集失败、节点退出、计数不一致、资产对账失败、中断、超时或清理失败都会使验收失败。指标用于完整性验证与人工分析，无法单凭这些指标判定是否存在内存泄漏或得出生产数据库容量。
 
-工作流以 `always()` 上传成功和失败产物；缺产物上传报错。自托管作业最长 26 小时，测量阶段不拆分、不续跑拼接，执行前完成 checkout，不在长测后调用 GitHub API 或 Git 操作。`GITHUB_TOKEN` 最长 24 小时，artifact 上传使用独立的 Actions runtime token。若 runner 断电/失联、进程遭 SIGKILL 或 artifact 服务失败，无法保证远端上传或清理；证据仍保留在 runner 的 `$RUNNER_TEMP/pulserpc-acceptance-evidence/<项目名>`，只对 `orchestration.json` 记录的该项目手动清理，禁止全局删除。普通取消由信号处理和有界清理负责；GitHub 的强制终止仍可能留下资源。
+每次容量运行在运行目录下生成一份 `node-metrics.jsonl`，记录中的 `step` 和 `node_index` 标明阶段和节点。开环负载自身的采样仍保存在各阶段的 `samples.jsonl`。容量驱动在采样时更新每个节点的计数、身份及采样时间边界，运行时长增加不会增加内存中的采样记录。每个阶段的 `metrics-summary.json` 提供节点覆盖范围和最大采样间隔。PR 的 `acceptance-smoke` 在部署前运行一次 Python 验收测试，手动容量验收也会运行同一组测试。
 
-目前尚未实际执行新的十分钟集成链路或连续 24 小时长稳；以对应提交的 Actions 产物为准。全部报告保留 `capacity_certified: false`。单机进程/容器验收不能替代跨主机网络分区、Redis/PostgreSQL 高可用、生产硬件与业务 SLO 验证。
+工作流以 `always()` 上传成功和失败产物，缺产物时上传步骤报错。自托管作业最长 26 小时。测量在同一个进程中连续完成，执行前完成 checkout。上传产物使用 Actions runtime token。证据与 `ownership.json` 写入 runner 服务账户的 `$HOME/.local/state/pulserpc/game-server-acceptance/<项目名>`，该路径位于 [Actions 作业临时目录](https://docs.github.com/en/actions/reference/workflows-and-actions/variables#default-environment-variables) 之外。远端上传失败时，从作业摘要给出的路径取回已落盘的证据。runner 失联或进程被强制终止后，如果本次 Compose 项目仍在运行，从仓库根目录执行 `python3 scripts/cleanup-game-acceptance.py --output "<该次验收证据目录>"`。脚本使用该目录中的 `ownership.json`，只清理对应的项目资源。
+
+PR #35 的初始 [10 分钟集成短测](https://github.com/ChronosGames/PulseRPC/actions/runs/38672746159/job/116219476551) 已通过，连续 24 小时长稳尚未执行。验收结果以对应提交的 Actions 产物为准。全部报告保留 `capacity_certified: false`。跨主机网络分区、Redis/PostgreSQL 高可用、生产硬件与业务 SLO 需要独立验证。

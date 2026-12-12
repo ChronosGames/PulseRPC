@@ -29,31 +29,41 @@ def command(project, *args):
     return ['docker', 'compose', '--project-name', project, '--file', str(COMPOSE), *args]
 
 
+def remove_project(project, env):
+    result = subprocess.run(command(project, 'down', '--volumes', '--remove-orphans', '--rmi', 'local',
+                                    '--timeout', '90'), cwd=ROOT, env=env, timeout=150, check=False)
+    return result.returncode == 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profile', default='perf/game-server/acceptance-smoke.json')
     parser.add_argument('--mode', choices=['smoke', 'soak'], default='smoke')
-    parser.add_argument('--duration', type=int, default=600)
+    parser.add_argument('--duration', default='600', help='Smoke duration in seconds; ignored in soak mode')
     parser.add_argument('--output-root', type=Path, default=ROOT / 'artifacts/game-server/acceptance')
     options = parser.parse_args()
-    if not 600 <= options.duration <= 1800:
+    try:
+        duration = int(options.duration) if options.mode == 'smoke' else 86400
+    except ValueError:
+        parser.error('Smoke duration must be an integer')
+    if options.mode == 'smoke' and not 600 <= duration <= 1800:
         parser.error('Smoke duration must be 600–1800 seconds')
     profile = profile_path(options.profile)
     project = 'pulserpc-acceptance-' + uuid.uuid4().hex[:20]
     output = options.output_root.resolve() / project
     output.mkdir(parents=True, mode=0o755)
-    # Written before any Docker operation so the always() upload can retain failures.
-    if os.environ.get('GITHUB_OUTPUT'):
-        with open(os.environ['GITHUB_OUTPUT'], 'a') as stream:
-            stream.write(f'artifact_path={output}\n')
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     if not re.fullmatch(r'[a-f0-9]{40}', commit):
         raise ValueError('Invalid candidate commit')
     (output / 'ownership.json').write_text(json.dumps({'project': project, 'commit': commit}) + '\n')
+    # Publish a recoverable directory before any Docker operation.
+    if os.environ.get('GITHUB_OUTPUT'):
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as stream:
+            stream.write(f'artifact_path={output}\n')
     env = dict(os.environ, ACCEPTANCE_DB_PASSWORD=secrets.token_hex(24),
                ACCEPTANCE_JWT_KEY=base64.b64encode(secrets.token_bytes(48)).decode('ascii'), GAME_CANDIDATE_SHA=commit,
                ACCEPTANCE_OUTPUT=str(output), ACCEPTANCE_PROFILE=profile,
-               ACCEPTANCE_MODE=options.mode, ACCEPTANCE_DURATION=str(options.duration))
+               ACCEPTANCE_MODE=options.mode, ACCEPTANCE_DURATION=str(duration))
     summary = {'schema_version': 1, 'commit': commit, 'project': project,
                'mode': options.mode, 'started_utc': datetime.now(timezone.utc).isoformat(),
                'passed': False, 'cleanup_completed': False, 'capacity_certified': False}
@@ -69,7 +79,7 @@ def main():
         process = subprocess.Popen(command(project, 'up', '--build', '--abort-on-container-exit',
                                             '--exit-code-from', 'acceptance'), cwd=ROOT, env=env)
         # Build, bootstrap and result reconciliation allowance, separate from measured load duration.
-        timeout = (86400 if options.mode == 'soak' else options.duration) + 3600
+        timeout = duration + 3600
         summary['exit_code'] = process.wait(timeout=timeout)
         status_file = output / 'cluster-status.json'
         if status_file.is_file():
@@ -91,16 +101,14 @@ def main():
         try:
             with (output / 'compose.log').open('w') as log:
                 subprocess.run(command(project, 'logs', '--no-color', '--tail', '2000'), cwd=ROOT,
-                               env=env, stdout=log, stderr=subprocess.STDOUT, timeout=30, check=False)
-        except (OSError, subprocess.TimeoutExpired) as error:
+                               env=env, stdout=log, stderr=subprocess.STDOUT, timeout=30, check=True)
+        except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
             summary['logs_error_type'] = type(error).__name__
         try:
-            result = subprocess.run(command(project, 'down', '--volumes', '--remove-orphans', '--rmi', 'local',
-                                             '--timeout', '90'), cwd=ROOT, env=env, timeout=150, check=False)
-            summary['cleanup_completed'] = result.returncode == 0
+            summary['cleanup_completed'] = remove_project(project, env)
         except (OSError, subprocess.TimeoutExpired) as error:
             summary['cleanup_error_type'] = type(error).__name__
-        summary['passed'] = summary['passed'] and summary['cleanup_completed']
+        summary['passed'] = summary['passed'] and summary['cleanup_completed'] and 'logs_error_type' not in summary
         summary['finished_utc'] = datetime.now(timezone.utc).isoformat()
         (output / 'orchestration.json').write_text(json.dumps(summary, indent=2) + '\n')
         print(json.dumps(summary), flush=True)

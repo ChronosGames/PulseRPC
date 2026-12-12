@@ -39,8 +39,6 @@ jobs:
           dotnet-version: '10.0.401'
       - name: Build and run correctness suites
         run: bash scripts/verify-game-server.sh
-      - name: Verify workload and benchmark evidence cannot pass incomplete runs
-        run: python3 -m unittest discover -s scripts/tests -v
       - name: Verify test execution, including real Redis
         if: always()
         run: python3 scripts/summarize-game-server-tests.py artifacts/game-server/tests

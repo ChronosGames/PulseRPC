@@ -50,8 +50,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          evidence_root="$HOME/.local/state/pulserpc/game-server-acceptance"
+          install -d -m 700 "$evidence_root"
           python3 scripts/run-game-acceptance.py --mode "$GAME_MODE" --profile "$GAME_PROFILE" \
-            --duration "$GAME_SMOKE_SECONDS" --output-root "$RUNNER_TEMP/pulserpc-acceptance-evidence"
+            --duration="$GAME_SMOKE_SECONDS" --output-root "$evidence_root"
       # upload-artifact uses ACTIONS_RUNTIME_TOKEN, not the 24h GITHUB_TOKEN.
       # No GitHub API/git operations are performed after the long workload.
       - name: 取消或失败后重试本次隔离资源清理

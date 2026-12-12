@@ -5,7 +5,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('acceptance_owner', ROOT / 'scripts/run-game-acceptance.py')
@@ -19,7 +18,6 @@ def cleanup(output):
     project = marker['project']
     if output.name != project:
         raise ValueError('Ownership marker does not match output directory')
-    command = owner.command(project, 'down', '--volumes', '--remove-orphans', '--rmi', 'local', '--timeout', '90')
     # Compose parses all interpolations even for down. These are placeholders,
     # never used to start services, and no persisted credential is needed.
     env = dict(os.environ, ACCEPTANCE_DB_PASSWORD='cleanup-unused', ACCEPTANCE_JWT_KEY='cleanup-unused',
@@ -28,7 +26,7 @@ def cleanup(output):
                ACCEPTANCE_MODE='smoke', ACCEPTANCE_DURATION='600')
     passed = False
     try:
-        passed = subprocess.run(command, cwd=ROOT, env=env, timeout=150, check=False).returncode == 0
+        passed = owner.remove_project(project, env)
     finally:
         (output / 'cleanup-retry.json').write_text(json.dumps({'project': project, 'passed': passed}) + '\n')
     return 0 if passed else 1

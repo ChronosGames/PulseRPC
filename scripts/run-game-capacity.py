@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run bounded open-loop workloads; strict evidence is observational, not certification."""
 import argparse
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -12,6 +13,7 @@ import re
 import subprocess
 import threading
 import time
+from typing import Optional
 import urllib.parse
 import urllib.request
 import uuid
@@ -171,40 +173,28 @@ def parse_metrics(body):
     return dict(node=next(iter(identities)), values=values, series=series)
 
 
-def summarize_metrics(samples, expected_nodes, started, ended, max_gap=30):
-    nodes, failures, identities = [], [], []
-    for index in range(expected_nodes):
-        records = [s for s in samples if s.get("node_index") == index]
-        valid = [s for s in records if "values" in s and "node" in s]
-        names = sorted({s["node"] for s in valid})
-        times = sorted(s["monotonic"] for s in valid)
-        gaps = [b-a for a, b in zip(times, times[1:])]
-        covered = bool(times) and times[0] <= started and times[-1] >= ended and max(gaps, default=0) <= max_gap
-        passed = len(valid) == len(records) and len(valid) >= 2 and len(names) == 1 and covered
-        if not passed:
-            failures.append("node_metrics_incomplete_" + str(index))
-        identities.extend(names)
-        nodes.append(dict(node_index=index, identities=names, samples=len(records), successful_samples=len(valid),
-                          failed_samples=len(records)-len(valid), coverage_complete=covered, passed=passed,
-                          max_sample_gap_seconds=max(gaps, default=None)))
-    if len(set(identities)) != expected_nodes or len(identities) != expected_nodes:
-        failures.append("node_identity_count_mismatch")
-    if any(s.get("node_index") not in range(expected_nodes) for s in samples):
-        failures.append("unexpected_node_metrics")
-    return dict(passed=not failures, expected_node_count=expected_nodes, nodes=nodes, failures=failures)
+@dataclass
+class NodeMetrics:
+    samples: int = 0
+    successes: int = 0
+    identities: set[str] = field(default_factory=set)
+    first: Optional[float] = None
+    last: Optional[float] = None
+    max_gap: Optional[float] = None
 
 
 class MetricCollector:
     def __init__(self, endpoints, directory):
         self.endpoints = endpoints
         self.directory = directory
-        self.samples = []
+        self.nodes = {}
+        self.write_error_type = None
         self.stop = threading.Event()
         self.thread = None
 
     def capture(self):
         for index, endpoint in enumerate(self.endpoints):
-            sample = dict(time=time.time(), node_index=index)
+            sample = dict(time=time.time(), node_index=index, step=self.directory.name)
             try:
                 with urllib.request.urlopen(endpoint.rstrip("/") + "/metrics", timeout=3) as response:
                     body = response.read(1_000_001)
@@ -214,13 +204,56 @@ class MetricCollector:
             except Exception as error:
                 sample["error_type"] = type(error).__name__
             sample["monotonic"] = time.monotonic()
-            self.samples.append(sample)
-            with (self.directory / "node-metrics.jsonl").open("a") as stream:
-                stream.write(json.dumps(sample, allow_nan=False) + "\n")
-            with (self.directory.parent / "node-metrics.jsonl").open("a") as stream:
-                stream.write(json.dumps(dict(sample, step=self.directory.name), allow_nan=False) + "\n")
-            with (self.directory / ("node-" + str(index) + "-metrics.jsonl")).open("a") as stream:
-                stream.write(json.dumps(sample, allow_nan=False) + "\n")
+            try:
+                with (self.directory.parent / "node-metrics.jsonl").open("a") as stream:
+                    stream.write(json.dumps(sample, allow_nan=False) + "\n")
+            except OSError as error:
+                self.write_error_type = type(error).__name__
+                continue
+            self.record_sample(sample)
+
+    def record_sample(self, sample):
+        index = sample["node_index"]
+        if index not in self.nodes:
+            self.nodes[index] = NodeMetrics()
+        node = self.nodes[index]
+        node.samples += 1
+        if "values" not in sample or "node" not in sample:
+            return
+        node.successes += 1
+        # Two identities prove the endpoint changed nodes. The JSONL retains all labels.
+        if len(node.identities) < 2:
+            node.identities.add(sample["node"])
+        timestamp = sample["monotonic"]
+        if node.last is None:
+            node.first = timestamp
+        else:
+            node.max_gap = max(node.max_gap or 0, timestamp - node.last)
+        node.last = timestamp
+
+    def summarize(self, expected_nodes, started, ended, max_gap=30):
+        nodes, failures, identities = [], [], []
+        for index in range(expected_nodes):
+            node = self.nodes.get(index, NodeMetrics())
+            names = sorted(node.identities)
+            covered = (node.first is not None and node.first <= started and node.last >= ended
+                       and (node.max_gap or 0) <= max_gap)
+            passed = node.successes == node.samples and node.successes >= 2 and len(names) == 1 and covered
+            if not passed:
+                failures.append("node_metrics_incomplete_" + str(index))
+            identities.extend(names)
+            nodes.append(dict(node_index=index, identities=names, samples=node.samples, successful_samples=node.successes,
+                              failed_samples=node.samples - node.successes, coverage_complete=covered, passed=passed,
+                              max_sample_gap_seconds=node.max_gap))
+        if len(set(identities)) != expected_nodes or len(identities) != expected_nodes:
+            failures.append("node_identity_count_mismatch")
+        if any(index not in range(expected_nodes) for index in self.nodes):
+            failures.append("unexpected_node_metrics")
+        summary = dict(expected_node_count=expected_nodes, nodes=nodes, failures=failures)
+        if self.write_error_type is not None:
+            failures.append("node_metrics_write_failed")
+            summary["write_error_type"] = self.write_error_type
+        return dict(summary, passed=not failures)
 
     def start(self):
         self.capture()
@@ -348,7 +381,7 @@ def main():
                 if options.require_evidence and ended - started < resolved["durationSeconds"]:
                     assessment["failures"].append("observed_duration_incomplete")
                     assessment.update(execution_passed=False, slo_passed=False)
-                metrics = summarize_metrics(monitor.samples, options.expected_node_count, started, ended)
+                metrics = monitor.summarize(options.expected_node_count, started, ended)
                 (directory / "metrics-summary.json").write_text(json.dumps(metrics, indent=2) + "\n")
                 if options.require_evidence and not metrics["passed"]:
                     assessment["failures"].extend(metrics["failures"])

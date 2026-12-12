@@ -38,36 +38,69 @@ class OrchestrationTests(unittest.TestCase):
         self.assertNotIn('pull_request:', workflow)
         self.assertNotIn('secrets.', workflow)
         self.assertIn('if-no-files-found: error', workflow)
+        self.assertIn('$HOME/.local/state/pulserpc/game-server-acceptance', workflow)
+        self.assertNotIn('$RUNNER_TEMP', workflow)
 
     def test_log_collection_failure_still_attempts_cleanup(self):
         import json
         import subprocess
         import tempfile
         from unittest import mock
-        calls = []
-        def run(command, **kwargs):
-            calls.append(command)
-            if 'logs' in command:
-                raise subprocess.TimeoutExpired(command, 30)
-            return mock.Mock(returncode=0)
-        process = mock.Mock()
-        process.wait.return_value = 1
-        process.poll.return_value = 1
+        for error in (subprocess.TimeoutExpired('logs', 30), subprocess.CalledProcessError(1, 'logs')):
+            with self.subTest(error=type(error).__name__), tempfile.TemporaryDirectory() as root:
+                def run(command, **kwargs):
+                    if 'logs' in command:
+                        if isinstance(error, subprocess.TimeoutExpired) or kwargs['check']:
+                            raise error
+                        return subprocess.CompletedProcess(command, error.returncode)
+                    return subprocess.CompletedProcess(command, 0)
+
+                def start(command, **kwargs):
+                    output = Path(kwargs['env']['ACCEPTANCE_OUTPUT'])
+                    self.assertTrue((output / 'ownership.json').is_file())
+                    (output / 'cluster-status.json').write_text('{"passed": true}')
+                    return mock.Mock(**{'wait.return_value': 0, 'poll.return_value': 0})
+
+                with mock.patch('sys.argv', ['run', '--output-root', root]), \
+                     mock.patch.object(module.subprocess, 'check_output', return_value='a' * 40), \
+                     mock.patch.object(module.subprocess, 'Popen', side_effect=start) as up, \
+                     mock.patch.object(module.subprocess, 'run', side_effect=run) as commands, \
+                     mock.patch.dict(module.os.environ, {}, clear=True):
+                    self.assertEqual(module.main(), 1)
+                    import base64
+                    key = up.call_args.kwargs['env']['ACCEPTANCE_JWT_KEY']
+                    self.assertEqual(len(base64.b64decode(key, validate=True)), 48)
+                result = json.loads(next(Path(root).glob('*/orchestration.json')).read_text())
+                self.assertTrue(result['cleanup_completed'])
+                self.assertFalse(result['passed'])
+                self.assertEqual(type(error).__name__, result['logs_error_type'])
+                self.assertTrue(any('down' in call.args[0] for call in commands.call_args_list))
+
+    def test_soak_ignores_smoke_duration_input(self):
+        import tempfile
+        from unittest import mock
         with tempfile.TemporaryDirectory() as root:
-            with mock.patch('sys.argv', ['run', '--output-root', root]), \
+            args = ['run', '--mode', 'soak', '--duration', 'unused', '--output-root', root,
+                    '--profile', 'perf/game-server/acceptance-soak.json']
+            process = mock.Mock(**{'wait.return_value': 1, 'poll.return_value': 1})
+            with mock.patch('sys.argv', args), \
                  mock.patch.object(module.subprocess, 'check_output', return_value='a' * 40), \
-                 mock.patch.object(module.subprocess, 'Popen', return_value=process) as start, \
-                 mock.patch.object(module.subprocess, 'run', side_effect=run), \
+                 mock.patch.object(module.subprocess, 'Popen', return_value=process) as up, \
+                 mock.patch.object(module.subprocess, 'run', return_value=mock.Mock(returncode=0)), \
                  mock.patch.dict(module.os.environ, {}, clear=True):
                 self.assertEqual(module.main(), 1)
-                import base64
-                key = start.call_args.kwargs['env']['ACCEPTANCE_JWT_KEY']
-                self.assertEqual(len(base64.b64decode(key, validate=True)), 48)
-            result = json.loads(next(Path(root).glob('*/orchestration.json')).read_text())
-            self.assertTrue(result['cleanup_completed'])
-            self.assertFalse(result['passed'])
-            self.assertEqual(result['logs_error_type'], 'TimeoutExpired')
-        self.assertTrue(any('down' in command for command in calls))
+            self.assertEqual('86400', up.call_args.kwargs['env']['ACCEPTANCE_DURATION'])
+            process.wait.assert_called_once_with(timeout=90000)
+
+    def test_smoke_rejects_invalid_duration_before_using_docker(self):
+        from unittest import mock
+        for duration in ('599', '1801', 'unused'):
+            with self.subTest(duration=duration), mock.patch('sys.argv', ['run', f'--duration={duration}']), \
+                 mock.patch('sys.stderr'), mock.patch.object(module.subprocess, 'run') as command, \
+                 self.assertRaises(SystemExit) as error:
+                module.main()
+            self.assertEqual(2, error.exception.code)
+            command.assert_not_called()
 
     def test_independent_cleanup_rejects_wrong_ownership_and_uses_no_secret(self):
         import json
@@ -84,7 +117,7 @@ class OrchestrationTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cleanup.cleanup(directory)
             marker.write_text(json.dumps(dict(project=directory.name, commit='b' * 40)))
-            with mock.patch.object(cleanup.subprocess, 'run', return_value=mock.Mock(returncode=0)) as run:
+            with mock.patch.object(cleanup.owner.subprocess, 'run', return_value=mock.Mock(returncode=0)) as run:
                 self.assertEqual(cleanup.cleanup(directory), 0)
                 args, kwargs = run.call_args
                 self.assertIn('down', args[0])

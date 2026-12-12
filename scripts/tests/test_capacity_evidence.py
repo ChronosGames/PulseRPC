@@ -125,9 +125,15 @@ class AssessmentTests(unittest.TestCase):
 
 class MetricsTests(unittest.TestCase):
     def test_complete_three_node_evidence(self):
-        summary = capacity.summarize_metrics(samples(), 3, 1, 19)
+        collector = capacity.MetricCollector([], Path("unused"))
+        for sample in samples():
+            collector.record_sample(sample)
+        summary = collector.summarize(3, 1, 19)
         self.assertTrue(summary["passed"])
         self.assertEqual(3, len(summary["nodes"]))
+        for node in summary["nodes"]:
+            self.assertEqual(3, node["successful_samples"])
+            self.assertEqual(10, node["max_sample_gap_seconds"])
 
     def test_missing_failed_duplicate_or_interrupted_samples(self):
         values = samples()
@@ -140,8 +146,24 @@ class MetricsTests(unittest.TestCase):
         for sample in gap:
             if sample["monotonic"] == 20:
                 sample["monotonic"] = 100
-        for value in ([], values[:6], broken, duplicate, gap, values[1:]):
-            self.assertFalse(capacity.summarize_metrics(value, 3, 1, 19)["passed"])
+        changed = copy.deepcopy(values)
+        changed[1]["node"] = "replacement-node"
+        unexpected = values + [dict(values[0], node_index=3)]
+        for value in ([], values[:6], broken, duplicate, gap, changed, unexpected, values[1:]):
+            collector = capacity.MetricCollector([], Path("unused"))
+            for sample in value:
+                collector.record_sample(sample)
+            self.assertFalse(collector.summarize(3, 1, 19)["passed"])
+
+    def test_identity_changes_keep_bounded_statistics(self):
+        collector = capacity.MetricCollector([], Path("unused"))
+        for index in range(1000):
+            collector.record_sample(dict(node_index=0, monotonic=index, node=f"node-{index}", values={}))
+        summary = collector.summarize(1, 0, 999)
+        self.assertFalse(summary["passed"])
+        node, = summary["nodes"]
+        self.assertEqual(1000, node["successful_samples"])
+        self.assertEqual(["node-0", "node-1"], node["identities"])
 
     def test_empty_malformed_missing_and_nonfinite_metrics(self):
         for value in ("", "<html>error</html>", metrics().replace("game_storage_up", "game_unknown"),
@@ -170,15 +192,39 @@ class MetricsTests(unittest.TestCase):
 
     def test_failed_samples_do_not_log_endpoint_or_error_content(self):
         with tempfile.TemporaryDirectory() as directory:
-            step = Path(directory) / "step"
-            step.mkdir()
-            collector = capacity.MetricCollector(["http://private.example"], step)
-            with mock.patch.object(capacity.urllib.request, "urlopen", side_effect=RuntimeError("SECRET")):
-                collector.capture()
-            output = (step / "node-metrics.jsonl").read_text()
+            root = Path(directory)
+            for name in ("step-0", "step-1"):
+                step = root / name
+                step.mkdir()
+                collector = capacity.MetricCollector(["http://private.example"], step)
+                with mock.patch.object(capacity.urllib.request, "urlopen", side_effect=RuntimeError("SECRET")):
+                    collector.capture()
+                self.assertEqual(1, collector.summarize(1, 0, 1)["nodes"][0]["failed_samples"])
+            path, = root.rglob("*.jsonl")
+            self.assertEqual(root / "node-metrics.jsonl", path)
+            output = path.read_text()
             self.assertNotIn("SECRET", output)
             self.assertNotIn("private.example", output)
-            self.assertEqual("RuntimeError", json.loads(output)["error_type"])
+            records = [json.loads(line) for line in output.splitlines()]
+            self.assertEqual(["step-0", "step-1"], [record["step"] for record in records])
+            self.assertTrue(all(record["error_type"] == "RuntimeError" and record["node_index"] == 0
+                                for record in records))
+
+    def test_sample_is_counted_only_after_its_write_succeeds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            step = Path(directory) / "step"
+            step.mkdir()
+            collector = capacity.MetricCollector(["http://node"], step)
+            response = mock.MagicMock(status=200)
+            response.__enter__.return_value = response
+            response.read.return_value = metrics().encode()
+            with mock.patch.object(capacity.urllib.request, "urlopen", return_value=response), \
+                 mock.patch.object(Path, "open", side_effect=OSError("write failed")):
+                collector.capture()
+            summary = collector.summarize(1, 0, 1)
+            self.assertEqual(0, summary["nodes"][0]["samples"])
+            self.assertIn("node_metrics_write_failed", summary["failures"])
+            self.assertEqual("OSError", summary["write_error_type"])
 
 
 class DriverTests(unittest.TestCase):
@@ -189,8 +235,8 @@ class DriverTests(unittest.TestCase):
             self.assertEqual({}, capacity.read_report(path))
 
     def test_strict_driver_requires_all_nodes_even_when_workload_passes(self):
-        for telemetry_present in (True, False):
-            with self.subTest(telemetry_present=telemetry_present), tempfile.TemporaryDirectory() as directory:
+        for telemetry_present, write_failed in ((True, False), (False, False), (True, True)):
+            with self.subTest(telemetry_present=telemetry_present, write_failed=write_failed), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 profile = root / "source.json"
                 profile.write_text(json.dumps(report()["profile"]))
@@ -207,7 +253,11 @@ class DriverTests(unittest.TestCase):
                     (output / "results.json").write_text(json.dumps(value))
                     return process
                 def finish(collector):
-                    collector.samples = samples() if telemetry_present else []
+                    if telemetry_present:
+                        for sample in samples():
+                            collector.record_sample(sample)
+                    if write_failed:
+                        collector.write_error_type = "OSError"
                 args = ["driver", "--profile", str(profile), "--port", "9000", "--rates", "10",
                         "--duration", "1", "--require-evidence", "--output", str(root / "out")]
                 for node in range(3):
@@ -221,13 +271,16 @@ class DriverTests(unittest.TestCase):
                      mock.patch.object(capacity.MetricCollector, "finish", finish), \
                      mock.patch.object(capacity.time, "monotonic", side_effect=[1, 3]), \
                      mock.patch("builtins.print"):
-                    if telemetry_present:
+                    expected_pass = telemetry_present and not write_failed
+                    if expected_pass:
                         capacity.main()
                     else:
                         with self.assertRaises(SystemExit):
                             capacity.main()
                 summary = json.loads(next((root / "out").glob("*/summary.json")).read_text())
-                self.assertEqual(telemetry_present, summary["passed"])
+                self.assertEqual(expected_pass, summary["passed"])
+                if write_failed:
+                    self.assertIn("node_metrics_write_failed", summary["steps"][0]["failures"])
                 self.assertFalse(summary["capacity_certified"])
 
     def test_timeout_writes_failing_summary(self):
