@@ -218,8 +218,7 @@ jobs:
         run: git diff --exit-code -- . ':!tests/PulseRPC.Client.Unity.Smoke/Packages/manifest.json'
 
       - name: Import UPM tarball, load generators, and run TCP smoke
-        # v6 reports a build failure after this editor-only smoke exits successfully.
-        uses: game-ci/unity-builder@adaf7cd8f42fd48fbbf2d4f5f67ca30d87f819f1 # v5.0.1
+        uses: game-ci/unity-builder@v6
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
@@ -231,8 +230,7 @@ jobs:
           targetPlatform: StandaloneLinux64
           buildMethod: PulseRPC.UnityPackageSmoke.UnityPackageSmokeCi.Run
           useHostNetwork: true
-          # The preceding step intentionally injects the just-built UPM into the manifest.
-          allowDirtyBuild: true
+          versioning: None
 
       - name: Verify TCP smoke result
         shell: bash
@@ -293,28 +291,8 @@ jobs:
           cp ./build-output/PulseRPC.Client.dll "$plugins/"
           cp ./build-output/PulseRPC.Client.SourceGenerator.dll "$plugins/"
 
-      - name: Install Unity Hub with headless Editor installation support
-        shell: bash
-        run: |
-          set -euo pipefail
-          hub_dir=$(mktemp -d "$RUNNER_TEMP/unity-hub.XXXXXX")
-          installer="$hub_dir/UnityHub.dmg"
-          mount_dir="$hub_dir/mount"
-          hub_app="/Applications/Unity Hub.app"
-          curl --fail --location --retry 3 --output "$installer" \
-            https://public-cdn.cloud.unity3d.com/hub/prod/3.21.1/UnityHubSetup-3.21.1-arm64.dmg
-          printf '%s  %s\n' '8aa37701d42db5acecf5fe89c34ff8a0ef2851582024755e7d47ab82cbeeb2e5' "$installer" | shasum -a 256 -c -
-          mkdir "$mount_dir"
-          hdiutil attach "$installer" -nobrowse -readonly -mountpoint "$mount_dir"
-          trap 'hdiutil detach "$mount_dir"' EXIT
-          if [[ -e "$hub_app" ]]; then
-            sudo mv "$hub_app" "$hub_dir/previous-Unity-Hub.app"
-          fi
-          sudo ditto "$mount_dir/Unity Hub.app" "$hub_app"
-          test -x "$hub_app/Contents/MacOS/Unity Hub"
-
       - name: Build Unity iOS player with IL2CPP and high stripping
-        uses: ChronosGames/Actions/.github/actions/unity-builder@main
+        uses: game-ci/unity-builder@v6
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
@@ -325,6 +303,7 @@ jobs:
           unityVersion: 2022.3.62f3
           targetPlatform: iOS
           buildMethod: Il2CppAotCi.BuildIos
+          versioning: None
 
       - name: Verify generated Hub, Receiver, and MemoryPack AOT roots
         shell: bash
