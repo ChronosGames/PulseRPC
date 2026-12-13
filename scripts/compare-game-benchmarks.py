@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare paired schema-v2 samples, refusing incomplete or mismatched measurements."""
+"""Compare paired benchmark samples, refusing incomplete or mismatched measurements."""
 import json
 from pathlib import Path
 import statistics
@@ -12,10 +12,13 @@ def compare(directory, rounds):
     reports = {name: [json.loads((directory / f"{name}-{index}.json").read_text())
                       for index in range(rounds)] for name in ("baseline", "candidate")}
     reference = reports["baseline"][0]
+    measurement_schema = reference["schemaVersion"]
+    if measurement_schema not in (2, 3):
+        raise ValueError("Unsupported measurement schema")
     scenario_names = {item["name"] for item in reference["scenarios"]}
     for group in reports.values():
         for report in group:
-            if report["schemaVersion"] != 2 or report["configuration"] != reference["configuration"]:
+            if report["schemaVersion"] != measurement_schema or report["configuration"] != reference["configuration"]:
                 raise ValueError("Incompatible measurement harness or workload")
             for field in ("runtime", "operatingSystem", "architecture", "processorCount", "serverGc"):
                 if report[field] != reference[field]:
@@ -28,7 +31,7 @@ def compare(directory, rounds):
                 workers = sample["workerOperations"]
                 if len(workers) != sample["concurrency"] or min(workers) <= 0 or sum(workers) != sample["operations"]:
                     raise ValueError("Not every worker executed its workload")
-    result = {"schema_version": 2, "rounds": rounds, "capacity_certified": False,
+    result = {"schema_version": 2, "measurement_schema": measurement_schema, "rounds": rounds, "capacity_certified": False,
               "order": "AB/BA alternating", "scenarios": []}
     for name in sorted(scenario_names):
         groups = {revision: [next(item for item in report["scenarios"] if item["name"] == name)

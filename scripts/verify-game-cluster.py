@@ -55,13 +55,13 @@ def available_base():
     raise RuntimeError("No free test port block")
 
 
-def issue_leaf(directory, node):
-    run(["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={node}",
+def issue_leaf(directory, node, run_command=run):
+    run_command(["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={node}",
          "-keyout", str(directory / f"{node}.key"), "-out", str(directory / f"{node}.csr")])
     extensions = directory / f"{node}.ext"
     extensions.write_text(f"basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\n"
                           f"extendedKeyUsage=serverAuth,clientAuth\nsubjectAltName=DNS:{node}\n")
-    run(["openssl", "x509", "-req", "-in", str(directory / f"{node}.csr"), "-CA", str(directory / "ca.crt"),
+    run_command(["openssl", "x509", "-req", "-in", str(directory / f"{node}.csr"), "-CA", str(directory / "ca.crt"),
          "-CAkey", str(directory / "ca.key"), "-CAcreateserial", "-days", "2", "-extfile", str(extensions),
          "-out", str(directory / f"{node}.crt")])
     (directory / f"{node}.key").chmod(0o600)
@@ -75,17 +75,40 @@ def peer_fingerprint(directory, port, node):
             return hashlib.sha256(stream.getpeercert(binary_form=True)).hexdigest()
 
 
-def certificates(directory):
-    run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+def certificates(directory, run_command=run):
+    run_command(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
          "-keyout", str(directory / "ca.key"), "-out", str(directory / "ca.crt"),
          "-subj", "/CN=PulseRPC acceptance CA"])
     for node in NODES + ["outsider"]:
-        issue_leaf(directory, node)
-    run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+        issue_leaf(directory, node, run_command)
+    run_command(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
          "-keyout", str(directory / "rogue.key"), "-out", str(directory / "rogue.crt"),
          "-subj", "/CN=gateway"])
     for key in directory.glob("*.key"):
         key.chmod(0o600)
+
+
+def proxy_config(directory, base, index):
+    node = NODES[index]
+    common = (f"cert = {directory}/{node}.crt\nkey = {directory}/{node}.key\n"
+              f"CAfile = {directory}/ca.crt\nverifyChain = yes\nrequireCert = yes\n")
+    config = f"foreground = yes\npid = {directory}/{node}.pid\ndebug = warning\n"
+    config += f"[internal]\naccept = 127.0.0.1:{base + 10 + index}\nconnect = 127.0.0.1:{base + index}\n" + common
+    config += "".join(f"checkHost = {allowed}\n" for allowed in NODES)
+    for target, remote in enumerate(NODES):
+        config += (f"[to-{remote}]\nclient = yes\naccept = 127.0.0.1:{base + 30 + index * 10 + target}\n"
+                   f"connect = 127.0.0.1:{base + 10 + target}\n" + common + f"checkHost = {remote}\n")
+    if node == "gateway":
+        # Public TLS authenticates the server. Player identity comes from JWT.
+        config += (f"[players]\naccept = 127.0.0.1:{base + 61}\nconnect = 127.0.0.1:{base}\n"
+                   f"cert = {directory}/{node}.crt\nkey = {directory}/{node}.key\n")
+    return config
+
+
+def player_config(directory, base):
+    return (f"foreground = yes\npid = {directory}/player.pid\ndebug = warning\n[server]\nclient = yes\n"
+            f"accept = 127.0.0.1:{base + 60}\nconnect = 127.0.0.1:{base + 61}\n"
+            f"CAfile = {directory}/ca.crt\nverifyChain = yes\ncheckHost = gateway\n")
 
 
 def tls_rejected(directory, port, certificate=None, hostname="game-a"):
@@ -187,27 +210,13 @@ def main():
         record("real broker: SIGKILL after publish and after consumer commit; replay applies each side effect once")
         cluster_process_start = len(processes)  # Earlier broker fault processes intentionally exited.
         for index, node in enumerate(NODES):
-            common = (f"cert = {directory}/{node}.crt\nkey = {directory}/{node}.key\n"
-                      f"CAfile = {directory}/ca.crt\nverifyChain = yes\nrequireCert = yes\n")
-            config = f"foreground = yes\npid = {directory}/{node}.pid\ndebug = warning\n"
-            config += f"[internal]\naccept = 127.0.0.1:{base + 10 + index}\nconnect = 127.0.0.1:{base + index}\n" + common
-            config += "".join(f"checkHost = {allowed}\n" for allowed in NODES)
-            for target, remote in enumerate(NODES):
-                config += (f"[to-{remote}]\nclient = yes\naccept = 127.0.0.1:{base + 30 + index * 10 + target}\n"
-                           f"connect = 127.0.0.1:{base + 10 + target}\n" + common + f"checkHost = {remote}\n")
-            if node == "gateway":
-                # Public TLS authenticates the server; player identity comes from JWT.
-                config += (f"[players]\naccept = 127.0.0.1:{base + 61}\nconnect = 127.0.0.1:{base}\n"
-                           f"cert = {directory}/{node}.crt\nkey = {directory}/{node}.key\n")
             config_path = directory / f"{node}.conf"
-            config_path.write_text(config)
+            config_path.write_text(proxy_config(directory, base, index))
             tls_processes[node] = start(["stunnel4", str(config_path)], f"tls-{node}")
             node_processes[node] = start(["dotnet", str(HOST), "node", node, str(base + index),
                                           str(directory), str(base + 30 + index * 10)], node)
         public = directory / "player.conf"
-        public.write_text(f"foreground = yes\npid = {directory}/player.pid\ndebug = warning\n[server]\nclient = yes\n"
-                          f"accept = 127.0.0.1:{base + 60}\nconnect = 127.0.0.1:{base + 61}\n"
-                          f"CAfile = {directory}/ca.crt\nverifyChain = yes\ncheckHost = gateway\n")
+        public.write_text(player_config(directory, base))
         start(["stunnel4", str(public)], "tls-player")
         deadline = time.monotonic() + 35
         while not all(f"READY {node}" in (ARTIFACTS / f"{node}.log").read_text() for node in NODES):

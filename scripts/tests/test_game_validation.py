@@ -79,8 +79,12 @@ class BenchmarkEvidenceTests(unittest.TestCase):
             return benchmarks.compare(root, 1)
 
     def test_shared_harness_preserves_paired_samples(self):
-        result = self.compare(self.report(), self.report())
-        self.assertEqual(0, result["scenarios"][0]["metrics"]["operationsPerSecond"]["change_percent"])
+        for schema in (2, 3):
+            with self.subTest(schema=schema):
+                report = dict(self.report(), schemaVersion=schema)
+                result = self.compare(report, report)
+                self.assertEqual(schema, result["measurement_schema"])
+                self.assertEqual(0, result["scenarios"][0]["metrics"]["operationsPerSecond"]["change_percent"])
 
     def test_synchronous_worker_starvation_is_rejected(self):
         report = self.report()
@@ -89,11 +93,14 @@ class BenchmarkEvidenceTests(unittest.TestCase):
             self.compare(self.report(), report)
 
     def test_previous_biased_harness_and_mismatched_environment_are_rejected(self):
-        for field, value in (("schemaVersion", 1), ("processorCount", 4)):
+        for field, value in (("schemaVersion", 1), ("schemaVersion", 3), ("processorCount", 4)):
             report = self.report()
             report[field] = value
             with self.assertRaises(ValueError):
                 self.compare(self.report(), report)
+        report = dict(self.report(), schemaVersion=1)
+        with self.assertRaisesRegex(ValueError, "Unsupported measurement schema"):
+            self.compare(report, report)
 
 
 if __name__ == "__main__":

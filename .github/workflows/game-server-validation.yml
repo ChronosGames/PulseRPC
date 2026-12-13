@@ -35,12 +35,13 @@ jobs:
         with:
           lfs: true
       - uses: actions/setup-dotnet@v6
+        env:
+          # Keep the pinned SDK separate from newer SDKs on the hosted runner.
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
         with:
-          dotnet-version: '10.0.401'
+          dotnet-version: '10.0.405'
       - name: Build and run correctness suites
         run: bash scripts/verify-game-server.sh
-      - name: Verify workload and benchmark evidence cannot pass incomplete runs
-        run: python3 -m unittest discover -s scripts/tests -v
       - name: Verify test execution, including real Redis
         if: always()
         run: python3 scripts/summarize-game-server-tests.py artifacts/game-server/tests
@@ -80,8 +81,10 @@ jobs:
           lfs: true
           fetch-depth: 0
       - uses: actions/setup-dotnet@v6
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
         with:
-          dotnet-version: '10.0.401'
+          dotnet-version: '10.0.405'
       - name: Build the game server persistence and cluster sample
         run: |
           dotnet build samples/GameServer/GameServer.Host/GameServer.Host.csproj -c Release --warnaserror
@@ -125,8 +128,10 @@ jobs:
           fetch-depth: 0
           lfs: true
       - uses: actions/setup-dotnet@v6
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/dotnet
         with:
-          dotnet-version: '10.0.401'
+          dotnet-version: '10.0.405'
       - name: Compare baseline and candidate on the same runner
         env:
           PULSERPC_CAPTURE_TRACE: '1'
@@ -136,4 +141,30 @@ jobs:
         with:
           name: game-server-benchmark
           path: artifacts/game-server/
+          retention-days: 14
+
+
+  acceptance-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: 验证编排和证据的失败路径
+        run: python3 -m unittest discover -s scripts/tests -v
+      - name: 隔离部署、十分钟混合负载与三节点指标采集
+        id: acceptance
+        run: python3 scripts/run-game-acceptance.py --mode smoke --profile perf/game-server/acceptance-smoke.json --duration 600
+      - name: 取消或失败后重试本次隔离资源清理
+        if: always() && steps.acceptance.outputs.artifact_path != ''
+        env:
+          EVIDENCE: ${{ steps.acceptance.outputs.artifact_path }}
+        run: python3 scripts/cleanup-game-acceptance.py --output "$EVIDENCE"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: game-server-acceptance-smoke-${{ github.run_attempt }}
+          path: ${{ steps.acceptance.outputs.artifact_path }}
+          if-no-files-found: error
           retention-days: 14
