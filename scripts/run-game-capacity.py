@@ -14,6 +14,7 @@ import subprocess
 import threading
 import time
 from typing import Optional
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -130,6 +131,10 @@ def assess(report, exit_code, expected_profile=None, require_evidence=False, soa
                 slo_passed=not errors if slo else None, failures=errors)
 
 
+class InvalidMetrics(ValueError):
+    """Metrics validation error with a fixed, safe reason for the archive."""
+
+
 def parse_metrics(body):
     """Keep only known numeric metrics, never arbitrary response text or URLs."""
     values, identities, series, generations, queues = {}, set(), [], set(), {}
@@ -139,37 +144,40 @@ def parse_metrics(body):
             continue
         match = re.fullmatch(r'game_([a-z0-9_]+)\{node="([^"\\]+)"([^}]*)\} ([^ ]+)', line)
         if not match:
-            raise ValueError("invalid_metrics")
+            raise InvalidMetrics("invalid_metrics")
         name, node, labels, raw = match.groups()
-        value = float(raw)
+        try:
+            value = float(raw)
+        except ValueError:
+            raise InvalidMetrics("invalid_metric_value") from None
         if not math.isfinite(value) or value < 0:
-            raise ValueError("invalid_metric_value")
+            raise InvalidMetrics("invalid_metric_value")
         identities.add(node)
         if name in METRICS:
             if labels or name in values:
-                raise ValueError("duplicate_or_labeled_metric")
+                raise InvalidMetrics("duplicate_or_labeled_metric")
             values[name] = value
         elif name == "gc_collections_total":
             generation = re.fullmatch(r',generation="([012])"', labels)
             if not generation or generation[1] in generations:
-                raise ValueError("invalid_gc_metric")
+                raise InvalidMetrics("invalid_gc_metric")
             generations.add(generation[1])
             series.append(dict(name=name, generation=int(generation[1]), value=value))
         elif name in queue_metrics:
             queue = re.fullmatch(r',queue="((?:[^"\\]|\\.)*)"', labels)
             if not queue or not queue[1].strip():
-                raise ValueError("invalid_queue_metric")
+                raise InvalidMetrics("invalid_queue_metric")
             seen = queues.setdefault(queue[1], set())
             if name in seen:
-                raise ValueError("duplicate_queue_metric")
+                raise InvalidMetrics("duplicate_queue_metric")
             seen.add(name)
             series.append(dict(name=name, queue=queue[1], value=value))
     if not queues or any(seen != queue_metrics for seen in queues.values()):
-        raise ValueError("missing_queue_metrics")
+        raise InvalidMetrics("missing_queue_metrics")
     if generations != {"0", "1", "2"}:
-        raise ValueError("missing_gc_metrics")
+        raise InvalidMetrics("missing_gc_metrics")
     if len(identities) != 1 or not METRICS <= values.keys() or values["storage_up"] != 1:
-        raise ValueError("missing_metrics_or_storage_unavailable")
+        raise InvalidMetrics("missing_metrics_or_storage_unavailable")
     return dict(node=next(iter(identities)), values=values, series=series)
 
 
@@ -195,14 +203,22 @@ class MetricCollector:
     def capture(self):
         for index, endpoint in enumerate(self.endpoints):
             sample = dict(time=time.time(), node_index=index, step=self.directory.name)
-            try:
-                with urllib.request.urlopen(endpoint.rstrip("/") + "/metrics", timeout=3) as response:
-                    body = response.read(1_000_001)
-                    if response.status != 200 or len(body) > 1_000_000:
-                        raise ValueError("invalid_metrics_response")
+            for attempt in range(2):
+                try:
+                    with urllib.request.urlopen(endpoint.rstrip("/") + "/metrics", timeout=3) as response:
+                        body = response.read(1_000_001)
+                        if response.status != 200 or len(body) > 1_000_000:
+                            raise InvalidMetrics("invalid_metrics_response")
                     sample.update(parse_metrics(body.decode("utf-8")))
-            except Exception as error:
-                sample["error_type"] = type(error).__name__
+                except Exception as error:
+                    reason = error.reason if isinstance(error, urllib.error.URLError) else error
+                    if attempt == 0 and isinstance(reason, TimeoutError):
+                        sample["retry_error_type"] = "TimeoutError"
+                        continue
+                    sample["error_type"] = type(error).__name__
+                    if isinstance(error, InvalidMetrics):
+                        sample["error_reason"] = str(error)
+                break
             sample["monotonic"] = time.monotonic()
             try:
                 with (self.directory.parent / "node-metrics.jsonl").open("a") as stream:

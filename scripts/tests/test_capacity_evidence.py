@@ -210,6 +210,46 @@ class MetricsTests(unittest.TestCase):
             self.assertTrue(all(record["error_type"] == "RuntimeError" and record["node_index"] == 0
                                 for record in records))
 
+    def test_transport_timeout_retries_once_with_strict_sample_validation(self):
+        for first_error in (TimeoutError("SECRET"), capacity.urllib.error.URLError(TimeoutError("SECRET"))):
+            for body in (metrics().encode(), b"<html>SECRET</html>", None):
+                with self.subTest(first_error=type(first_error), body=body), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    step = root / "step"
+                    step.mkdir()
+                    collector = capacity.MetricCollector(["http://private.example"], step)
+                    response = mock.MagicMock(status=200)
+                    response.__enter__.return_value = response
+                    response.read.return_value = body
+                    second_attempt = response if body is not None else TimeoutError("SECRET")
+                    with mock.patch.object(capacity.urllib.request, "urlopen",
+                                           side_effect=[first_error, second_attempt]) as fetch:
+                        collector.capture()
+                    self.assertEqual(2, fetch.call_count)
+                    output = (root / "node-metrics.jsonl").read_text()
+                    self.assertNotIn("SECRET", output)
+                    record = json.loads(output)
+                    self.assertEqual("TimeoutError", record["retry_error_type"])
+                    node, = collector.summarize(1, 0, 1)["nodes"]
+                    self.assertEqual(1, node["samples"])
+                    self.assertEqual(int(body == metrics().encode()), node["successful_samples"])
+                    if body == b"<html>SECRET</html>":
+                        self.assertEqual("invalid_metrics", record["error_reason"])
+
+    def test_invalid_metrics_are_not_retried(self):
+        with tempfile.TemporaryDirectory() as directory:
+            step = Path(directory) / "step"
+            step.mkdir()
+            collector = capacity.MetricCollector(["http://node"], step)
+            response = mock.MagicMock(status=200)
+            response.__enter__.return_value = response
+            response.read.return_value = metrics().replace("game_storage_up", "game_unknown").encode()
+            with mock.patch.object(capacity.urllib.request, "urlopen", return_value=response) as fetch:
+                collector.capture()
+            self.assertEqual(1, fetch.call_count)
+            record = json.loads((step.parent / "node-metrics.jsonl").read_text())
+            self.assertEqual("missing_metrics_or_storage_unavailable", record["error_reason"])
+
     def test_sample_is_counted_only_after_its_write_succeeds(self):
         with tempfile.TemporaryDirectory() as directory:
             step = Path(directory) / "step"

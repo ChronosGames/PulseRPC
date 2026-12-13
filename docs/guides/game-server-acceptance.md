@@ -117,9 +117,11 @@ python3 scripts/run-game-acceptance.py --mode soak \
 
 两种模式复用同一生命周期。每次使用随机 Compose 项目名、独立内部网络与数据库；所有端口均不映射到宿主，管理接口及应用端口只在工作负载容器内监听 loopback。JWT 密钥和数据库密码临时随机生成，无需 `GAME_ACCEPTANCE_*` 仓库 secrets。证书/私钥不进入产物，工作负载容器不挂载 Docker socket。清理仅针对本次项目及其卷/本地镜像，不使用全局 prune，不停止其他服务。
 
-严格证据包含提交 SHA、原始与解析后的配置及哈希、单次负载结果、定期 JSONL、三个节点 `/metrics`、初末健康状态、日志、`cluster-status.json` 和宿主 `orchestration.json`。归档保留两份配置的原始字节，配置中只填写可归档的环境标识和负载参数。应用诊断日志和健康探针响应正文在导出时脱敏。缺少 SLO 或指标、指标采集或写入失败、Compose 日志采集失败、节点退出、计数不一致、资产对账失败、中断、超时或清理失败都会使验收失败。指标用于完整性验证与人工分析，无法单凭这些指标判定是否存在内存泄漏或得出生产数据库容量。
+严格证据包含提交 SHA、原始与解析后的配置及哈希、单次负载结果、定期 JSONL、三个节点 `/metrics`、初末健康状态、日志、`cluster-status.json` 和宿主 `orchestration.json`。归档保留两份配置的原始字节，配置中只填写可归档的环境标识和负载参数。应用诊断日志和健康探针响应正文在导出时脱敏。缺少 SLO 或有效指标、指标写入失败、Compose 日志采集失败、节点退出、计数不一致、资产对账失败、运行中断或超时、清理失败都会使验收失败。指标用于完整性验证与人工分析，无法单凭这些指标判定是否存在内存泄漏或得出生产数据库容量。
 
 每次容量运行在运行目录下生成一份 `node-metrics.jsonl`，记录中的 `step` 和 `node_index` 标明阶段和节点。开环负载自身的采样仍保存在各阶段的 `samples.jsonl`。容量驱动在采样时更新每个节点的计数、身份及采样时间边界，运行时长增加不会增加内存中的采样记录。每个阶段的 `metrics-summary.json` 提供节点覆盖范围和最大采样间隔。PR 的 `acceptance-smoke` 在部署前运行一次 Python 验收测试，手动容量验收也会运行同一组测试。
+
+单次指标请求遇到网络超时时补采一次，原始记录通过 `retry_error_type` 保留超时信息。补采仍须通过指标及时间覆盖校验。无效指标直接失败，记录只包含固定的 `error_reason`，以及错误类型。
 
 工作流以 `always()` 上传成功和失败产物，缺产物时上传步骤报错。自托管作业最长 26 小时。测量在同一个进程中连续完成，执行前完成 checkout。上传产物使用 Actions runtime token。证据与 `ownership.json` 写入 runner 服务账户的 `$HOME/.local/state/pulserpc/game-server-acceptance/<项目名>`，该路径位于 [Actions 作业临时目录](https://docs.github.com/en/actions/reference/workflows-and-actions/variables#default-environment-variables) 之外。远端上传失败时，从作业摘要给出的路径取回已落盘的证据。runner 失联或进程被强制终止后，如果本次 Compose 项目仍在运行，从仓库根目录执行 `python3 scripts/cleanup-game-acceptance.py --output "<该次验收证据目录>"`。脚本使用该目录中的 `ownership.json`，只清理对应的项目资源。
 
