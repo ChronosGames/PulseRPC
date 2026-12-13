@@ -302,6 +302,15 @@ jobs:
           cp ./build-output/PulseRPC.Client.dll "$plugins/"
           cp ./build-output/PulseRPC.Client.SourceGenerator.dll "$plugins/"
 
+      - name: Install the Unity Editor and iOS support
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install --cask unity-cli
+          unity install 2022.3.62f3 --changeset 96770f904ca7 --architecture arm64 --module ios \
+            --download-directory /Applications/Unity/Hub/Editor --non-interactive --yes --accept-eula
+          test -x /Applications/Unity/Hub/Editor/2022.3.62f3/Unity.app/Contents/MacOS/Unity
+
       - name: Build Unity iOS player with IL2CPP and high stripping
         uses: ChronosGames/Actions/.github/actions/unity-builder@main
         env:

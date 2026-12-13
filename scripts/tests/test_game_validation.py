@@ -67,7 +67,7 @@ class BenchmarkEvidenceTests(unittest.TestCase):
         scenario = {"name": "actor-hot-lookup", "workerOperations": [10, 10], "concurrency": 2, "operations": 20,
                     "operationsPerSecond": 10, "allocatedBytesPerOperation": 5, "cpuMs": 3, "lockContentions": 0,
                     "latency": {"p95Ms": 2}}
-        return {"schemaVersion": 2, "configuration": {"repetitions": 1}, "runtime": "test",
+        return {"schemaVersion": 3, "configuration": {"repetitions": 1}, "runtime": "test",
                 "operatingSystem": "test", "architecture": "test", "processorCount": 2, "serverGc": False,
                 "scenarios": [scenario], "samples": [copy.deepcopy(scenario)]}
 
@@ -89,7 +89,7 @@ class BenchmarkEvidenceTests(unittest.TestCase):
             self.compare(self.report(), report)
 
     def test_previous_biased_harness_and_mismatched_environment_are_rejected(self):
-        for field, value in (("schemaVersion", 1), ("processorCount", 4)):
+        for field, value in (("schemaVersion", 1), ("schemaVersion", 2), ("processorCount", 4)):
             report = self.report()
             report[field] = value
             with self.assertRaises(ValueError):

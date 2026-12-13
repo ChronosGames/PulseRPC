@@ -162,7 +162,8 @@ internal static class AcceptanceClient
                     // while later requests fill this physical connection's bounded queue.
                     var blocked = actor.PurchaseAsync(new PurchaseCommand { OperationId = Guid.NewGuid() }, deadline.Token);
                     await Task.Delay(100, deadline.Token);
-                    var outcomes = await Task.WhenAll(Enumerable.Range(0, 256).Select(async _ =>
+                    // Exceed the gateway's 32-request queue while staying within its 64-response lane.
+                    var outcomes = await Task.WhenAll(Enumerable.Range(0, 48).Select(async _ =>
                     {
                         try
                         {

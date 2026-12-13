@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Compare paired schema-v2 samples, refusing incomplete or mismatched measurements."""
+"""Compare paired architecture benchmark samples, refusing incomplete or mismatched measurements."""
 import json
 from pathlib import Path
 import statistics
 import sys
+
+MEASUREMENT_SCHEMA = 3
 
 
 def compare(directory, rounds):
@@ -15,7 +17,7 @@ def compare(directory, rounds):
     scenario_names = {item["name"] for item in reference["scenarios"]}
     for group in reports.values():
         for report in group:
-            if report["schemaVersion"] != 2 or report["configuration"] != reference["configuration"]:
+            if report["schemaVersion"] != MEASUREMENT_SCHEMA or report["configuration"] != reference["configuration"]:
                 raise ValueError("Incompatible measurement harness or workload")
             for field in ("runtime", "operatingSystem", "architecture", "processorCount", "serverGc"):
                 if report[field] != reference[field]:

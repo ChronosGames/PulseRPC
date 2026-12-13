@@ -58,6 +58,8 @@ namespace PulseRPC.UnityPackageSmoke
             var resultPath = Path.GetFullPath(
                 Path.Combine(Application.dataPath, "..", "unity-package-smoke.txt"));
             File.WriteAllText(resultPath, "PulseRPC Unity UPM TCP roundtrip passed.");
+            // GameCI checks this completion message for custom build methods.
+            Debug.Log("Build succeeded!");
         }
 
         private static async Task RunAsync()
