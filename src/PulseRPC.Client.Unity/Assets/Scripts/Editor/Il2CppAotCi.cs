@@ -44,5 +44,8 @@ public static class Il2CppAotCi
                 $"Unity iOS IL2CPP build failed: {report.summary.result} " +
                 $"({report.summary.totalErrors} errors). Output: {outputPath}");
         }
+
+        // Report the successful BuildPipeline result to GameCI's build validator.
+        Console.WriteLine("Build succeeded!");
     }
 }

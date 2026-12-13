@@ -183,7 +183,7 @@ jobs:
   build-unity:
     name: "Unity 2022.3 clean UPM import, generators, and TCP roundtrip"
     needs: [build-dotnet]
-    if: ${{ (github.event_name == 'push' && github.repository_owner == 'ChronosGames') || startsWith(github.event.pull_request.head.label, 'ChronosGames:') }}
+    if: ${{ ((github.event_name == 'push' && github.repository_owner == 'ChronosGames') || startsWith(github.event.pull_request.head.label, 'ChronosGames:')) && github.actor != 'dependabot[bot]' }}
     strategy:
       matrix:
         unity: ["2022.3.62f3"]
@@ -240,8 +240,7 @@ jobs:
           targetPlatform: StandaloneLinux64
           buildMethod: PulseRPC.UnityPackageSmoke.UnityPackageSmokeCi.Run
           useHostNetwork: true
-          # The preceding step intentionally injects the just-built UPM into the manifest.
-          allowDirtyBuild: true
+          versioning: None
 
       - name: Verify TCP smoke result
         shell: bash
@@ -267,7 +266,7 @@ jobs:
   build-unity-ios-il2cpp:
     name: "Unity 2022.3 iOS IL2CPP AOT"
     needs: [build-dotnet]
-    if: ${{ (github.event_name == 'push' && github.repository_owner == 'ChronosGames') || startsWith(github.event.pull_request.head.label, 'ChronosGames:') }}
+    if: ${{ ((github.event_name == 'push' && github.repository_owner == 'ChronosGames') || startsWith(github.event.pull_request.head.label, 'ChronosGames:')) && github.actor != 'dependabot[bot]' }}
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -312,7 +311,7 @@ jobs:
           test -x /Applications/Unity/Hub/Editor/2022.3.62f3/Unity.app/Contents/MacOS/Unity
 
       - name: Build Unity iOS player with IL2CPP and high stripping
-        uses: ChronosGames/Actions/.github/actions/unity-builder@main
+        uses: game-ci/unity-builder@v6
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
@@ -323,6 +322,7 @@ jobs:
           unityVersion: 2022.3.62f3
           targetPlatform: iOS
           buildMethod: Il2CppAotCi.BuildIos
+          versioning: None
 
       - name: Verify generated Hub, Receiver, and MemoryPack AOT roots
         shell: bash

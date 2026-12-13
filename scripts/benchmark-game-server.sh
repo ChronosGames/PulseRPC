@@ -30,14 +30,14 @@ Path(sys.argv[4]).write_text(json.dumps({
     "baseline": sys.argv[1], "candidate": sys.argv[2], "mode": sys.argv[3],
     "platform": platform.platform(), "processor": platform.processor(),
     "cpu_count": os.cpu_count(), "capacity_certified": False,
-    "measurement_schema": 3,
     "shared_harness_sha256": hashlib.sha256(Path("perf/BenchmarkApp/PulseRPC.Benchmark/Architecture/ArchitectureBaselineBenchmark.cs").read_bytes()).hexdigest(),
     "cpu_info": Path("/proc/cpuinfo").read_text() if Path("/proc/cpuinfo").exists() else None,
     "note": "Same-runner regression evidence; hosted-runner results are not production capacity."
 }, indent=2) + "\n", encoding="utf-8")
 PY
 project=perf/BenchmarkApp/PulseRPC.Benchmark/PulseRPC.Benchmark.csproj
-# Both runtime revisions use the candidate measurement harness.
+# Both runtime revisions use the candidate measurement harness. V1 reports are
+# deliberately incompatible: their synchronous hot-path worker scheduling was biased.
 harness=perf/BenchmarkApp/PulseRPC.Benchmark/Architecture/ArchitectureBaselineBenchmark.cs
 cp "$repo_root/$harness" "$baseline_tree/$harness"
 dotnet build "$baseline_tree/$project" -c Release
