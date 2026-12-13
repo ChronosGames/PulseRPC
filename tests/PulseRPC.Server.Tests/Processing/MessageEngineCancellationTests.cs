@@ -41,10 +41,10 @@ public sealed class MessageEngineCancellationTests
             new NoopResponseProcessor());
 
         await engine.StartAsync();
-        engine.RegisterConnection(connectionId);
+        engine.RegisterConnection(channel);
 
         Assert.True(engine.TryEnqueueMessage(
-            connectionId,
+            channel,
             CreatePacket(MessageType.OneWay, Guid.NewGuid(), protocolId: 0x1234)));
 
         var captured = await dispatcher.ContextReceived.Task.WaitAsync(TimeSpan.FromSeconds(3));
@@ -71,21 +71,21 @@ public sealed class MessageEngineCancellationTests
             channelManager,
             responseProcessor);
 
-        const string connectionId = "conn-1";
+        var channel = CreateChannel();
         var messageId = Guid.NewGuid();
 
         await engine.StartAsync();
-        engine.RegisterConnection(connectionId);
+        engine.RegisterConnection(channel);
 
         Assert.True(engine.TryEnqueueMessage(
-            connectionId,
+            channel,
             CreatePacket(MessageType.Request, messageId, protocolId: 0x1234)));
 
         var token = await dispatcher.TokenReceived.Task.WaitAsync(TimeSpan.FromSeconds(3));
         Assert.False(token.IsCancellationRequested);
 
         Assert.True(engine.TryEnqueueMessage(
-            connectionId,
+            channel,
             CreatePacket(MessageType.Cancel, messageId)));
 
         await WaitUntilCanceledAsync(token);
@@ -104,9 +104,10 @@ public sealed class MessageEngineCancellationTests
         try
         {
             await engine.StartAsync();
-            engine.RegisterConnection("conn-1");
+            var channel = CreateChannel();
+            engine.RegisterConnection(channel);
             var messageId = Guid.NewGuid();
-            Assert.True(engine.TryEnqueueMessage("conn-1", CreatePacket(MessageType.Request, messageId, 0x1234)));
+            Assert.True(engine.TryEnqueueMessage(channel, CreatePacket(MessageType.Request, messageId, 0x1234)));
             await dispatcher.RequestEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
 
             // A transport invokes admission synchronously and cannot read its next frame
@@ -114,8 +115,8 @@ public sealed class MessageEngineCancellationTests
             receive = Task.Factory.StartNew(() =>
             {
                 for (var index = 0; index < 8; index++)
-                    Assert.True(engine.TryEnqueueMessage("conn-1", CreatePacket(MessageType.Cancel, messageId)));
-                Assert.True(engine.TryEnqueueMessage("conn-1", CreatePacket(MessageType.OneWay, Guid.NewGuid(), 0x1234)));
+                    Assert.True(engine.TryEnqueueMessage(channel, CreatePacket(MessageType.Cancel, messageId)));
+                Assert.True(engine.TryEnqueueMessage(channel, CreatePacket(MessageType.OneWay, Guid.NewGuid(), 0x1234)));
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
             await dispatcher.CallbackEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
@@ -156,12 +157,13 @@ public sealed class MessageEngineCancellationTests
         try
         {
             await engine.StartAsync();
-            engine.RegisterConnection("conn-1");
+            var channel = CreateChannel();
+            engine.RegisterConnection(channel);
             var messageId = Guid.NewGuid();
-            Assert.True(engine.TryEnqueueMessage("conn-1", CreatePacket(MessageType.Request, messageId, 0x1234)));
+            Assert.True(engine.TryEnqueueMessage(channel, CreatePacket(MessageType.Request, messageId, 0x1234)));
             await dispatcher.RequestEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
             receive = Task.Factory.StartNew(
-                () => engine.TryEnqueueMessage("conn-1", CreatePacket(MessageType.Cancel, messageId)),
+                () => engine.TryEnqueueMessage(channel, CreatePacket(MessageType.Cancel, messageId)),
                 CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             await dispatcher.CallbackEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
             dispatcher.ReleaseRequest.TrySetResult();
@@ -184,6 +186,13 @@ public sealed class MessageEngineCancellationTests
             if (receive is not null) await receive.WaitAsync(TimeSpan.FromSeconds(3));
             await engine.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(3));
         }
+    }
+
+    private static IServerChannel CreateChannel()
+    {
+        var channel = Substitute.For<IServerChannel>();
+        channel.ConnectionId.Returns("conn-1");
+        return channel;
     }
 
     private static MessageEngine CreateCancellationEngine(IMessageDispatcher dispatcher, ILogger<MessageEngine> logger)

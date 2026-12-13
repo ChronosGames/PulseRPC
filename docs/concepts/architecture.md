@@ -36,11 +36,9 @@ TCP / KCP listener ──> Channel Registry ──> fixed worker shards
 | `PulseRPC.Infrastructure.*` | Consul、etcd、Kubernetes 等成员发现后端 |
 | `PulseRPC.Backplane.Redis` | Redis backplane 与租约存储实现 |
 
-业务项目不应依赖 `Processing.Engine` 下的历史 tiered 类型。公开但未接线的兼容入口均通过 `[Obsolete]` 给出迁移方向。
-
 ## 服务端运行时
 
-`ServerRuntime` 是 standard、named 和 compatibility factory 的共同运行时核心，组件均由 `ServerRuntimeComponentFactory` 创建。
+`ServerRuntime` 是 默认和命名服务端的共同运行时核心，组件均由 `ServerRuntimeComponentFactory` 创建。
 
 每个 runtime 拥有：
 
@@ -50,13 +48,13 @@ TCP / KCP listener ──> Channel Registry ──> fixed worker shards
 - 一个 `MessageDispatcher`；
 - 一个 `ResponseProcessor`。
 
-`IPulseServer.ChannelPool` 不再保存第二份集合，只是权威注册表的只读兼容视图。Server Stop 会停止 listener、等待接入任务、关闭活动 channel，再停止消息引擎；完成后不保留该 server 的活动 socket 或 worker。
+Server Stop 会停止 listener、等待接入任务、关闭活动 channel，再停止消息引擎；完成后不保留该 server 的活动 socket 或 worker。
 
 详细顺序见[服务端运行时](server-runtime.md)和[传输模型](transport-model.md)。
 
 ## 消息执行与资源上界
 
-消息引擎在构造时创建固定数量的 shard。连接只保存轻量 generation lease，并在本次生命周期内绑定一个 shard。
+消息引擎在构造时创建固定数量的 shard。连接只保存轻量连接租约，并在本次生命周期内绑定一个 shard。
 
 | 资源 | 上界来源 |
 |---|---|
@@ -65,7 +63,7 @@ TCP / KCP listener ──> Channel Registry ──> fixed worker shards
 | 响应排队数 | 内部有界响应队列 |
 | 连接对象 | 当前权威 Channel Registry 的活动连接数 |
 
-队列满时立即拒绝，不通过无限等待、每连接后台任务或 adaptive batching 隐藏压力。断开会取消该 generation 的在途工作；同 ID 重连不会继承旧取消、认证上下文或响应。
+队列满时立即拒绝。断开会取消该连接的在途工作。同 ID 重连时，新连接使用独立的请求、认证上下文和响应。
 
 ## Hub 与 Service
 
@@ -78,13 +76,10 @@ services.AddTransient<IPlayerHub, PlayerHub>();
 
 Hub 注入 `IServiceAccessor<PlayerService>`，通过 key 获取受管理实例。`PulseServiceManager` 负责创建、Start、缓存、Stop、Dispose 和可选租约；`TService` 本身不直接注册到 DI，避免产生绕过 Manager 的平行实例。
 
-旧 `PulseServiceFactory` / `PulseHubFactory` 只作兼容保留。迁移方式见[迁移指南](../guides/migration.md)。
-
-## Standard、Named 与 Factory
+## 默认和命名服务端
 
 - `AddPulseServer` 是单实例 Generic Host 推荐入口，自动 Start/Stop。
 - `AddNamedPulseServer` 为每个名称创建独立 runtime、Channel Registry、Router、shard 和队列；统一 HostedService 顺序启动、逆序停止。
-- `PulseServerFactory` 已废弃，只为兼容无 Host 的旧调用；内部仍复用 standard DI 组合并拥有 provider。
 
 Named runtime 共享应用级业务 DI 和生成路由表，因此不是任意不可信租户之间的安全沙箱。
 
@@ -116,7 +111,7 @@ var hub = channel.GetHub<IMyHub>();
 - 运行时配置只暴露实际被读取的选项。
 - 后台任务必须有明确 owner，Stop/Dispose 必须等待同一个缓存生命周期任务。
 - 新用户文档只引用 HelloRPC；专项样例不复制另一套 Quickstart。
-- 集群、Gateway、迁移和兼容 Factory 保持 opt-in，不进入最小单节点认知路径。
+- 集群、Gateway 和 Actor 迁移按需配置，不进入最小单节点认知路径。
 
 ## 相关文档
 

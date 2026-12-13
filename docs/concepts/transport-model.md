@@ -14,7 +14,7 @@
   -> MessageEngine（固定 worker shard + 每 shard 有界队列）
   -> IServiceRoutingTable
   -> ResponseProcessor
-  -> 原连接 generation
+  -> 原物理连接
 ```
 
 这条路径有三个明确边界：
@@ -22,8 +22,6 @@
 1. 传输负责建立连接、收发字节和关闭 socket。
 2. Channel 负责连接身份、认证上下文、请求与响应关联。
 3. 生成的 Hub 代理和路由表负责强类型 RPC。
-
-运行时不会为每条连接创建消息 worker，也不会构造历史的 L1/L2/L3 消息管线、adaptive scheduler 或 `TieredMemoryPool`。
 
 ## 服务端连接所有权
 
@@ -34,15 +32,15 @@ ServerRuntime
   ├─ listeners
   ├─ ServerChannelManager  <- 唯一连接注册表
   ├─ MessageEngine         <- 订阅连接与消息事件
-  └─ ResponseProcessor     <- 按精确 channel generation 回应
+  └─ ResponseProcessor     <- 向原物理连接发送响应
 ```
 
 连接注册成功后，注册表取得 channel 和底层 transport 的所有权：
 
 - 连接断开、超时、Server Stop 或 DI provider Dispose 都会从注册表移除并释放 channel。
 - 同一连接 ID 重连时，旧 channel 的迟到事件不能删除新 channel。
-- 旧 generation 的取消帧、认证上下文和响应不能作用于同 ID 的新连接。
-- `IPulseServer.ChannelPool` 只保留为只读兼容视图；写操作会抛出 `NotSupportedException`。新代码使用 `GetChannel` 和 `GetAllChannels`。
+- 取消帧、认证上下文和响应始终绑定到各自的物理连接实例。
+- 使用 `IPulseServer.GetChannel` 和 `GetAllChannels` 查询连接。
 
 `StopAsync` 是资源边界：它先停止 listener、等待接入任务，再关闭注册表中的活动连接，最后停止消息引擎。返回后不应再有该 server 拥有的活动 socket 或消息 worker。
 
@@ -82,7 +80,7 @@ shard 是逻辑调度分区，不是专用物理线程。它负责连接 lane �
 
 ready 队列中同一 lane 最多出现一次，每次领取一条消息后，仍可执行的 lane 回到队尾。
 单连接并发为 1 时保持执行顺序；大于 1 时不保证业务完成顺序。lane 按物理连接租约区分，
-旧 generation 不得占用新连接的执行名额。Actor 邮箱的只读并发、写入独占及租约 fencing 继续由 Actor 层负责。
+同 ID 重连时，新连接使用独立的执行名额。Actor 邮箱的只读并发、写入独占及租约 fencing 继续由 Actor 层负责。
 
 消息处理的执行上下文沿用 shard 创建时的上下文，入队线程的 `AsyncLocal` 值不能改变它；
 不同处理任务之间的上下文修改也不能泄漏。请求身份和 `PulseContext` 仍由消息处理边界设置和恢复。
@@ -179,7 +177,7 @@ TCP 可分别配置 `MaxSendPacketSize` 和 `MaxReceivePacketSize`。两者限�
 计入发送预算，实际 I/O 返回后才归还，取消通知不能提前释放它。
 其他传输及自定义 TCP 派生类型保留原发送契约：响应工作区有独立预算，超过 64 KiB 不保留，
 packet 继续使用 `MemoryPool`；这些预算均不限制底层池的闲置内存。
-响应发送失败会关闭原连接 generation，避免请求仅能等到超时。
+响应发送失败会关闭原物理连接，避免请求仅能等到超时。
 
 旧客户端 `RentSerializationBuffer` 仍返回 `ArrayBufferWriter<byte>`。每个通道只缓存容量不超过
 64 KiB 的 writer，同时限制为最多 32 个、总容量不超过 256 KiB；关闭通道会清空缓存，迟归还也不会重新填充。
@@ -196,7 +194,7 @@ packet 继续使用 `MemoryPool`；这些预算均不限制底层池的闲置内
 覆盖写锁等待与 socket 写入。尚未开始写入时，调用者取消只撤销本次发送；开始写入后，
 调用者取消由 RPC 响应等待处理，帧仍需完整写完。发送期限到达则关闭整条连接，
 原写操作结束后才归还帧缓冲；取消不保证远端业务未执行。
-内置节点请求先取得请求名额，所有节点发送先取得写入名额，再序列化到最终 TCP 帧。legacy/Gateway 参数直接编码，保持原 `byte[]`
+内置节点请求先取得请求名额，所有节点发送先取得写入名额，再序列化到最终 TCP 帧。Gateway 参数直接编码，保持原 `byte[]`
 wire；V2 保留原版本化信封和外层 `byte[]` 包装。V2 的完整数组借用至序列化结束，切片所需的临时数组与
 帧扩容同时计入发送预算。公开 `Task<byte[]>` 返回值和自定义 `INodeTransport` 收到的帧仍具有独立所有权。
 本地发送容量、包大小或写队列拒绝通过 `RpcAdmissionException` 报告，不关闭健康连接或中断其他在途请求。
@@ -227,13 +225,12 @@ KCP 的有效接收窗口至少为 128 个分片，单条 wire 消息最多 128 
 
 服务端通过 `AddTcp` / `AddKcp` 配置 listener；客户端通过 `ConnectToServerAsync(..., transport: TransportType.TCP/KCP)` 选择传输。两者最终进入相同的 Channel Registry 和固定 shard 消息路径。
 
-## Standard、Named 与 Factory
+## 默认和命名服务端
 
 - `AddPulseServer`：推荐的单 server Generic Host 入口，自动 Start/Stop。
 - `AddNamedPulseServer`：多个独立 runtime；每个名称拥有独立注册表、shard 和队列，统一 HostedService 顺序启动、逆序停止。
-- `PulseServerFactory`：仅作兼容保留并带 `[Obsolete]`；内部仍复用 standard 组合根并拥有其 DI provider。
 
-无论入口如何，运行时组件都由 `ServerRuntimeComponentFactory` 创建；连接表不会复制为第二个 pool。
+两个入口均通过 `ServerRuntimeComponentFactory` 创建运行时组件。
 
 ## 相关文档
 

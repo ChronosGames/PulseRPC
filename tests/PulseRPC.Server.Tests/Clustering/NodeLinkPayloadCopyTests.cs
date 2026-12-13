@@ -11,14 +11,11 @@ namespace PulseRPC.Server.Tests.Clustering;
 
 public sealed class NodeLinkPayloadCopyTests(ITestOutputHelper output)
 {
-    private static readonly Guid MessageId = Guid.Parse("f9be789a-965c-44db-8846-9e123dc61050");
 
     [Theory]
-    [InlineData("actor-ask")]
-    [InlineData("actor-send")]
     [InlineData("gateway-ask")]
     [InlineData("gateway-send")]
-    public void LegacyAndGatewayFrames_AllocateOnlyTheOwnedFramePerPayloadByte(string operation)
+    public void GatewayFrames_AllocateOnlyTheOwnedFramePerPayloadByte(string operation)
     {
         var transport = new CapturingTransport();
         var link = new TransportBackedNodeLink(transport);
@@ -37,11 +34,9 @@ public sealed class NodeLinkPayloadCopyTests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData("actor-ask")]
-    [InlineData("actor-send")]
     [InlineData("gateway-ask")]
     [InlineData("gateway-send")]
-    public void LegacyAndGatewayFrames_PreserveByteArrayWireAndIndependentFrameOwnership(string operation)
+    public void GatewayFrames_PreserveByteArrayWireAndIndependentFrameOwnership(string operation)
     {
         var transport = new CapturingTransport();
         var link = new TransportBackedNodeLink(transport);
@@ -53,8 +48,6 @@ public sealed class NodeLinkPayloadCopyTests(ITestOutputHelper output)
         EnvelopeRelay.TryReadHeader(firstFrame, out var header, out var payload).Should().BeTrue();
         var expected = operation switch
         {
-            "actor-ask" => MemoryPackSerializer.Serialize(("Hub", "key", (ushort)7, body.ToArray(), "source", "reply")),
-            "actor-send" => MemoryPackSerializer.Serialize(("Hub", "key", (ushort)7, body.ToArray(), "source", "reply", MessageId)),
             "gateway-ask" => MemoryPackSerializer.Serialize(("connection", (ushort)7, body.ToArray(), 3000)),
             "gateway-send" => MemoryPackSerializer.Serialize(("connection", body.ToArray())),
             _ => throw new ArgumentOutOfRangeException(nameof(operation)),
@@ -64,8 +57,6 @@ public sealed class NodeLinkPayloadCopyTests(ITestOutputHelper output)
             "header defaults, including the legacy zero timestamp, must remain byte-compatible");
         header.MethodId.Should().Be(operation switch
         {
-            "actor-ask" => NodeWireProtocol.AskActorProtocolId,
-            "actor-send" => NodeWireProtocol.SendActorProtocolId,
             "gateway-ask" => GatewayProtocolIds.RelayAskConnection,
             _ => GatewayProtocolIds.RelayPushFrame,
         });
@@ -85,13 +76,7 @@ public sealed class NodeLinkPayloadCopyTests(ITestOutputHelper output)
 
     private static void Invoke(TransportBackedNodeLink link, string operation, ReadOnlyMemory<byte> body)
     {
-        if (operation == "actor-ask")
-        {
-            var call = link.AskActorAsync("node", "Hub", "key", 7, body, "source", "reply");
-            Assert.True(call.IsCompletedSuccessfully);
-            _ = call.Result;
-        }
-        else if (operation == "gateway-ask")
+        if (operation == "gateway-ask")
         {
             var call = link.AskConnectionAsync("node", "connection", 7, body, TimeSpan.FromSeconds(3));
             Assert.True(call.IsCompletedSuccessfully);
@@ -99,9 +84,7 @@ public sealed class NodeLinkPayloadCopyTests(ITestOutputHelper output)
         }
         else
         {
-            var call = operation == "actor-send"
-                ? link.SendActorAsync("node", "Hub", "key", 7, body, "source", "reply", messageId: MessageId)
-                : link.SendToConnectionAsync("node", "connection", body);
+            var call = link.SendToConnectionAsync("node", "connection", body);
             Assert.True(call.IsCompletedSuccessfully);
             call.GetAwaiter().GetResult();
         }

@@ -1,17 +1,12 @@
 namespace PulseRPC.Server.Clustering;
 
 /// <summary>
-/// 节点 wire 的兼容与反序列化安全限制。
+/// 节点 wire 的反序列化安全限制。
 /// </summary>
 public sealed class ClusterNodeWireOptions
 {
     /// <summary>节点认证凭据允许的最大字节数。默认 64 KiB。</summary>
     public int MaxNodeCredentialSize { get; set; } = 64 * 1024;
-
-    /// <summary>
-    /// 是否接受没有版本/能力/lease/caller 的历史 Actor 协议。默认关闭；仅用于滚动升级窗口。
-    /// </summary>
-    public bool AllowLegacyActorProtocol { get; set; }
 
     /// <summary>Caller 最多包含的 identity 数量。</summary>
     public int MaxIdentityCount { get; set; } = 8;

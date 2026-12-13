@@ -21,6 +21,17 @@ public sealed class ManagedActorMigrationTests
     private const string Key = "one";
 
     [Fact]
+    public async Task MigrateOut_ToLocalNode_Throws()
+    {
+        await using var cluster = await Cluster.CreateAsync();
+        var action = () => cluster.Source.MigrateOutAsync(Hub, Key, "a", cluster.Actor);
+
+        await action.Should().ThrowAsync<InvalidOperationException>();
+        cluster.Actor.Captures.Should().Be(0);
+        cluster.Actor.Disposed.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task ReserveAppliedThenReplyLost_RetryKeepsSameMigrationAndSource()
     {
         var store = new FaultingStore { LoseReserveReply = true };
@@ -285,8 +296,6 @@ public sealed class ManagedActorMigrationTests
         public bool SawReservedTarget;
         public int Confirmations;
         public int Aborts;
-        public async ValueTask SendSnapshotAsync(string targetNodeId, string hub, string key, byte[] snapshot, CancellationToken cancellationToken = default)
-            => _ = await Target.MigrateInAsync(hub, key, snapshot, new Actor(), cancellationToken);
         public async ValueTask PrepareMigrationAsync(string targetNodeId, string hub, string key, string migrationId, byte[] snapshot, CancellationToken cancellationToken = default)
         {
             await Target.PrepareMigrationInAsync(hub, key, migrationId, snapshot, cancellationToken);
@@ -330,8 +339,7 @@ public sealed class ManagedActorMigrationTests
             return result;
         }
         private ActorMigrationCoordinator Coordinator(string node, PulseServiceManager manager, TimeSpan? timeout)
-            => new(Directory, Link, Options.Create(new ClusterTopologyOptions { LocalNodeId = node, CallTimeout = timeout ?? TimeSpan.FromSeconds(30) }), null, manager,
-                NullLogger<ActorMigrationCoordinator>.Instance);
+            => new(Directory, Link, Options.Create(new ClusterTopologyOptions { LocalNodeId = node, CallTimeout = timeout ?? TimeSpan.FromSeconds(30) }), manager);
         public async ValueTask DisposeAsync()
         { await SourceManager.DisposeAsync(); await TargetManager.DisposeAsync(); }
     }

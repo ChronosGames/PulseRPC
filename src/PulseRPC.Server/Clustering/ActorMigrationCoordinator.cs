@@ -2,7 +2,6 @@ using System;
 using System.Collections.Concurrent;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using PulseRPC.Clustering;
 using PulseRPC.Abstractions.Clustering;
@@ -36,10 +35,11 @@ namespace PulseRPC.Server.Clustering;
 public sealed class ActorMigrationCoordinator
 {
     private readonly IActorDirectory _directory;
-    private readonly IActorStateTransport _stateTransport;
+    private readonly IActorMigrationTransport _transport;
+    private readonly IActorLeaseMigration _leases;
     private readonly IActorLeaseHeartbeat? _leaseHeartbeat;
     private readonly string _localNodeId;
-    private readonly PulseServiceManager? _serviceManager;
+    private readonly PulseServiceManager _serviceManager;
     private readonly TimeSpan _operationTimeout;
     private readonly ConcurrentDictionary<(string Hub, string Key), (string Id, byte[] Snapshot)> _prepared = new();
     private readonly ConcurrentDictionary<(string Hub, string Key), OutgoingMigration> _outgoing = new();
@@ -48,37 +48,17 @@ public sealed class ActorMigrationCoordinator
     private const int MaxSnapshotBytes = 4 * 1024 * 1024;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _migrationGates = new(StringComparer.Ordinal);
 
-    /// <summary>创建迁移协调器。</summary>
-    public ActorMigrationCoordinator(
-        IActorDirectory directory,
-        IActorStateTransport stateTransport,
-        IOptions<ClusterTopologyOptions> topologyOptions,
-        ILogger<ActorMigrationCoordinator> logger)
-        : this(directory, stateTransport, topologyOptions, null, logger)
-    {
-    }
-
-    /// <summary>创建迁移协调器，并在迁入成功后接管 Actor 租约心跳。</summary>
-    public ActorMigrationCoordinator(
-        IActorDirectory directory,
-        IActorStateTransport stateTransport,
-        IOptions<ClusterTopologyOptions> topologyOptions,
-        IActorLeaseHeartbeat? leaseHeartbeat,
-        ILogger<ActorMigrationCoordinator> logger)
-        : this(directory, stateTransport, topologyOptions, leaseHeartbeat, null, logger)
-    {
-    }
-
     /// <summary>Creates a migration coordinator that publishes restored instances through the normal service manager.</summary>
-    public ActorMigrationCoordinator(IActorDirectory directory, IActorStateTransport stateTransport,
-        IOptions<ClusterTopologyOptions> topologyOptions, IActorLeaseHeartbeat? leaseHeartbeat,
-        PulseServiceManager? serviceManager, ILogger<ActorMigrationCoordinator> logger)
+    public ActorMigrationCoordinator(IActorDirectory directory, IActorMigrationTransport transport,
+        IOptions<ClusterTopologyOptions> topologyOptions, PulseServiceManager serviceManager,
+        IActorLeaseHeartbeat? leaseHeartbeat = null)
     {
         _directory = directory ?? throw new ArgumentNullException(nameof(directory));
-        _stateTransport = stateTransport ?? throw new ArgumentNullException(nameof(stateTransport));
+        _leases = directory as IActorLeaseMigration
+            ?? throw new NotSupportedException("The directory does not support migration.");
+        _transport = transport ?? throw new ArgumentNullException(nameof(transport));
         _leaseHeartbeat = leaseHeartbeat;
-        _serviceManager = serviceManager;
-        ArgumentNullException.ThrowIfNull(logger);
+        _serviceManager = serviceManager ?? throw new ArgumentNullException(nameof(serviceManager));
 
         ArgumentNullException.ThrowIfNull(topologyOptions);
         _localNodeId = topologyOptions.Value?.LocalNodeId ?? string.Empty;
@@ -111,10 +91,6 @@ public sealed class ActorMigrationCoordinator
         {
             throw new InvalidOperationException("迁出目标不能是本节点。");
         }
-
-        if (_stateTransport is not IActorMigrationTransport transport || _directory is not IActorLeaseMigration leases
-            || _serviceManager is null)
-            throw new NotSupportedException("Safe migration requires a migration-capable transport, shared lease store and service manager.");
 
         var migrationGate = GetMigrationGate(hub, key);
         await migrationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -150,7 +126,7 @@ public sealed class ActorMigrationCoordinator
                 bool reserved;
                 try
                 {
-                    reserved = await leases.ReserveMigrationAsync(hub, key, _localNodeId, outgoing.SourceLeaseId,
+                    reserved = await _leases.ReserveMigrationAsync(hub, key, _localNodeId, outgoing.SourceLeaseId,
                         targetNodeId, outgoing.Id, token).AsTask().WaitAsync(token).ConfigureAwait(false);
                 }
                 catch
@@ -158,7 +134,7 @@ public sealed class ActorMigrationCoordinator
                     // A lost reserve ACK may already have frozen the shared lease. Keep
                     // the same transaction and only freeze local execution after proof.
                     using var confirmation = new CancellationTokenSource(_operationTimeout);
-                    if (await leases.ValidateMigrationAsync(hub, key, targetNodeId, outgoing.Id, confirmation.Token)
+                    if (await _leases.ValidateMigrationAsync(hub, key, targetNodeId, outgoing.Id, confirmation.Token)
                             .AsTask().WaitAsync(confirmation.Token).ConfigureAwait(false)
                         && await _directory.ResolveAsync(hub, key, confirmation.Token).AsTask().WaitAsync(confirmation.Token).ConfigureAwait(false) is { } pending)
                         SetMigrationPlacement(hub, key, pending);
@@ -184,7 +160,7 @@ public sealed class ActorMigrationCoordinator
                 var current = await _directory.ResolveAsync(hub, key, token).ConfigureAwait(false);
                 if (IsCommittedTarget(current, targetNodeId, outgoing.Id))
                 {
-                    var published = await transport.CompleteMigrationAsync(targetNodeId, hub, key, outgoing.Id, token)
+                    var published = await _transport.CompleteMigrationAsync(targetNodeId, hub, key, outgoing.Id, token)
                         .AsTask().WaitAsync(token).ConfigureAwait(false);
                     if (!IsCommittedTarget(published, targetNodeId, outgoing.Id))
                         throw new InvalidOperationException("The target did not confirm the transferred generation.");
@@ -194,11 +170,11 @@ public sealed class ActorMigrationCoordinator
 
                 if (current is { } source && source.NodeId == _localNodeId && source.LeaseId != outgoing.Id + ":rollback")
                 {
-                    await transport.PrepareMigrationAsync(targetNodeId, hub, key, outgoing.Id, outgoing.Snapshot, token)
+                    await _transport.PrepareMigrationAsync(targetNodeId, hub, key, outgoing.Id, outgoing.Snapshot, token)
                         .AsTask().WaitAsync(token).ConfigureAwait(false);
                     await _serviceManager.RetireMigrationAsync(hub, key, outgoing.Id).AsTask().WaitAsync(token).ConfigureAwait(false);
                     _leaseHeartbeat?.Untrack(hub, key, source.LeaseId);
-                    current = await leases.TransferMigrationAsync(hub, key, outgoing.Id, token).ConfigureAwait(false);
+                    current = await _leases.TransferMigrationAsync(hub, key, outgoing.Id, token).ConfigureAwait(false);
                 }
                 if (current is null || current.Value.NodeId != targetNodeId || current.Value.LeaseId != outgoing.Id)
                     throw new InvalidOperationException("The migration reservation was lost before target activation.");
@@ -209,7 +185,7 @@ public sealed class ActorMigrationCoordinator
                     token.ThrowIfCancellationRequested();
                     try
                     {
-                        var target = await transport.CompleteMigrationAsync(targetNodeId, hub, key, outgoing.Id, token)
+                        var target = await _transport.CompleteMigrationAsync(targetNodeId, hub, key, outgoing.Id, token)
                             .AsTask().WaitAsync(token).ConfigureAwait(false);
                         if (!IsCommittedTarget(target, targetNodeId, outgoing.Id))
                             throw new InvalidOperationException("The target did not confirm the transferred generation.");
@@ -235,7 +211,7 @@ public sealed class ActorMigrationCoordinator
                 {
                     try
                     {
-                        var published = await transport.CompleteMigrationAsync(targetNodeId, hub, key, outgoing.Id, recovery.Token)
+                        var published = await _transport.CompleteMigrationAsync(targetNodeId, hub, key, outgoing.Id, recovery.Token)
                             .AsTask().WaitAsync(recovery.Token).ConfigureAwait(false);
                         if (!IsCommittedTarget(published, targetNodeId, outgoing.Id))
                             throw new InvalidOperationException("The target did not confirm the transferred generation.");
@@ -256,16 +232,16 @@ public sealed class ActorMigrationCoordinator
                 }
                 try
                 {
-                    if (!await transport.AbortMigrationAsync(targetNodeId, hub, key, outgoing.Id, recovery.Token)
+                    if (!await _transport.AbortMigrationAsync(targetNodeId, hub, key, outgoing.Id, recovery.Token)
                             .AsTask().WaitAsync(recovery.Token).ConfigureAwait(false))
                         throw new InvalidOperationException("Target outcome is uncertain; its lease must not be rolled back.");
                     await _serviceManager.RetireMigrationAsync(hub, key, outgoing.Id).AsTask().WaitAsync(recovery.Token).ConfigureAwait(false);
                     if (current is { } previous && previous.NodeId == _localNodeId)
                         _leaseHeartbeat?.Untrack(hub, key, previous.LeaseId);
-                    var restored = await leases.RollbackMigrationAsync(hub, key, outgoing.Id, recovery.Token).ConfigureAwait(false)
+                    var restored = await _leases.RollbackMigrationAsync(hub, key, outgoing.Id, recovery.Token).ConfigureAwait(false)
                         ?? throw new InvalidOperationException("Migration lease was lost; automatic source restoration is unsafe.");
                     await RestoreManagedAsync(hub, key, outgoing.Id, outgoing.Snapshot, restored, recovery.Token).ConfigureAwait(false);
-                    var committed = await leases.CompleteMigrationAsync(hub, key, outgoing.Id, recovery.Token).ConfigureAwait(false)
+                    var committed = await _leases.CompleteMigrationAsync(hub, key, outgoing.Id, recovery.Token).ConfigureAwait(false)
                         ?? throw new InvalidOperationException("Source rollback lost its lease before publication.");
                     SetMigrationPlacement(hub, key, committed);
                     FinishOutgoing(hub, key, outgoing.Id);
@@ -313,14 +289,14 @@ public sealed class ActorMigrationCoordinator
     }
     private void FinishOutgoing(string hub, string key, string id)
     {
-        _serviceManager!.CompleteMigration(hub, key, id);
+        _serviceManager.CompleteMigration(hub, key, id);
         if (_outgoing.TryRemove((hub, key), out _)) _outgoingSlots.Release();
     }
 
     private async ValueTask RestoreManagedAsync(string hub, string key, string id, byte[] snapshot,
         ActorPlacement placement, CancellationToken cancellationToken)
     {
-        await _serviceManager!.ActivateMigrationAsync(hub, key, id, async (service, token) =>
+        await _serviceManager.ActivateMigrationAsync(hub, key, id, async (service, token) =>
         {
             (_leaseHeartbeat as IActorLeaseBinding)?.BindService(hub, key, placement, service);
             // The shared reservation cannot expire, but local execution still has a
@@ -344,13 +320,11 @@ public sealed class ActorMigrationCoordinator
         ArgumentException.ThrowIfNullOrEmpty(migrationId);
         if (snapshot.Length > MaxSnapshotBytes)
             throw new ArgumentOutOfRangeException(nameof(snapshot), "An Actor migration snapshot cannot exceed 4 MiB.");
-        var manager = _serviceManager ?? throw new NotSupportedException("Migration requires a service manager.");
-        var leases = _directory as IActorLeaseMigration ?? throw new NotSupportedException("The directory does not support migration.");
         var gate = GetMigrationGate(hub, key);
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (!await leases.ValidateMigrationAsync(hub, key, _localNodeId, migrationId, cancellationToken).ConfigureAwait(false))
+            if (!await _leases.ValidateMigrationAsync(hub, key, _localNodeId, migrationId, cancellationToken).ConfigureAwait(false))
                 throw new InvalidOperationException("No active source migration reservation exists for this snapshot.");
             if (_prepared.TryGetValue((hub, key), out var previous))
             {
@@ -362,7 +336,7 @@ public sealed class ActorMigrationCoordinator
                 throw new InvalidOperationException("The coordinator already has 16 prepared migrations.");
             try
             {
-                await manager.ReserveMigrationAsync(hub, key, migrationId, null, cancellationToken).ConfigureAwait(false);
+                await _serviceManager.ReserveMigrationAsync(hub, key, migrationId, null, cancellationToken).ConfigureAwait(false);
                 _prepared[(hub, key)] = (migrationId, snapshot.ToArray());
             }
             catch { _preparedSlots.Release(); throw; }
@@ -374,8 +348,6 @@ public sealed class ActorMigrationCoordinator
     public async ValueTask<ActorPlacement> CompleteMigrationInAsync(string hub, string key, string migrationId,
         CancellationToken cancellationToken = default)
     {
-        var leases = _directory as IActorLeaseMigration ?? throw new NotSupportedException("The directory does not support migration.");
-        var manager = _serviceManager ?? throw new NotSupportedException("Migration requires a service manager.");
         var gate = GetMigrationGate(hub, key);
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -384,7 +356,7 @@ public sealed class ActorMigrationCoordinator
             if (IsCommittedTarget(placement, _localNodeId, migrationId))
             {
                 SetMigrationPlacement(hub, key, placement!.Value);
-                manager.CompleteMigration(hub, key, migrationId);
+                _serviceManager.CompleteMigration(hub, key, migrationId);
                 if (_prepared.TryRemove((hub, key), out _)) _preparedSlots.Release();
                 return placement!.Value;
             }
@@ -392,10 +364,10 @@ public sealed class ActorMigrationCoordinator
                 || !placement.Value.IsMigrating || !_prepared.TryGetValue((hub, key), out var prepared) || prepared.Id != migrationId)
                 throw new InvalidOperationException("No matching prepared snapshot and transferred target lease exist.");
             await RestoreManagedAsync(hub, key, migrationId, prepared.Snapshot, placement.Value, cancellationToken).ConfigureAwait(false);
-            var committed = await leases.CompleteMigrationAsync(hub, key, migrationId, cancellationToken).ConfigureAwait(false)
+            var committed = await _leases.CompleteMigrationAsync(hub, key, migrationId, cancellationToken).ConfigureAwait(false)
                 ?? throw new InvalidOperationException("Target lost its lease before publication.");
             SetMigrationPlacement(hub, key, committed);
-            manager.CompleteMigration(hub, key, migrationId);
+            _serviceManager.CompleteMigration(hub, key, migrationId);
             if (_prepared.TryRemove((hub, key), out _)) _preparedSlots.Release();
             return committed;
         }
@@ -406,8 +378,6 @@ public sealed class ActorMigrationCoordinator
     public async ValueTask<bool> AbortMigrationInAsync(string hub, string key, string migrationId,
         CancellationToken cancellationToken = default)
     {
-        var manager = _serviceManager ?? throw new NotSupportedException("Migration requires a service manager.");
-        var leases = _directory as IActorLeaseMigration ?? throw new NotSupportedException("The directory does not support migration.");
         var gate = GetMigrationGate(hub, key);
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -417,38 +387,21 @@ public sealed class ActorMigrationCoordinator
             if (_prepared.TryGetValue((hub, key), out var prepared))
             {
                 if (prepared.Id != migrationId) throw new InvalidOperationException("Another migration owns this target.");
-                await manager.RetireMigrationAsync(hub, key, migrationId).AsTask().WaitAsync(cancellationToken).ConfigureAwait(false);
+                await _serviceManager.RetireMigrationAsync(hub, key, migrationId).AsTask().WaitAsync(cancellationToken).ConfigureAwait(false);
                 _leaseHeartbeat?.Untrack(hub, key, migrationId);
-                manager.CompleteMigration(hub, key, migrationId);
+                _serviceManager.CompleteMigration(hub, key, migrationId);
                 if (_prepared.TryRemove((hub, key), out _)) _preparedSlots.Release();
             }
             // Fence late Prepare/Complete packets before acknowledging a stopped target.
             // Source rollback repeats this same CAS idempotently before restoring state.
-            if (await leases.ValidateMigrationAsync(hub, key, _localNodeId, migrationId, cancellationToken).ConfigureAwait(false)
-                && await leases.RollbackMigrationAsync(hub, key, migrationId, cancellationToken).ConfigureAwait(false) is null)
+            if (await _leases.ValidateMigrationAsync(hub, key, _localNodeId, migrationId, cancellationToken).ConfigureAwait(false)
+                && await _leases.RollbackMigrationAsync(hub, key, migrationId, cancellationToken).ConfigureAwait(false) is null)
                 throw new InvalidOperationException("The target could not fence its aborted migration.");
             return true;
         }
         finally { gate.Release(); }
     }
 
-    /// <summary>
-    /// 兼容旧签名。直接导入外部 Actor 无法安全发布到服务管理器，始终拒绝；请使用准备/确认迁入接口。
-    /// </summary>
-    /// <param name="hub">目标 Hub 名称。</param>
-    /// <param name="key">Actor 实例键。</param>
-    /// <param name="snapshot">迁出节点捕获的状态快照（可能为空）。</param>
-    /// <param name="localActor">本节点新建的 Actor 实例（若实现 <see cref="IActorStateSnapshot"/> 则恢复状态）。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>迁入后取得的放置信息。</returns>
-    public Task<ActorPlacement> MigrateInAsync(string hub, string key, byte[] snapshot, IPulseService localActor, CancellationToken cancellationToken = default)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(hub);
-        ArgumentException.ThrowIfNullOrEmpty(key);
-        ArgumentNullException.ThrowIfNull(snapshot);
-        ArgumentNullException.ThrowIfNull(localActor);
-        throw new NotSupportedException("Direct Actor import cannot safely publish an externally created instance. Use PrepareMigrationInAsync and CompleteMigrationInAsync with a service manager.");
-    }
     private SemaphoreSlim GetMigrationGate(string hub, string key)
         => _migrationGates.GetOrAdd($"{hub}:{key}", static _ => new SemaphoreSlim(1, 1));
 

@@ -7,7 +7,6 @@ abstract PulseRPC.Channels.TransportChannelBase.LocalEndPoint.get -> System.Net.
 abstract PulseRPC.Channels.TransportChannelBase.RemoteEndPoint.get -> System.Net.EndPoint?
 abstract PulseRPC.Channels.TransportChannelBase.SendAsync(System.ReadOnlyMemory<byte> data, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
 const PulseRPC.Abstractions.Transport.Batching.TransportMetrics.MeterName = "PulseRPC.Shared" -> string!
-const PulseRPC.Clustering.NodeWireProtocol.AskActorProtocolId = 64895 -> ushort
 const PulseRPC.Clustering.NodeWireProtocol.AskActorV2ProtocolId = 64896 -> ushort
 const PulseRPC.Clustering.NodeWireProtocol.AuthenticateProtocolId = 54564 -> ushort
 const PulseRPC.Clustering.NodeWireProtocol.ClusterInternalHubName = "ClusterInternalHub" -> string!
@@ -18,7 +17,6 @@ const PulseRPC.Clustering.NodeWireProtocol.NegotiatedCapabilitiesPropertyName = 
 const PulseRPC.Clustering.NodeWireProtocol.NegotiatedNodeIdPropertyName = "PulseRPC.Cluster.NodeId" -> string!
 const PulseRPC.Clustering.NodeWireProtocol.NegotiatedWireVersionPropertyName = "PulseRPC.Cluster.WireVersion" -> string!
 const PulseRPC.Clustering.NodeWireProtocol.NegotiateProtocolId = 54565 -> ushort
-const PulseRPC.Clustering.NodeWireProtocol.SendActorProtocolId = 13216 -> ushort
 const PulseRPC.Clustering.NodeWireProtocol.SendActorV2ProtocolId = 13217 -> ushort
 const PulseRPC.Clustering.NodeWireProtocol.SupportedCapabilities = PulseRPC.Clustering.NodeTransportCapabilities.VersionedActorEnvelope | PulseRPC.Clustering.NodeTransportCapabilities.ClaimsPrincipal | PulseRPC.Clustering.NodeTransportCapabilities.LeaseFencing | PulseRPC.Clustering.NodeTransportCapabilities.HubProtocolValidation | PulseRPC.Clustering.NodeTransportCapabilities.MutualNodeAuthentication -> PulseRPC.Clustering.NodeTransportCapabilities
 const PulseRPC.Gateway.GatewayProtocolIds.FrontRelayAsk = 12525 -> ushort
@@ -491,8 +489,6 @@ PulseRPC.Clustering.IActorLeaseStore.ResolveAsync(string! hub, string! key, Syst
 PulseRPC.Clustering.IActorStateSnapshot
 PulseRPC.Clustering.IActorStateSnapshot.CaptureStateAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<byte[]!>
 PulseRPC.Clustering.IActorStateSnapshot.RestoreStateAsync(byte[]! state, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-PulseRPC.Clustering.IActorStateTransport
-PulseRPC.Clustering.IActorStateTransport.SendSnapshotAsync(string! targetNodeId, string! hub, string! key, byte[]! snapshot, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 PulseRPC.Clustering.IClusterMembership
 PulseRPC.Clustering.IClusterMembership.Changed -> System.Action?
 PulseRPC.Clustering.IClusterMembership.LiveNodeIds.get -> System.Collections.Generic.IReadOnlyList<string!>!
@@ -1141,12 +1137,6 @@ PulseRPC.Scheduling.IServiceContext.IsAuthenticated.get -> bool
 PulseRPC.Scheduling.IServiceContext.ServiceId.get -> string?
 PulseRPC.Scheduling.IServiceContext.ServiceId.set -> void
 PulseRPC.Scheduling.IServiceContext.ServiceName.get -> string!
-PulseRPC.Scheduling.IServiceScheduler
-PulseRPC.Scheduling.IServiceScheduler.GetMetrics() -> PulseRPC.Scheduling.SchedulerMetrics!
-PulseRPC.Scheduling.IServiceScheduler.IsRunning.get -> bool
-PulseRPC.Scheduling.IServiceScheduler.ScheduleAsync(PulseRPC.Scheduling.ServiceSchedulingKey key, System.Func<System.Threading.Tasks.Task!>! work, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
-PulseRPC.Scheduling.IServiceScheduler.StartAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
-PulseRPC.Scheduling.IServiceScheduler.StopAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 PulseRPC.Scheduling.SchedulerMetrics
 PulseRPC.Scheduling.SchedulerMetrics.ActiveThreadCount.get -> int
 PulseRPC.Scheduling.SchedulerMetrics.ActiveThreadCount.set -> void

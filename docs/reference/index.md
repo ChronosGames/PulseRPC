@@ -81,8 +81,7 @@
 - 每个 shard 有一个长期调度循环、连接轮询队列和配置的在途上限。队列满时本次入队立即失败，载荷所有权和请求取消状态在拒绝路径释放。单连接并发大于 `1` 时不保证跨请求顺序。
 - 连接断开会停用 generation-scoped lease 并取消在途 handler；旧队列项不会在同 ID 重连后进入新连接。
 - 停机会停止新连接和新入队，等待连接停用及所有固定 worker 完成积压终结清理，再停止 dispatcher 和响应处理器。
-- 当前消息引擎不使用每连接 L1/L2/L3、adaptive batching 或 `TieredMemoryPool`。对应已发布 API 只作兼容保留，并带有 `[Obsolete]`。
-- 队列事实通过 `RuntimeQueueMetrics` 的 `message-engine.shard` 实例报告；不要把旧 tiered monitoring DTO 当作当前指标源。
+- 队列事实通过 `RuntimeQueueMetrics` 的 `message-engine.shard` 实例报告。
 
 ## 集群租约事实
 

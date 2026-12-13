@@ -167,7 +167,7 @@ using var host = Microsoft.Extensions.Hosting.Host.CreateDefaultBuilder(args)
             var index = Array.IndexOf(new[] { "gateway", "game-a", "game-b" }, node);
             services.AddHostedService(provider => new GameOperations(adminBase + index, node,
                 provider.GetRequiredService<GameAdmission>(), provider.GetRequiredService<DrainDirectory>(),
-                provider.GetRequiredService<PulseServiceManager>(), provider.GetRequiredService<PulseRPC.Server.Processing.Engine.ITieredMessageEngine>(),
+                provider.GetRequiredService<PulseServiceManager>(), provider.GetRequiredService<PulseRPC.Server.Processing.Engine.IMessageEngine>(),
                 provider.GetRequiredService<GameDispatcher>(), source, redis, provider.GetRequiredService<ILogger<GameOperations>>()));
         }
     }).Build();

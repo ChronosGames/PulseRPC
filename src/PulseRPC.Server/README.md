@@ -23,7 +23,7 @@ PulseRPC.Server 是 PulseRPC 的服务端运行时。当前实现围绕 `IPulseH
 
 ## 消息执行与背压
 
-`PulseServerOptions` 是服务端运行时的有效配置入口。消息引擎构造时创建固定数量的 shard，不再为每条连接创建独立 worker、L1/L2/L3 管线或 adaptive scheduler：
+`PulseServerOptions` 是服务端运行时的有效配置入口。消息引擎构造时创建固定数量的 shard，每个物理连接在整个生命周期内绑定到一个 shard。
 
 ```csharp
 services.AddPulseServer(options =>
@@ -50,8 +50,6 @@ services.AddPulseServer(options =>
 - 入站容量耗尽时 Request 返回 `SERVER_BUSY`；响应队列也满时关闭对应物理连接，使调用方及时失败。OneWay 没有响应，不适合未经业务确认的资产变更。自定义 `IResponseProcessor` 应实现非阻塞的 `TryProcessMessageResult`，默认返回 `false`。
 - `MaxRequestTimeoutMs` 从本节点入队开始计时，取服务端上限和客户端期限中的较小值；客户端未传期限时使用服务端上限。过期排队项不进入业务，返回 `TIMEOUT`。执行中超时依赖合作式取消，不能回滚数据库操作，也不会提前释放执行槽。
 - 关闭服务器时会停止接收、取消连接工作并等待实际在途工作完成清理。
-
-旧的 `MessageEngineConfiguration`、`TieredEngineManagerOptions`、`TieredMessageProcessorOptions` 和 `ServerPreset` 已仅作二进制兼容保留，不再控制运行时。迁移清单见[迁移指南](../../docs/guides/migration.md)。
 
 ## 有状态服务
 

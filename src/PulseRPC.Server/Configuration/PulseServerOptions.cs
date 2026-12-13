@@ -1,6 +1,4 @@
-﻿using PulseRPC.Server.Services;
-using PulseRPC.Server.Processing.Pipeline;
-using PulseRPC.Shared;
+﻿using PulseRPC.Shared;
 
 namespace PulseRPC.Server.Configuration;
 
@@ -50,43 +48,11 @@ public sealed class PulseServerOptions
     /// <summary>请求在本节点排队和执行的总期限上限；0 保留客户端期限。</summary>
     public int MaxRequestTimeoutMs { get; set; }
 
-    // === Pipeline Configuration ===
-
     /// <summary>
-    /// Configuration for backpressure policy component.
-    /// </summary>
-    [Obsolete("This property is not connected to the server runtime. Configure MessageWorkerShardCount and MessageQueueCapacityPerShard instead.", false)]
-    public BackpressurePolicyOptions BackpressurePolicy { get; set; } = new();
-
-    // === General Server Options ===
-
-    /// <summary>
-    /// Default timeout for server operations.
-    /// Default: 30 seconds.
-    /// </summary>
-    [Obsolete("This property is not connected to the server runtime.", false)]
-    public TimeSpan DefaultOperationTimeout { get; set; } = TimeSpan.FromSeconds(30);
-
-    /// <summary>
-    /// Maximum number of concurrent operations.
-    /// Default: 1000.
-    /// </summary>
-    [Obsolete("This property is not connected to the server runtime. Use MessageWorkerShardCount to bound dispatch concurrency.", false)]
-    public int MaxConcurrentOperations { get; set; } = 1000;
-
-    /// <summary>
-    /// Enable detailed logging for debugging.
-    /// Default: false.
-    /// </summary>
-    [Obsolete("This property is not connected to logging. Configure Microsoft.Extensions.Logging instead.", false)]
-    public bool EnableDetailedLogging { get; set; } = false;
-
-    /// <summary>
-    /// P-6：启用 facet 级 client-facing 可见性门闸的强制检查。
+    /// 启用 facet 级 client-facing 可见性检查。
     /// </summary>
     /// <remarks>
-    /// 默认 <c>false</c>，以保持向后兼容——现有项目在未主动开启前，未标注 <see cref="PulseRPC.ClientFacingAttribute"/>
-    /// 的方法仍可像升级前一样被外部客户端调用。显式设置为 <c>true</c> 后，只有标注了
+    /// 默认 <c>false</c>。启用后，只有标注了
     /// <see cref="PulseRPC.ClientFacingAttribute"/>（facet 级或方法级）的方法才允许外部客户端调用，
     /// 其余方法即使实现了业务鉴权逻辑也会被协议框架层直接拒绝（<see cref="PulseRPC.Server.Security.ClientFacingAccessDeniedException"/>）。
     /// </remarks>
@@ -130,18 +96,6 @@ public sealed class PulseServerOptions
             MaxPendingMessageBytesPerConnection < 0 || MaxRequestTimeoutMs < 0)
             throw new InvalidOperationException("Message admission budgets must not be negative");
 
-    }
-
-    /// <summary>
-    /// 应用预设配置
-    /// </summary>
-    /// <param name="preset">预设模式</param>
-    /// <returns>当前选项实例，支持链式调用</returns>
-    [Obsolete("Server presets are not connected to runtime behavior. Configure transports and message shard settings explicitly.", false)]
-    public PulseServerOptions UsePreset(ServerPreset preset)
-    {
-        ServerPresets.ApplyPreset(this, preset);
-        return this;
     }
 
     /// <summary>

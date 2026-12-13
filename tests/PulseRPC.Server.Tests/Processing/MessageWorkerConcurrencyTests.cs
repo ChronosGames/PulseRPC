@@ -29,7 +29,6 @@ public sealed class MessageWorkerConcurrencyTests
                 else nextOnSlow.TrySetResult();
             }
             else fastCompleted.TrySetResult();
-            return ProcessingResult.SuccessResult(null);
         }, _ => { }, NullLogger.Instance, maxConcurrency: 2);
         try
         {
@@ -59,7 +58,7 @@ public sealed class MessageWorkerConcurrencyTests
                 release.Wait();
             }
             else fastCompleted.TrySetResult();
-            return ValueTask.FromResult(ProcessingResult.SuccessResult(null));
+            return ValueTask.CompletedTask;
         }, _ => { }, NullLogger.Instance, maxConcurrency: 2);
         try
         {
@@ -86,7 +85,6 @@ public sealed class MessageWorkerConcurrencyTests
                 await release.Task;
             }
             else fast.TrySetResult();
-            return ProcessingResult.SuccessResult(null);
         }, _ => { }, NullLogger.Instance, maxConcurrency: 2, maxConcurrencyPerConnection: 2);
         try
         {
@@ -111,7 +109,6 @@ public sealed class MessageWorkerConcurrencyTests
         {
             if (Interlocked.Increment(ref calls) == 2) entered.TrySetResult();
             await release.Task; // Deliberately ignores cancellation.
-            return ProcessingResult.SuccessResult(null);
         }, _ => { if (Interlocked.Increment(ref finalized) == 2) backlogDropped.TrySetResult(); },
             NullLogger.Instance, maxConcurrency: 2, maxConcurrencyPerConnection: 2);
         Task? disposal = null;
@@ -165,7 +162,6 @@ public sealed class MessageWorkerConcurrencyTests
                 secondEntered.TrySetResult();
             }
             observed[slot.ConnectionId + ":final"] = ambient.Value!;
-            return ProcessingResult.SuccessResult(null);
         }, _ => { if (Interlocked.Increment(ref count) == 2) finished.TrySetResult(); },
             NullLogger.Instance, maxConcurrency: 2);
         Assert.True(shard.TryEnqueue(Slot("a")));
@@ -205,7 +201,6 @@ public sealed class MessageWorkerConcurrencyTests
                 await releaseSecond.Task;
             }
             else queuedCompleted.TrySetResult();
-            return ProcessingResult.SuccessResult(null);
         }, _ => { }, NullLogger.Instance,
             maxConcurrency: sameConnection ? 4 : 2, maxConcurrencyPerConnection: 2);
         try
@@ -251,7 +246,6 @@ public sealed class MessageWorkerConcurrencyTests
                 observed.TrySetResult(ambient.Value);
                 ambient.Value = "handler";
             }
-            return ProcessingResult.SuccessResult(null);
         }, _ => { }, NullLogger.Instance);
         try
         {
@@ -285,7 +279,6 @@ public sealed class MessageWorkerConcurrencyTests
                 await release.Task;
             }
             else order.Add(slot.ConnectionId!);
-            return ProcessingResult.SuccessResult(null);
         }, _ => { if (Interlocked.Increment(ref finalized) == 8) finished.TrySetResult(); }, NullLogger.Instance);
         try
         {
@@ -315,7 +308,6 @@ public sealed class MessageWorkerConcurrencyTests
         var shard = new MessageWorkerShard("stop-race", 64, async (_, _) =>
         {
             await release.Task;
-            return ProcessingResult.SuccessResult(null);
         }, _ => Interlocked.Increment(ref finalized), NullLogger.Instance,
             maxConcurrency: 4, maxConcurrencyPerConnection: 2);
         var admissions = Enumerable.Range(0, producers).Select(producer => Task.Run(async () =>
@@ -374,7 +366,6 @@ public sealed class MessageWorkerConcurrencyTests
         {
             entered.TrySetResult();
             await release.Task;
-            return ProcessingResult.SuccessResult(null);
         }, slot => { if (slot.MessageId == backlog.MessageId) backlogFinalized.Set(); }, NullLogger.Instance);
         using var registration = shard.ShutdownToken.Register(() =>
             callbackFinished.TrySetResult(backlogFinalized.Wait(TimeSpan.FromSeconds(5))));
@@ -404,7 +395,7 @@ public sealed class MessageWorkerConcurrencyTests
             shard = new MessageWorkerShard("suppressed-context", 4, (_, _) =>
             {
                 observed.TrySetResult(ambient.Value);
-                return ValueTask.FromResult(ProcessingResult.SuccessResult(null));
+                return ValueTask.CompletedTask;
             }, _ => { }, NullLogger.Instance);
         }
         await using (shard)

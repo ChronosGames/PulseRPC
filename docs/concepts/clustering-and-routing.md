@@ -48,7 +48,7 @@ claims 快照建立在“已认证节点可代表其入口认证结果”的集�
 
 `TcpNodeTransportOptions.SecurityMode` 必须显式设置。生产只允许声明 `ExternalMutualTls`，表示节点端口已由外部 mTLS 层保护；`InsecureDevelopment` 只接受 loopback 端点。应用层节点凭据仍有有限有效窗口，不能替代 mTLS 的机密性、完整性与防中间人保护。
 
-历史 `AskActor` / `SendActor` wire 默认关闭。滚动升级期间可暂时设置 `ClusterNodeWireOptions.AllowLegacyActorProtocol`，但 legacy 不携带 claims 或 lease id，不应作为长期生产配置。
+Actor 调用要求节点之间完成 wire v2 协商，并携带目标 Actor 的租约。自定义传输使用 `TransportBackedNodeLink` 时，应实现 `IVersionedNodeTransport`。
 
 ## 可靠性边界
 

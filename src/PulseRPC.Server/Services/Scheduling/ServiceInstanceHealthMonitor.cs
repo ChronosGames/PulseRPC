@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using PulseRPC.Scheduling;
 using PulseRPC.Server.Configuration;
-using PulseRPC.Server.Health; using PulseRPC.Server.Processing; using PulseRPC.Server.Channels; using PulseRPC.Server.Services; using PulseRPC.Server.Services.Scheduling;
+using PulseRPC.Server.Health; using PulseRPC.Server.Processing; using PulseRPC.Server.Services; using PulseRPC.Server.Services.Scheduling;
 
 namespace PulseRPC.Server.Services.Scheduling;
 

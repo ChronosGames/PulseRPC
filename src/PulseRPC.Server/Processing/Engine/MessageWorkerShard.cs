@@ -3,7 +3,6 @@ using Microsoft.Extensions.Logging;
 using PulseRPC.Diagnostics;
 using PulseRPC.Server.Processing.Memory;
 using PulseRPC.Shared;
-using MessageStatus = PulseRPC.Server.Processing.Memory.MessageStatus;
 
 namespace PulseRPC.Server.Processing.Engine;
 
@@ -54,7 +53,7 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
     private readonly long _maxBytes;
     private readonly long _maxBytesPerConnection;
     private readonly Action<MessageSlot, Exception>? _rejectionHandler;
-    private readonly Func<MessageSlot, CancellationToken, ValueTask<ProcessingResult>> _messageHandler;
+    private readonly Func<MessageSlot, CancellationToken, ValueTask> _messageHandler;
     private readonly Action<MessageSlot> _messageFinalizer;
     private readonly ILogger _logger;
     private readonly IRuntimeQueueMetricsRegistration _queueMetrics;
@@ -73,7 +72,7 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
     private long _dropped;
 
     public MessageWorkerShard(string shardId, int capacity,
-        Func<MessageSlot, CancellationToken, ValueTask<ProcessingResult>> messageHandler,
+        Func<MessageSlot, CancellationToken, ValueTask> messageHandler,
         Action<MessageSlot> messageFinalizer, ILogger logger,
         int maxConcurrency = 1, int maxConcurrencyPerConnection = 1,
         int maxQueuedPerConnection = 0, long maxPendingBytes = 0,
@@ -225,7 +224,6 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
             if (_state != ShardState.Running || slot.ConnectionLease is { IsActive: false }
                 || handlerToken.IsCancellationRequested)
             {
-                slot.Status = MessageStatus.Failed;
                 Interlocked.Increment(ref _dropped);
                 return;
             }
@@ -236,7 +234,6 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
                 var remainingMs = timeoutMs - Stopwatch.GetElapsedTime(slot.EnqueueTime).TotalMilliseconds;
                 if (remainingMs <= 0)
                 {
-                    slot.Status = MessageStatus.Failed;
                     Interlocked.Increment(ref _dropped);
                     _rejectionHandler?.Invoke(slot, new TimeoutException("Request deadline expired while queued."));
                     return;
@@ -247,19 +244,15 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
                 handlerToken = deadlineCts.Token;
             }
 
-            slot.Status = MessageStatus.Processing;
-            var result = await _messageHandler(slot, handlerToken).ConfigureAwait(false);
-            slot.Status = result.Success ? MessageStatus.Completed : MessageStatus.Failed;
+            await _messageHandler(slot, handlerToken).ConfigureAwait(false);
             Interlocked.Increment(ref _processed);
         }
         catch (OperationCanceledException) when (handlerToken.IsCancellationRequested)
         {
-            slot.Status = MessageStatus.Failed;
             Interlocked.Increment(ref _dropped);
         }
         catch (Exception ex)
         {
-            slot.Status = MessageStatus.Failed;
             Interlocked.Increment(ref _dropped);
             try
             {

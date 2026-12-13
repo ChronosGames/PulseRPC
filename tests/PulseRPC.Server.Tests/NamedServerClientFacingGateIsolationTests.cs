@@ -11,13 +11,6 @@ using Xunit;
 
 namespace PulseRPC.Server.Tests;
 
-[CollectionDefinition(Name, DisableParallelization = true)]
-public sealed class ClientFacingGateTestCollection
-{
-    public const string Name = "ClientFacingGate";
-}
-
-[Collection(ClientFacingGateTestCollection.Name)]
 public sealed class NamedServerClientFacingGateIsolationTests
 {
     [Theory]
@@ -27,67 +20,51 @@ public sealed class NamedServerClientFacingGateIsolationTests
         string firstServer,
         string secondServer)
     {
-        var previous = ClientFacingGate.EnforcementEnabled;
-        ClientFacingGate.EnforcementEnabled = false;
-
-        try
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IServiceRoutingTable>(new StubRoutingTable());
+        services.AddSingleton<IResponseSerializerRegistry>(new EmptyResponseSerializerRegistry());
+        services.AddNamedPulseServer("enabled", options =>
         {
-            var services = new ServiceCollection();
-            services.AddLogging();
-            services.AddSingleton<IServiceRoutingTable>(new StubRoutingTable());
-            services.AddSingleton<IResponseSerializerRegistry>(new EmptyResponseSerializerRegistry());
-            services.AddNamedPulseServer("enabled", options =>
-            {
-                options.EnableClientFacingGate = true;
-                options.AddTcp("enabled", 5101);
-            });
-            services.AddNamedPulseServer("disabled", options =>
-            {
-                options.EnableClientFacingGate = false;
-                options.AddTcp("disabled", 5102);
-            });
-
-            await using var provider = services.BuildServiceProvider();
-
-            _ = provider.GetRequiredKeyedService<INamedPulseServer>(firstServer);
-            ClientFacingGate.EnforcementEnabled.Should().BeFalse();
-
-            _ = provider.GetRequiredKeyedService<INamedPulseServer>(secondServer);
-            ClientFacingGate.EnforcementEnabled.Should().BeFalse();
-
-            var enabledProvider = provider
-                .GetRequiredKeyedService<ClientFacingGateServiceProvider>("enabled");
-            var disabledProvider = provider
-                .GetRequiredKeyedService<ClientFacingGateServiceProvider>("disabled");
-
-            GetEngineServiceProvider(provider, "enabled").Should().BeSameAs(enabledProvider);
-            GetEngineServiceProvider(provider, "disabled").Should().BeSameAs(disabledProvider);
-
-            using (PulseContext.SetContext(PulseContextData.CreateUserContext("user-1")))
-            {
-                var enabledCall = () => ClientFacingGate.Enforce(
-                    enabledProvider,
-                    isClientFacing: false,
-                    protocolId: 0x1234,
-                    methodDisplayName: "ITestHub.InvokeAsync");
-                var disabledCall = () => ClientFacingGate.Enforce(
-                    disabledProvider,
-                    isClientFacing: false,
-                    protocolId: 0x1234,
-                    methodDisplayName: "ITestHub.InvokeAsync");
-
-                enabledCall.Should().Throw<ClientFacingAccessDeniedException>();
-                disabledCall.Should().NotThrow();
-
-                ClientFacingGate.EnforcementEnabled = true;
-                enabledCall.Should().Throw<ClientFacingAccessDeniedException>();
-                disabledCall.Should().NotThrow(
-                    "宿主显式关闭策略必须覆盖兼容用的进程静态回退值");
-            }
-        }
-        finally
+            options.EnableClientFacingGate = true;
+            options.AddTcp("enabled", 5101);
+        });
+        services.AddNamedPulseServer("disabled", options =>
         {
-            ClientFacingGate.EnforcementEnabled = previous;
+            options.EnableClientFacingGate = false;
+            options.AddTcp("disabled", 5102);
+        });
+
+        await using var provider = services.BuildServiceProvider();
+
+        _ = provider.GetRequiredKeyedService<INamedPulseServer>(firstServer);
+
+        _ = provider.GetRequiredKeyedService<INamedPulseServer>(secondServer);
+
+        var enabledProvider = provider
+            .GetRequiredKeyedService<ClientFacingGateServiceProvider>("enabled");
+        var disabledProvider = provider
+            .GetRequiredKeyedService<ClientFacingGateServiceProvider>("disabled");
+
+        GetEngineServiceProvider(provider, "enabled").Should().BeSameAs(enabledProvider);
+        GetEngineServiceProvider(provider, "disabled").Should().BeSameAs(disabledProvider);
+
+        using (PulseContext.SetContext(PulseContextData.CreateUserContext("user-1")))
+        {
+            var enabledCall = () => ClientFacingGate.Enforce(
+                enabledProvider,
+                isClientFacing: false,
+                protocolId: 0x1234,
+                methodDisplayName: "ITestHub.InvokeAsync");
+            var disabledCall = () => ClientFacingGate.Enforce(
+                disabledProvider,
+                isClientFacing: false,
+                protocolId: 0x1234,
+                methodDisplayName: "ITestHub.InvokeAsync");
+
+            enabledCall.Should().Throw<ClientFacingAccessDeniedException>();
+            disabledCall.Should().NotThrow();
+
         }
     }
 
@@ -95,7 +72,7 @@ public sealed class NamedServerClientFacingGateIsolationTests
         IServiceProvider provider,
         string serverName)
     {
-        var engine = provider.GetRequiredKeyedService<ITieredMessageEngine>(serverName);
+        var engine = provider.GetRequiredKeyedService<IMessageEngine>(serverName);
         var field = typeof(MessageEngine).GetField(
             "_serviceProvider",
             BindingFlags.Instance | BindingFlags.NonPublic);

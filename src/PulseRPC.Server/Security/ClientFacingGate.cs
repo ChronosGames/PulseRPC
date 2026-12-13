@@ -25,24 +25,10 @@ namespace PulseRPC.Server.Security;
 /// 客户端（<see cref="CallSourceType.ExternalUser"/>）；服务间调用、系统调用、管理后台调用均不
 /// 受此门闸影响，只由各自的业务鉴权规则约束。
 /// </para>
-/// <para>
-/// <b>向后兼容</b>：宿主策略默认关闭；<see cref="EnforcementEnabled"/> 继续供旧生成代码与
-/// 直接调用方使用，但服务器宿主不再依赖进程级静态值表达自身配置。
-/// </para>
 /// </remarks>
 public static class ClientFacingGate
 {
     private static readonly AsyncLocal<HostPolicyScope?> CurrentHostPolicy = new();
-
-    /// <summary>
-    /// 旧生成代码和直接调用路径使用的进程级兼容开关。
-    /// </summary>
-    /// <remarks>
-    /// 默认 <c>false</c>。当前生成代码通过宿主服务提供者读取
-    /// <see cref="PulseRPC.Server.Configuration.PulseServerOptions.EnableClientFacingGate"/>，不会写入本属性；
-    /// 本属性仅保留给旧生成程序集、自定义容器回退和直接测试调用。
-    /// </remarks>
-    public static bool EnforcementEnabled { get; set; }
 
     /// <summary>
     /// 使用当前路由所属宿主的服务提供者执行客户端可见性检查。
@@ -50,7 +36,7 @@ public static class ClientFacingGate
     /// <remarks>
     /// 当前 <c>MessageEngine</c> dispatch 的宿主策略优先，使使用根 provider 或其它共享 provider 的
     /// 嵌套路由不能覆盖宿主安全边界；没有活动 dispatch 时才读取 <paramref name="serviceProvider"/>
-    /// 上的策略，最后回退到 <see cref="EnforcementEnabled"/>。
+    /// 上的策略。
     /// </remarks>
     /// <param name="serviceProvider">当前协议路由所属宿主的服务提供者。</param>
     /// <param name="isClientFacing">目标方法是否被标记为客户端可见。</param>
@@ -71,29 +57,7 @@ public static class ClientFacingGate
 
         var policy = ResolveAmbientPolicy() ?? ResolveProviderPolicy(serviceProvider);
         EnforceCore(
-            policy?.EnforcementEnabled ?? EnforcementEnabled,
-            isClientFacing,
-            protocolId,
-            methodDisplayName);
-    }
-
-    /// <summary>
-    /// 校验外部客户端是否允许调用目标协议方法。
-    /// </summary>
-    /// <param name="isClientFacing">
-    /// 目标方法是否已被源生成器标记为「客户端可见」（由 facet/方法级 <see cref="PulseRPC.ClientFacingAttribute"/> 解析得出）。
-    /// </param>
-    /// <param name="protocolId">目标方法的协议号。</param>
-    /// <param name="methodDisplayName">用于诊断信息的 "接口.方法" 展示名称。</param>
-    /// <exception cref="ClientFacingAccessDeniedException">
-    /// 当门闸已启用（<see cref="EnforcementEnabled"/>）、调用来自外部客户端
-    /// （<see cref="CallSourceType.ExternalUser"/>）且 <paramref name="isClientFacing"/> 为 <c>false</c> 时抛出。
-    /// </exception>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void Enforce(bool isClientFacing, ushort protocolId, string methodDisplayName)
-    {
-        EnforceCore(
-            ResolveAmbientPolicy()?.EnforcementEnabled ?? EnforcementEnabled,
+            policy?.EnforcementEnabled ?? false,
             isClientFacing,
             protocolId,
             methodDisplayName);

@@ -971,23 +971,3 @@ internal sealed class ResponseProcessorSettings
     /// </summary>
     public int MaxConcurrentMessagesPerConnection { get; set; } = 1;
 }
-
-/// <summary>
-/// Legacy response options retained for source and binary compatibility.
-/// </summary>
-[Obsolete("This options model is not connected to AddPulseServer. Response processing is configured internally.", false)]
-public sealed class ResponseProcessorOptions
-{
-    public int ProcessorThreadCount { get; set; } = Math.Max(1, Environment.ProcessorCount / 2);
-    public int ChannelCapacity { get; set; } = 50000;
-    public bool IncludeStackTrace { get; set; }
-    /// <summary>
-    /// 序列化器缓存大小
-    /// </summary>
-    public int SerializerCacheSize { get; set; } = 1000;
-
-    /// <summary>
-    /// 响应超时时间
-    /// </summary>
-    public TimeSpan ResponseTimeout { get; set; } = TimeSpan.FromSeconds(30);
-}

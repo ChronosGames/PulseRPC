@@ -23,7 +23,7 @@ public sealed class MessageWorkerShardAllocationTests
             (_, _) =>
             {
                 handled++;
-                return ValueTask.FromResult(ProcessingResult.SuccessResult(null));
+                return ValueTask.CompletedTask;
             },
             _ => finalized++, NullLogger.Instance);
         var laneType = typeof(MessageWorkerShard).GetNestedType("ConnectionLane", BindingFlags.NonPublic)!;

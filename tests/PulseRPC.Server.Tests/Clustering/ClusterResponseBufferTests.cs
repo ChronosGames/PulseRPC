@@ -21,13 +21,11 @@ public class ClusterResponseBufferTests(ITestOutputHelper output)
 {
     private const ushort ProtocolId = 0x2345;
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Ask_ReusesSerializationScratchAfterWarmup(bool versioned)
+    [Fact]
+    public async Task Ask_ReusesSerializationScratchAfterWarmup()
     {
         var serializer = new ProbeSerializer();
-        var harness = new Harness(versioned, serializer, new Payload(0xA1, 16 * 1024));
+        var harness = new Harness(serializer, new Payload(0xA1, 16 * 1024));
         await harness.InvokeAsync(0);
         serializer.ResetAllocatedBytes();
 
@@ -39,17 +37,15 @@ public class ClusterResponseBufferTests(ITestOutputHelper output)
             Assert.Equal(0xA1, result[^1]);
         }
 
-        output.WriteLine($"Versioned={versioned}; 64 x 16KiB scratch allocation={serializer.BufferAllocatedBytes} bytes");
+        output.WriteLine($"64 x 16KiB scratch allocation={serializer.BufferAllocatedBytes} bytes");
         Assert.True(serializer.BufferAllocatedBytes < 64 * 1024,
             $"Scratch allocated {serializer.BufferAllocatedBytes} bytes after warmup; the owned result array is deliberately excluded from this measurement.");
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Ask_ReturnedArrayRemainsOwnedAfterLaterSerialization(bool versioned)
+    [Fact]
+    public async Task Ask_ReturnedArrayRemainsOwnedAfterLaterSerialization()
     {
-        var harness = new Harness(versioned, new ProbeSerializer(),
+        var harness = new Harness(new ProbeSerializer(),
             new Payload(0xA1, 31), new Payload(0xB2, 16 * 1024), new Payload(0xC3, 31));
 
         var first = await harness.InvokeAsync(0);
@@ -63,13 +59,11 @@ public class ClusterResponseBufferTests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task Ask_PartialSerializationFailureDoesNotContaminateNextResponse(bool versioned, bool cancellation)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Ask_PartialSerializationFailureDoesNotContaminateNextResponse(bool cancellation)
     {
-        var harness = new Harness(versioned, new ProbeSerializer(),
+        var harness = new Harness(new ProbeSerializer(),
             new Payload(0xA1, 23), new Payload(0xEE, 4096, cancellation ? Failure.Cancellation : Failure.Exception),
             new Payload(0xB2, 7));
         var first = await harness.InvokeAsync(0);
@@ -83,10 +77,8 @@ public class ClusterResponseBufferTests(ITestOutputHelper output)
         AssertBytes(first, 0xA1, 23);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Ask_ConcurrentSerializersKeepWritersExclusive(bool versioned)
+    [Fact]
+    public async Task Ask_ConcurrentSerializersKeepWritersExclusive()
     {
         using var barrier = new Barrier(2);
         IBufferWriter<byte>? firstWriter = null;
@@ -101,7 +93,7 @@ public class ClusterResponseBufferTests(ITestOutputHelper output)
                     "Both serializers must enter concurrently; the pool lock must not cover serialization.");
             },
         };
-        var harness = new Harness(versioned, serializer, new Payload(0xA1, 4096), new Payload(0xB2, 4096));
+        var harness = new Harness(serializer, new Payload(0xA1, 4096), new Payload(0xB2, 4096));
 
         var first = Task.Factory.StartNew(() => harness.InvokeAsync(0), CancellationToken.None,
             TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
@@ -116,10 +108,8 @@ public class ClusterResponseBufferTests(ITestOutputHelper output)
         AssertBytes(await second, 0xB2, 4096);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Ask_SynchronousNestedSerializationKeepsOuterWriterExclusive(bool versioned)
+    [Fact]
+    public async Task Ask_SynchronousNestedSerializationKeepsOuterWriterExclusive()
     {
         Harness? harness = null;
         IBufferWriter<byte>? outerWriter = null;
@@ -137,7 +127,7 @@ public class ClusterResponseBufferTests(ITestOutputHelper output)
                 writer.Advance(1);
             },
         };
-        harness = new Harness(versioned, serializer, new Payload(0xA1, 3), new Payload(0xB2, 5));
+        harness = new Harness(serializer, new Payload(0xA1, 3), new Payload(0xB2, 5));
 
         var result = await harness.InvokeAsync(0);
 
@@ -148,13 +138,11 @@ public class ClusterResponseBufferTests(ITestOutputHelper output)
         AssertBytes(nestedResult!, 0xB2, 5);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Ask_DoesNotRetainOversizedScratchWhileIdle(bool versioned)
+    [Fact]
+    public void Ask_DoesNotRetainOversizedScratchWhileIdle()
     {
         var serializer = new ProbeSerializer();
-        var harness = new Harness(versioned, serializer, new Payload(0xD1, 256 * 1024));
+        var harness = new Harness(serializer, new Payload(0xD1, 256 * 1024));
         InvokeAndForget(harness);
         Assert.NotNull(serializer.LargeBuffer);
 
@@ -168,14 +156,12 @@ public class ClusterResponseBufferTests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task Ask_PreservesTypedNullOptIn(bool versioned, bool typedNull)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Ask_PreservesTypedNullOptIn(bool typedNull)
     {
         ProbeSerializer serializer = typedNull ? new TypedNullSerializer() : new ProbeSerializer();
-        var harness = new Harness(versioned, serializer, new object?[] { null });
+        var harness = new Harness(serializer, new object?[] { null });
 
         var result = await harness.InvokeAsync(0);
 
@@ -273,12 +259,10 @@ public class ClusterResponseBufferTests(ITestOutputHelper output)
 
     private sealed class Harness
     {
-        private readonly bool _versioned;
         private readonly ClusterInternalHub _hub;
 
-        public Harness(bool versioned, IResponseSerializer serializer, params object?[] results)
+        public Harness(IResponseSerializer serializer, params object?[] results)
         {
-            _versioned = versioned;
             var route = Substitute.For<IServiceRoutingTable>();
             route.IsProtocolIdValid("RoomHub", ProtocolId).Returns(true);
             route.RouteByProtocolIdAsync(Arg.Any<IServiceProvider>(), "RoomHub", ProtocolId, "room-1",
@@ -290,8 +274,7 @@ public class ClusterResponseBufferTests(ITestOutputHelper output)
             _hub = new ClusterInternalHub(Substitute.For<INodeAuthenticator>(), Substitute.For<IServerChannelManager>(),
                 Substitute.For<INodeLink>(), Substitute.For<IServiceProvider>(), NullLogger<ClusterInternalHub>.Instance,
                 route, new Registry(serializer), actorDirectory: directory,
-                topologyOptions: Options.Create(new ClusterTopologyOptions { LocalNodeId = "node-local" }),
-                wireOptions: Options.Create(new ClusterNodeWireOptions { AllowLegacyActorProtocol = true }));
+                topologyOptions: Options.Create(new ClusterTopologyOptions { LocalNodeId = "node-local" }));
         }
 
         public async Task<byte[]> InvokeAsync(byte resultIndex)
@@ -307,7 +290,6 @@ public class ClusterResponseBufferTests(ITestOutputHelper output)
                 ConnectionId = "node-connection",
             });
             var body = new byte[] { resultIndex };
-            if (!_versioned) return await _hub.AskActorAsync("RoomHub", "room-1", ProtocolId, body);
             return await _hub.AskActorV2Async(NodeWireProtocol.SerializeActorInvocation(new NodeActorInvocationEnvelope
             {
                 WireVersion = NodeWireProtocol.CurrentWireVersion, Hub = "RoomHub", Key = "room-1",

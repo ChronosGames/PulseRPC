@@ -35,60 +35,16 @@ public class PhaseBStaticClusterHashPlacementTests
     }
 
     [Fact]
-    public async Task TransportBackedNodeLink_AskActorAsync_FramesActorRequestAndReturnsTransportResponse()
-    {
-        var response = MemoryPackSerializer.Serialize("ok");
-        var transport = new CapturingNodeTransport(MemoryPackSerializer.Serialize(response));
-        var link = new TransportBackedNodeLink(transport);
-        var body = MemoryPackSerializer.Serialize("hello");
-
-        var result = await link.AskActorAsync(
-            "node-b", "RoomHub", "room-1", 0x1234, body,
-            sourceNodeId: "gateway-a", replyTo: "conn-9");
-
-        result.ToArray().Should().Equal(response);
-        transport.LastAskTarget.Should().Be("node-b");
-        EnvelopeRelay.TryReadHeader(transport.LastFrame, out var header, out var readBody).Should().BeTrue();
-        header.Type.Should().Be(MessageType.Request);
-        header.Hub.Should().Be(NodeWireProtocol.ClusterInternalHubName);
-        header.Key.Should().BeEmpty();
-        header.MethodId.Should().Be(0xFD7F);
-        header.Flags.Should().Be(MessageFlags.RequireResponse);
-        header.MessageId.Should().NotBe(Guid.Empty);
-
-        var request = MemoryPackSerializer.Deserialize<(string, string, ushort, byte[], string, string)>(readBody.Span);
-        request.Item1.Should().Be("RoomHub");
-        request.Item2.Should().Be("room-1");
-        request.Item3.Should().Be(0x1234);
-        request.Item4.Should().Equal(body);
-        request.Item5.Should().Be("gateway-a");
-        request.Item6.Should().Be("conn-9");
-    }
-
-    [Fact]
-    public async Task TransportBackedNodeLink_SendActorAsync_PreservesMessageIdInOneWayFrame()
+    public async Task ActorCalls_RequireVersionedTransportBeforeWritingAFrame()
     {
         var transport = new CapturingNodeTransport(Array.Empty<byte>());
         var link = new TransportBackedNodeLink(transport);
-        var messageId = Guid.NewGuid();
-        var body = new byte[] { 1, 2, 3 };
 
-        await link.SendActorAsync("node-b", "RoomHub", "room-1", 0x4321, body, messageId: messageId);
-
-        transport.LastSendTarget.Should().Be("node-b");
-        EnvelopeRelay.TryReadHeader(transport.LastFrame, out var header, out var readBody).Should().BeTrue();
-        header.Type.Should().Be(MessageType.OneWay);
-        header.MessageId.Should().NotBe(Guid.Empty);
-        header.Hub.Should().Be(NodeWireProtocol.ClusterInternalHubName);
-        header.Key.Should().BeEmpty();
-        header.MethodId.Should().Be(0x33A0);
-
-        var command = MemoryPackSerializer.Deserialize<(string, string, ushort, byte[], string, string, Guid)>(readBody.Span);
-        command.Item1.Should().Be("RoomHub");
-        command.Item2.Should().Be("room-1");
-        command.Item3.Should().Be(0x4321);
-        command.Item4.Should().Equal(body);
-        command.Item7.Should().Be(messageId);
+        await Assert.ThrowsAsync<NotSupportedException>(async () =>
+            await link.AskActorAsync("node-b", "RoomHub", "room-1", 0x1234, ReadOnlyMemory<byte>.Empty));
+        await Assert.ThrowsAsync<NotSupportedException>(async () =>
+            await link.SendActorAsync("node-b", "RoomHub", "room-1", 0x1234, ReadOnlyMemory<byte>.Empty));
+        transport.LastFrame.IsEmpty.Should().BeTrue();
     }
 
     [Fact]
@@ -161,22 +117,16 @@ public class PhaseBStaticClusterHashPlacementTests
 
         public CapturingNodeTransport(ReadOnlyMemory<byte> response) => _response = response;
 
-        public string LastSendTarget { get; private set; } = string.Empty;
-
-        public string LastAskTarget { get; private set; } = string.Empty;
-
         public ReadOnlyMemory<byte> LastFrame { get; private set; }
 
         public ValueTask SendFrameAsync(string targetNodeId, ReadOnlyMemory<byte> framedPacket, CancellationToken cancellationToken = default)
         {
-            LastSendTarget = targetNodeId;
             LastFrame = framedPacket;
             return default;
         }
 
         public ValueTask<ReadOnlyMemory<byte>> AskFrameAsync(string targetNodeId, ReadOnlyMemory<byte> framedPacket, CancellationToken cancellationToken = default)
         {
-            LastAskTarget = targetNodeId;
             LastFrame = framedPacket;
             return new ValueTask<ReadOnlyMemory<byte>>(_response);
         }

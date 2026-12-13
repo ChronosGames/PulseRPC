@@ -10,8 +10,7 @@ using PulseRPC.Server.Transport;
 namespace PulseRPC.Server;
 
 /// <summary>
-/// The single internal construction boundary for default, named, and compatibility
-/// server runtimes. DI registration decides only whether dependencies are keyed.
+/// Constructs default and named server runtimes. DI registration decides only whether dependencies are keyed.
 /// </summary>
 internal static class ServerRuntimeComponentFactory
 {
@@ -45,7 +44,7 @@ internal static class ServerRuntimeComponentFactory
             responseSerializerRegistry,
             routingTable);
 
-    public static ITieredMessageEngine CreateMessageEngine(
+    public static IMessageEngine CreateMessageEngine(
         IMessageDispatcher dispatcher,
         IServiceProvider hostServiceProvider,
         PulseServerOptions options,
@@ -61,7 +60,7 @@ internal static class ServerRuntimeComponentFactory
             responseProcessor);
 
     public static ServerRuntime CreateRuntime(
-        ITieredMessageEngine? messageEngine,
+        IMessageEngine? messageEngine,
         IServerChannelManager? channelRegistry,
         ITransportIntegrationManager? transportIntegrationManager,
         ILoggerFactory? loggerFactory,

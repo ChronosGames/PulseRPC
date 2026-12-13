@@ -23,11 +23,11 @@
 | 调用取消 | 明文已入队但未开始写入的帧可跳过；写入中取消退役连接；已提交的变换帧不因调用取消简单丢弃 | 等待写许可可取消；实际写入使用连接令牌；单次 RPC 可结束等待而不关闭共用连接 | 不把单次 RPC 取消解释为远端业务未执行 |
 | 发送期限 | 覆盖准入与写入；已入队帧被领取时发现过期会退役连接 | 等待写许可超时不必关闭连接；实际写入超时关闭连接并观察原 I/O 结束 | 响应期限与 TCP 自身期限合并；节点 RPC 期限与连接写入期限仍独立 |
 | 小帧合并 | 只合并已排队的相邻帧，最多两帧 / 8 KiB；不等待凑批；无额外预算则逐帧写 | 当前不使用该合并路径 | 批处理不作为发送契约整理的附带修改 |
-| 关闭 | 停止准入，处理已接纳的队列及在途所有权 | `Dispose` 发起停止；`CloseAsync` 确认已接纳操作、接收观察与取消回调退出 | 旧连接 generation 的失败不得关闭替代连接或触发自动重放 |
+| 关闭 | 停止准入，处理已接纳的队列及在途所有权 | `Dispose` 发起停止；`CloseAsync` 确认已接纳操作、接收观察与取消回调退出 | 已断开连接的失败不得关闭替代连接或触发自动重放 |
 
 这里的 `C` 指对应路径的 `SendQueueCapacity`。两条路径的同名配置不代表同一种计数范围，不能据此强行比较队列占用比例。握手控制帧和发送任务启动前的路径还具有独立入口，不应从业务数据面测试推断其全部行为。
 
-响应“直送”绕过的是响应 worker，仍进入 TCP 单写者发送路径。串行连接、非 TCP 和溢出继续由响应 worker 处理；两种响应入口共享连接容量和在途清理。连接 lane 与物理 generation 绑定，直送不得越过已经排队的响应。
+响应“直送”绕过的是响应 worker，仍进入 TCP 单写者发送路径。串行连接、非 TCP 和溢出继续由响应 worker 处理；两种响应入口共享连接容量和在途清理。每条 lane 与物理连接实例绑定，直送不得越过已经排队的响应。
 
 ## 现有行为测试映射
 
@@ -49,7 +49,7 @@
 | S12 | 小帧合并保持顺序、较早期限和每个 owner 的生命周期 | [TcpMemoryAdmissionTests](../../tests/PulseRPC.Server.Tests/Transport/TcpMemoryAdmissionTests.cs)：`AlreadyQueuedSmallFrames_MustShareOneWriteAndPreserveFrameOrder`、`CoalescingWithoutSpareMemory_MustFallBackToIndividualWrites`、`CoalescedWrite_MustKeepAllOwnersUntilActualCompletion`、`CoalescedWrite_MustUseTheEarlierFrameDeadline` |
 | S13 | 归还失败及连接失败不遗漏名额、信号和其他帧清理 | [TcpMemoryAdmissionTests](../../tests/PulseRPC.Server.Tests/Transport/TcpMemoryAdmissionTests.cs)：`PoolReturnFailure_MustCompleteAcceptedSendsAndReleaseCapacityAndAdmission`、`HalfFrameWriteFailure_MustAbortAndCompleteQueuedFramesFalse`；[TcpSendBufferLifecycleTests](../../tests/PulseRPC.Client.Tests/TcpSendBufferLifecycleTests.cs)：`FullQueueCancellationAndDispose_MustReturnEveryRentedBufferExactlyOnce` |
 | S14 | 节点关闭等待真实操作退出，保留原始异常与取消身份 | [TcpNodeTransportConnectionTests](../../tests/PulseRPC.Server.Tests/Clustering/TcpNodeTransportConnectionTests.cs)：`Dispose_ActiveWrite_MustRetainLifetimeResourcesUntilWriteExits`、`Dispose_WhileWriteIsCompleting_MustPreserveOriginalWriteFailure`、`Dispose_WhileQueuedWriteIsCancelled_MustPreserveCallerCancellation` |
-| S15 | 旧 generation 不重发已执行请求、不伤害新连接 | [TcpNodeConnectionGenerationTests](../../tests/PulseRPC.Server.Tests/Clustering/TcpNodeConnectionGenerationTests.cs)：`RetiredExecutedRequest_MustNotReplayOrInvalidateReplacement_AndNextRequestMustRecover` |
+| S15 | 同 ID 重连隔离，已执行请求不自动重放 | [TcpNodeConnectionGenerationTests](../../tests/PulseRPC.Server.Tests/Clustering/TcpNodeConnectionGenerationTests.cs)：`RetiredExecutedRequest_MustNotReplayOrInvalidateReplacement_AndNextRequestMustRecover` |
 | S16 | 响应直送不越过积压，且只适用既有连接类型与并发配置 | [ResponseQueueTests](../../tests/PulseRPC.Server.Tests/Processing/ResponseQueueTests.cs)：`QueuedResponse_MustNotBeBypassedByDirectSend`；[ResponseProcessorTests](../../tests/PulseRPC.Server.Tests/Processing/ResponseProcessorTests.cs)：`TcpResponse_OnlyMultiplexedConnectionsMustBypassThePump`、`DirectSend_NonTcpChannel_MustFallBackToThePump` |
 | S17 | 响应在途计入总容量，慢连接不占满其他连接的预算 | [ResponseProcessorTests](../../tests/PulseRPC.Server.Tests/Processing/ResponseProcessorTests.cs)：`ActiveSends_MustConsumeGlobalResponseCapacity`、`SlowLaneQuota_MustLeaveGlobalCapacityForHealthyLane`、`DirectSend_StopMustDrainInFlightSends` |
 | S18 | KCP 容量、立即刷新及周期/输出串行约束不变 | [KcpServerTransportTests](../../tests/PulseRPC.Server.Tests/Transport/KcpServerTransportTests.cs)：`SendAsync_WithUnacknowledgedMessages_RespectsConfiguredCapacity`、`SendAsync_NewMessage_MustNotWaitForTheNextPeriodicUpdate`；[KcpSendFlushTests](../../tests/PulseRPC.Server.Tests/Transport/KcpSendFlushTests.cs)：`SendFlush_BetweenTicks_MustPreservePeriodicDeadlineAndUnexpiredSegments`、`SendFlush_DuringOutput_MustRetainRequestWithoutOverlappingCallbacks` |

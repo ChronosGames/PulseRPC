@@ -106,12 +106,6 @@ public static class NodeWireProtocol
     /// <summary>历史 Authenticate 固定协议号。</summary>
     public const ushort AuthenticateProtocolId = 0xD524;
 
-    /// <summary>历史 AskActor 固定协议号。</summary>
-    public const ushort AskActorProtocolId = 0xFD7F;
-
-    /// <summary>历史 SendActor 固定协议号。</summary>
-    public const ushort SendActorProtocolId = 0x33A0;
-
     /// <summary>Authenticate 成功后执行能力协商的固定协议号。</summary>
     public const ushort NegotiateProtocolId = 0xD525;
 

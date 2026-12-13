@@ -44,29 +44,6 @@ public static class PulseServerServiceCollectionExtensions
     }
 
     /// <summary>
-    /// 使用指定预设添加 PulseRPC 服务器
-    /// </summary>
-    /// <param name="services">服务集合</param>
-    /// <param name="preset">服务器预设</param>
-    /// <param name="port">TCP 监听端口</param>
-    /// <returns>服务集合</returns>
-    /// <example>
-    /// <code>
-    /// services.AddPulseServer(ServerPreset.HighThroughput, 5000);
-    /// </code>
-    /// </example>
-    [Obsolete("Server presets are not connected to runtime behavior. Use AddPulseServer(options => ...) instead.", false)]
-    public static IServiceCollection AddPulseServer(
-        this IServiceCollection services,
-        ServerPreset preset,
-        int port)
-    {
-        return services.AddPulseServer(options => options
-            .UsePreset(preset)
-            .AddTcp(port));
-    }
-
-    /// <summary>
     /// 使用自定义配置添加 PulseRPC 服务器
     /// </summary>
     /// <param name="services">服务集合</param>
@@ -75,7 +52,6 @@ public static class PulseServerServiceCollectionExtensions
     /// <example>
     /// <code>
     /// services.AddPulseServer(options => options
-    ///     .UsePreset(ServerPreset.LowLatency)
     ///     .AddTcp(5000)
     ///     .AddKcp(5001));
     /// </code>
@@ -177,7 +153,7 @@ public static class PulseServerServiceCollectionExtensions
                 sp.GetService<IServiceRoutingTable>(),
                 sp.GetRequiredService<ILoggerFactory>(),
                 sp.GetRequiredService<IOptions<PulseServerOptions>>().Value.MaxConcurrentMessagesPerConnection));
-        services.TryAddSingleton<ITieredMessageEngine>(sp =>
+        services.TryAddSingleton<IMessageEngine>(sp =>
             ServerRuntimeComponentFactory.CreateMessageEngine(
                 sp.GetRequiredService<IMessageDispatcher>(),
                 sp,
@@ -205,7 +181,7 @@ public static class PulseServerServiceCollectionExtensions
             ?? throw new InvalidOperationException("IServiceManifest 未注册。"));
         services.TryAddSingleton<ServerRuntime>(sp =>
             ServerRuntimeComponentFactory.CreateRuntime(
-                sp.GetRequiredService<ITieredMessageEngine>(),
+                sp.GetRequiredService<IMessageEngine>(),
                 sp.GetRequiredService<IServerChannelManager>(),
                 sp.GetRequiredService<ITransportIntegrationManager>(),
                 sp.GetRequiredService<ILoggerFactory>(),
@@ -421,7 +397,7 @@ public static class NamedPulseServerServiceCollectionExtensions
         });
 
         // 4. 消息引擎（每个服务器独立）
-        services.AddKeyedSingleton<ITieredMessageEngine>(serverName, (sp, key) =>
+        services.AddKeyedSingleton<IMessageEngine>(serverName, (sp, key) =>
         {
             var serverOptions = sp.GetRequiredService<IOptionsMonitor<PulseServerOptions>>()
                 .Get((string)key!);
@@ -442,7 +418,7 @@ public static class NamedPulseServerServiceCollectionExtensions
                 .Get((string)key!);
 
             return ServerRuntimeComponentFactory.CreateRuntime(
-                sp.GetRequiredKeyedService<ITieredMessageEngine>(key),
+                sp.GetRequiredKeyedService<IMessageEngine>(key),
                 sp.GetRequiredKeyedService<IServerChannelManager>(key),
                 sp.GetRequiredService<ITransportIntegrationManager>(),
                 sp.GetRequiredService<ILoggerFactory>(),

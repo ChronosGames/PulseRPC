@@ -641,42 +641,6 @@ public class PulseServerLifecycleTests
     }
 
     [Fact]
-    public void ChannelPool_MustBeAViewOfTheRuntimeChannelRegistry()
-    {
-#pragma warning disable CS0618 // Intentional coverage of the read-only compatibility view.
-        var channelManager = new ServerChannelManager(NullLogger<ServerChannelManager>.Instance);
-        var server = new PulseServer(
-            new TestMessageEngine(),
-            channelManager,
-            new TestTransportIntegrationManager(new TestServerListener()),
-            NullLoggerFactory.Instance,
-            Options.Create(new PulseServerOptions().AddTcp("main", 5000)));
-
-        try
-        {
-            var channel = channelManager.AddChannel(new MockServerTransport("conn-pool"));
-
-            server.ChannelPool.Count.Should().Be(1);
-            server.ChannelPool.GetChannel("conn-pool").Should().BeSameAs(channel);
-            server.ChannelPool.GetAllConnectionIds().Should().Equal("conn-pool");
-
-            var mutate = () => server.ChannelPool.Unregister("conn-pool");
-            mutate.Should().Throw<NotSupportedException>();
-
-            channelManager.RemoveChannel("conn-pool").Should().BeTrue();
-            channelManager.ConnectionCount.Should().Be(0);
-            server.GetChannel("conn-pool").Should().BeNull();
-            server.ChannelPool.Count.Should().Be(0);
-        }
-        finally
-        {
-            server.Dispose();
-            channelManager.Dispose();
-        }
-#pragma warning restore CS0618
-    }
-
-    [Fact]
     public void GetRegisteredServices_MustReturnGeneratedManifestServices()
     {
         ServiceManifestRegistry.Clear();
@@ -850,7 +814,7 @@ public class PulseServerLifecycleTests
         public IReadOnlyList<ServiceInfo> Services { get; } = services;
     }
 
-    private sealed class TestMessageEngine(EngineStatistics? statistics = null) : ITieredMessageEngine
+    private sealed class TestMessageEngine(EngineStatistics? statistics = null) : IMessageEngine
     {
         private readonly EngineStatistics _statistics = statistics ?? new EngineStatistics();
 
@@ -860,15 +824,7 @@ public class PulseServerLifecycleTests
         public Task StopAsync()
             => Task.CompletedTask;
 
-        public void RegisterConnection(string connectionId)
-        {
-        }
-
         public void RegisterConnection(IServerChannel channel)
-        {
-        }
-
-        public void UnregisterConnection(string connectionId)
         {
         }
 
@@ -876,17 +832,14 @@ public class PulseServerLifecycleTests
         {
         }
 
-        public bool TryEnqueueMessage(string connectionId, MessagePacketHolder message, MessagePriority priority)
-            => true;
-
-        public bool TryEnqueueMessage(IServerChannel sourceChannel, MessagePacketHolder message, MessagePriority priority)
+        public bool TryEnqueueMessage(IServerChannel sourceChannel, MessagePacketHolder message)
             => true;
 
         public EngineStatistics GetStatistics()
             => _statistics;
     }
 
-    private sealed class ControllableMessageEngine : ITieredMessageEngine
+    private sealed class ControllableMessageEngine : IMessageEngine
     {
         public Func<CancellationToken, Task>? StartHandler { get; init; }
         public Func<Task>? StopHandler { get; init; }
@@ -911,15 +864,7 @@ public class PulseServerLifecycleTests
             }
         }
 
-        public void RegisterConnection(string connectionId)
-        {
-        }
-
         public void RegisterConnection(IServerChannel channel)
-        {
-        }
-
-        public void UnregisterConnection(string connectionId)
         {
         }
 
@@ -927,10 +872,7 @@ public class PulseServerLifecycleTests
         {
         }
 
-        public bool TryEnqueueMessage(string connectionId, MessagePacketHolder message, MessagePriority priority)
-            => true;
-
-        public bool TryEnqueueMessage(IServerChannel sourceChannel, MessagePacketHolder message, MessagePriority priority)
+        public bool TryEnqueueMessage(IServerChannel sourceChannel, MessagePacketHolder message)
             => true;
 
         public EngineStatistics GetStatistics() => new();

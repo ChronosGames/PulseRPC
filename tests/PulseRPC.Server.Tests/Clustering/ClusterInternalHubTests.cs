@@ -32,10 +32,15 @@ public class ClusterInternalHubTests
         var routingTable = Substitute.For<IServiceRoutingTable>();
         routingTable.IsProtocolIdValid(Arg.Any<string>(), Arg.Any<ushort>()).Returns(true);
 
+        var directory = Substitute.For<IActorDirectory>();
+        directory.ResolveAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(new ActorPlacement("node-local", "lease-1", DateTime.UtcNow.AddHours(1).Ticks));
+
         var hub = new ClusterInternalHub(
             authenticator, channelManager, nodeLink, serviceProvider,
             NullLogger<ClusterInternalHub>.Instance, routingTable,
-            wireOptions: Options.Create(new ClusterNodeWireOptions { AllowLegacyActorProtocol = true }));
+            actorDirectory: directory,
+            topologyOptions: Options.Create(new ClusterTopologyOptions { LocalNodeId = "node-local" }));
 
         return (hub, channelManager, routingTable);
     }
@@ -45,6 +50,9 @@ public class ClusterInternalHubTests
         var authContext = new AuthenticationContext("peer-conn-1");
         authContext.SetServiceAuthentication("node-backend-1", "node-backend-1", token: NodeConnectionGate.NodeConnectionScope,
             scopes: new[] { NodeConnectionGate.NodeConnectionScope });
+        authContext.Properties[NodeWireProtocol.NegotiatedNodeIdPropertyName] = "node-backend-1";
+        authContext.Properties[NodeWireProtocol.NegotiatedWireVersionPropertyName] = NodeWireProtocol.CurrentWireVersion;
+        authContext.Properties[NodeWireProtocol.NegotiatedCapabilitiesPropertyName] = NodeWireProtocol.SupportedCapabilities;
         // FromAuthenticationContext 本身不会回填 ConnectionId（真实管线中由 transport 提供），测试里显式补上，
         // 以验证虚拟连接切换前后 CurrentConnectionId 的往返。
         return PulseContext.SetContext(PulseContextData.FromAuthenticationContext(authContext) with
@@ -54,19 +62,34 @@ public class ClusterInternalHubTests
         });
     }
 
+    private static byte[] CreateEnvelope(string key, ushort protocolId, string sourceNodeId = "",
+        string replyTo = "", Guid messageId = default)
+        => NodeWireProtocol.SerializeActorInvocation(new NodeActorInvocationEnvelope
+        {
+            WireVersion = NodeWireProtocol.CurrentWireVersion,
+            Hub = "RoomHub",
+            Key = key,
+            ProtocolId = protocolId,
+            Body = [],
+            SourceNodeId = sourceNodeId,
+            ReplyTo = replyTo,
+            MessageId = messageId,
+            LeaseId = "lease-1",
+        });
+
     [Fact]
-    public async Task SendActorAsync_WithoutNodeConnectionAuthentication_MustThrowUnauthorized()
+    public async Task SendActorV2Async_WithoutNodeConnectionAuthentication_MustThrowUnauthorized()
     {
         var (hub, channelManager, _) = CreateHub();
 
-        var act = async () => await hub.SendActorAsync("RoomHub", "room-1", 0x1111, Array.Empty<byte>());
+        var act = async () => await hub.SendActorV2Async(CreateEnvelope("room-1", 0x1111));
 
         await act.Should().ThrowAsync<UnauthorizedAccessException>();
         channelManager.DidNotReceiveWithAnyArgs().GetOrRegisterVirtualChannel(default!, default!);
     }
 
     [Fact]
-    public async Task SendActorAsync_WithSourceNodeIdAndReplyTo_MustRegisterVirtualChannel_AndSwitchCurrentConnectionIdDuringRouting()
+    public async Task SendActorV2Async_WithSourceNodeIdAndReplyTo_MustRegisterVirtualChannel_AndSwitchCurrentConnectionIdDuringRouting()
     {
         var (hub, channelManager, routingTable) = CreateHub();
         var virtualChannel = Substitute.For<IServerChannel>();
@@ -93,7 +116,7 @@ public class ClusterInternalHubTests
 
         using (EnterNodeConnectionScope())
         {
-            await hub.SendActorAsync("RoomHub", "room-9", 0x2222, Array.Empty<byte>(), sourceNodeId: "gateway-1", replyTo: "client-conn-3");
+            await hub.SendActorV2Async(CreateEnvelope("room-9", 0x2222, sourceNodeId: "gateway-1", replyTo: "client-conn-3"));
 
             // 调用结束后当前上下文（鉴权作用域）中的连接 Id 必须已恢复，不残留虚拟连接标识。
             PulseContext.CurrentConnectionId.Should().Be("peer-conn-1");
@@ -102,7 +125,7 @@ public class ClusterInternalHubTests
 
         connectionIdDuringRouting.Should().Be(GatewayVirtualChannel.ComposeId("gateway-1", "client-conn-3"));
         sourceTypeDuringRouting.Should().Be(CallSourceType.ExternalUser);
-        userIdDuringRouting.Should().BeNull("当前 wire 未安全传播原始用户身份，必须匿名而非继承节点身份");
+        userIdDuringRouting.Should().BeNull("未附带调用方身份的网关调用必须使用匿名上下文");
         permissionsDuringRouting.Should().BeEmpty("Gateway 业务调用不得继承 cluster-node 权限");
         serviceNameDuringRouting.Should().Be("RoomHub");
         serviceKeyDuringRouting.Should().Be("room-9");
@@ -111,7 +134,7 @@ public class ClusterInternalHubTests
     }
 
     [Fact]
-    public async Task SendActorAsync_WithoutReplyTo_MustNotRegisterVirtualChannel_AndLeaveConnectionIdUnchanged()
+    public async Task SendActorV2Async_WithoutReplyTo_MustNotRegisterVirtualChannel_AndLeaveConnectionIdUnchanged()
     {
         var (hub, channelManager, routingTable) = CreateHub();
         using var cts = new CancellationTokenSource();
@@ -125,7 +148,7 @@ public class ClusterInternalHubTests
 
         using (EnterNodeConnectionScope(cts.Token))
         {
-            await hub.SendActorAsync("RoomHub", "room-1", 0x3333, Array.Empty<byte>());
+            await hub.SendActorV2Async(CreateEnvelope("room-1", 0x3333));
         }
 
         connectionIdDuringRouting.Should().Be("peer-conn-1");
@@ -140,7 +163,7 @@ public class ClusterInternalHubTests
     }
 
     [Fact]
-    public async Task AskActorAsync_WhenRoutingResultIsNull_MustReturnEmptyArray_WithoutTouchingSerializerRegistry()
+    public async Task AskActorV2Async_WhenRoutingResultIsNull_MustReturnEmptyArray_WithoutTouchingSerializerRegistry()
     {
         var (hub, _, routingTable) = CreateHub();
         routingTable.RouteByProtocolIdAsync(Arg.Any<IServiceProvider>(), "RoomHub", 0x4444, "k", Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>())
@@ -149,19 +172,19 @@ public class ClusterInternalHubTests
         byte[] result;
         using (EnterNodeConnectionScope())
         {
-            result = await hub.AskActorAsync("RoomHub", "k", 0x4444, Array.Empty<byte>());
+            result = await hub.AskActorV2Async(CreateEnvelope("k", 0x4444));
         }
 
         result.Should().BeEmpty();
     }
 
     /// <summary>
-    /// §P6/§10.3：跨节点转发的 <c>SendActorAsync</c> 携带非空 MessageId 时，第二次收到同一
+    /// §P6/§10.3：跨节点转发的 <c>SendActorV2Async</c> 携带非空 MessageId 时，第二次收到同一
     /// <c>(hub,key,messageId)</c> 必须被去重跳过，不重复执行——支撑 <c>ClusterPulseRouter</c> 在
     /// <see cref="PulseRPC.DeliveryMode.ExactlyOnce"/> 下的跨节点重试不会造成远端重复生效。
     /// </summary>
     [Fact]
-    public async Task SendActorAsync_WithSameMessageId_MustSkipSecondExecution()
+    public async Task SendActorV2Async_WithSameMessageId_MustSkipSecondExecution()
     {
         var (hub, _, routingTable) = CreateHub();
         var callCount = 0;
@@ -175,15 +198,15 @@ public class ClusterInternalHubTests
 
         using (EnterNodeConnectionScope())
         {
-            await hub.SendActorAsync("RoomHub", "room-1", 0x6666, Array.Empty<byte>(), messageId: messageId);
-            await hub.SendActorAsync("RoomHub", "room-1", 0x6666, Array.Empty<byte>(), messageId: messageId);
+            await hub.SendActorV2Async(CreateEnvelope("room-1", 0x6666, messageId: messageId));
+            await hub.SendActorV2Async(CreateEnvelope("room-1", 0x6666, messageId: messageId));
         }
 
         callCount.Should().Be(1, "同一 MessageId 的第二次转发应被去重跳过");
     }
 
     [Fact]
-    public async Task SendActorAsync_WithEmptyMessageId_MustAlwaysExecute_NoDedup()
+    public async Task SendActorV2Async_WithEmptyMessageId_MustAlwaysExecute_NoDedup()
     {
         var (hub, _, routingTable) = CreateHub();
         var callCount = 0;
@@ -196,15 +219,15 @@ public class ClusterInternalHubTests
 
         using (EnterNodeConnectionScope())
         {
-            await hub.SendActorAsync("RoomHub", "room-1", 0x7777, Array.Empty<byte>());
-            await hub.SendActorAsync("RoomHub", "room-1", 0x7777, Array.Empty<byte>());
+            await hub.SendActorV2Async(CreateEnvelope("room-1", 0x7777));
+            await hub.SendActorV2Async(CreateEnvelope("room-1", 0x7777));
         }
 
         callCount.Should().Be(2, "未携带 MessageId（Guid.Empty）表示调用方未要求去重，应始终执行");
     }
 
     [Fact]
-    public async Task SendActorAsync_WithMessageId_WhenExecutionFails_MustReleaseReservation_ForSubsequentRetry()
+    public async Task SendActorV2Async_WithMessageId_WhenExecutionFails_MustReleaseReservation_ForSubsequentRetry()
     {
         var (hub, _, routingTable) = CreateHub();
         var callCount = 0;
@@ -218,10 +241,10 @@ public class ClusterInternalHubTests
 
         using (EnterNodeConnectionScope())
         {
-            var first = async () => await hub.SendActorAsync("RoomHub", "room-1", 0x8888, Array.Empty<byte>(), messageId: messageId);
+            var first = async () => await hub.SendActorV2Async(CreateEnvelope("room-1", 0x8888, messageId: messageId));
             await first.Should().ThrowAsync<InvalidOperationException>();
 
-            var second = async () => await hub.SendActorAsync("RoomHub", "room-1", 0x8888, Array.Empty<byte>(), messageId: messageId);
+            var second = async () => await hub.SendActorV2Async(CreateEnvelope("room-1", 0x8888, messageId: messageId));
             await second.Should().ThrowAsync<InvalidOperationException>();
         }
 

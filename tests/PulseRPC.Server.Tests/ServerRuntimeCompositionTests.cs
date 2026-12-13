@@ -21,21 +21,6 @@ namespace PulseRPC.Server.Tests;
 public sealed class ServerRuntimeCompositionTests
 {
     [Fact]
-    public void UnwiredServerCompatibilityOptions_MustBeMarkedObsolete()
-    {
-#pragma warning disable CS0618 // Intentional compatibility-contract coverage.
-        var compatibilityTypes = new[]
-        {
-            typeof(BackpressureStrategy),
-            typeof(ServiceLifecycleOptions)
-        };
-#pragma warning restore CS0618
-
-        compatibilityTypes.Should().OnlyContain(type =>
-            Attribute.GetCustomAttribute(type, typeof(ObsoleteAttribute)) != null);
-    }
-
-    [Fact]
     public void PulseServerOptions_MustRejectInvalidEffectiveMessageSettings()
     {
         var invalidShardCount = new PulseServerOptions
@@ -70,7 +55,7 @@ public sealed class ServerRuntimeCompositionTests
         server.Runtime.ChannelRegistry.Should().BeSameAs(
             provider.GetRequiredService<IServerChannelManager>());
         server.Runtime.MessageEngine.Should().BeSameAs(
-            provider.GetRequiredService<ITieredMessageEngine>());
+            provider.GetRequiredService<IMessageEngine>());
     }
 
     [Fact]
@@ -172,38 +157,6 @@ public sealed class ServerRuntimeCompositionTests
 
         await beta.Received(1).StopAsync(Arg.Any<CancellationToken>());
         await alpha.Received(1).StopAsync(Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task CompatibilityFactory_MustReuseStandardCompositionAndOwnItsDependencies()
-    {
-#pragma warning disable CS0618
-        var server = PulseServerFactory.Create(options =>
-        {
-            options.MessageWorkerShardCount = 2;
-            options.MessageQueueCapacityPerShard = 8;
-            options.AddTcp("factory", 5103);
-        });
-#pragma warning restore CS0618
-
-        var owned = server.Should().BeOfType<OwnedPulseServer>().Subject;
-        var runtime = owned.Runtime;
-        runtime.MessageEngine.Should().BeOfType<MessageEngine>()
-            .Which.WorkerShardIds.Should().HaveCount(2);
-
-        var channel = runtime.ChannelRegistry.AddChannel(new MockServerTransport("factory-conn"));
-#pragma warning disable CS0618 // Intentional coverage of the read-only compatibility view.
-        server.ChannelPool.GetChannel("factory-conn").Should().BeSameAs(channel);
-#pragma warning restore CS0618
-
-        await server.DisposeAsync();
-
-        var addAfterDispose = () =>
-            runtime.ChannelRegistry.AddChannel(new MockServerTransport("after-dispose"));
-        addAfterDispose.Should().Throw<ObjectDisposedException>();
-
-        // Both the owned facade and the DI provider may observe disposal. It is idempotent.
-        await server.DisposeAsync();
     }
 
     private static ServiceCollection CreateServices()
