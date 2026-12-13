@@ -20,6 +20,7 @@ public interface IActorLeaseHeartbeat
 internal interface IActorLeaseBinding
 {
     void BindService(string hub, string key, ActorPlacement placement, IPulseService service);
+    void SetMigrationPlacement(string hub, string key, ActorPlacement placement);
 }
 
 /// <summary><see cref="ActorLeaseHeartbeat"/> 配置项。</summary>
@@ -83,12 +84,18 @@ public sealed class ActorLeaseHeartbeat : IActorLeaseHeartbeat, IActorLeaseBindi
 
     /// <inheritdoc/>
     public void Track(string hub, string key, ActorPlacement placement)
+        => Track(hub, key, placement, allowMigrationTransition: false);
+
+    void IActorLeaseBinding.SetMigrationPlacement(string hub, string key, ActorPlacement placement)
+        => Track(hub, key, placement, allowMigrationTransition: true);
+
+    private void Track(string hub, string key, ActorPlacement placement, bool allowMigrationTransition)
     {
         if (string.IsNullOrEmpty(hub) || string.IsNullOrEmpty(key) || string.IsNullOrEmpty(placement.LeaseId)) return;
         lock (_lifecycleLock)
         {
             if (_disposed) return;
-            var lease = GetOrCreateLease(hub, key, placement);
+            var lease = GetOrCreateLease(hub, key, placement, allowMigrationTransition);
             lease.ThrowIfInvalid();
             lease.Activated = true;
         }
@@ -127,13 +134,14 @@ public sealed class ActorLeaseHeartbeat : IActorLeaseHeartbeat, IActorLeaseBindi
             current.Revoke(notify: false);
     }
 
-    private ActorLeaseState GetOrCreateLease(string hub, string key, ActorPlacement placement)
+    private ActorLeaseState GetOrCreateLease(string hub, string key, ActorPlacement placement,
+        bool allowMigrationTransition = false)
     {
         if (_tracked.TryGetValue((hub, key), out var current))
         {
             if (current.LeaseId == placement.LeaseId && current.NodeId == placement.NodeId)
             {
-                current.Refresh(placement);
+                current.Refresh(placement, allowMigrationTransition);
                 return current;
             }
             current.Revoke();

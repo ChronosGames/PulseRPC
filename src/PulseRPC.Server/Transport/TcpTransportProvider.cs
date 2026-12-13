@@ -96,13 +96,24 @@ internal sealed class TcpTransportProvider : ITransportProvider
             NoDelay = source?.NoDelay ?? true,
             KeepAlive = source?.KeepAlive ?? true,
             MaxPacketSize = source?.MaxPacketSize ?? 4 * 1024 * 1024,
+            UseCompression = source?.UseCompression ?? false,
+            UseEncryption = source?.UseEncryption ?? false,
+            CompressionThreshold = source?.CompressionThreshold ?? 1024,
+            EncryptionKeyProvider = source?.EncryptionKeyProvider,
         };
 
         if (source != null && source is TcpTransportOptions o)
         {
             opts.EnableLinger = o.EnableLinger;
             opts.LingerTime = o.LingerTime;
-            // opts.SendTimeout = o.SendTimeout ?? 5000;
+            opts.SendTimeout = o.SendTimeout;
+            opts.SendQueueCapacity = o.SendQueueCapacity;
+            opts.MaxSendPacketSize = o.MaxSendPacketSize;
+            opts.MaxReceivePacketSize = o.MaxReceivePacketSize;
+            opts.ReceiveBufferSize = o.ReceiveBufferSize;
+            opts.MaxBufferedSendBytes = o.MaxBufferedSendBytes;
+            opts.MaxBufferedReceiveBytes = o.MaxBufferedReceiveBytes;
+            opts.ReceiveBodyTimeout = o.ReceiveBodyTimeout;
             // opts.RecvTimeout = source?.RecvTimeout ?? 0;
 
             // 继承其他选项

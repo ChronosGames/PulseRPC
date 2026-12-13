@@ -36,4 +36,9 @@
   <ProjectReference Include="..\..\src\PulseRPC.Abstractions\PulseRPC.Abstractions.csproj" />
 </ItemGroup>
 
+<ItemGroup>
+  <Compile Include="..\..\perf\BenchmarkApp\PulseRPC.Benchmark\Soak\LoopbackFaultProxies.cs"
+           Link="Soak\LoopbackFaultProxies.cs" />
+</ItemGroup>
+
 </Project>

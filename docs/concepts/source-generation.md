@@ -30,9 +30,13 @@ Unity UPM 包与 `PulseRPC.Client` NuGet 包使用不含 IDE CodeFix 的专用 `
 - 生成代码应可读，便于定位用户契约错误。
 - 新增生成行为时必须补 SourceGenerator 测试。
 - 客户端与服务端生成器均使用 `IIncrementalGenerator`；配置和语义模型输出必须具有稳定值相等语义。CI 测试会对同一 `Compilation` 连续运行两次，并拒绝第二次输出仍为 `Modified`。
+- 客户端 Hub 代理通过 `ClientRpc` 强类型 helper 管理请求与响应的缓冲生命周期；内置 TCP 可直接序列化发送，旧生成代理的 `ArrayBufferWriter<byte>` 租用契约仍保留。强类型响应在原调用上下文反序列化后才释放内部接收 owner。
 - 指定连接注册 Receiver 时，生成扩展会把对应 Dispatcher 直接注册到该连接上下文；不支持的契约形态必须产生生成器诊断，不能生成空 token 或静默 no-op。
+- Receiver 注册时捕获当前 `SynchronizationContext`，事件和反向 RPC 在该上下文执行；没有上下文时使用通道工作线程。内置通道默认按连接顺序等待事件的 `Task`/`ValueTask` 完成，事件参数中的 `CancellationToken` 在通道关闭或消息处理超时（默认 5 秒）时取消。响应完成不等待 Receiver 队列，因此回调可以异步等待正向 RPC。自定义 `IClientChannel` 若承接生成的 Receiver 事件，须实现可选的 `PulseRPC.Abstractions.Channels.IAsyncEventClientChannel` 能力。
 
 只有 `Provide = true` 的服务端 Hub 会生成路由表、响应序列化器、服务清单及其 ModuleInitializer。运行时注册中心提供组合视图，因此多个 provider 程序集的结果会同时进入 DI；跨程序集重复的 `(Hub, ProtocolId)` 或响应协议号会显式失败。
+
+内置客户端的业务接收队列有界。队列溢出会终止该通道并让挂起 RPC 明确失败；恢复时需新建连接、重新注册 Receiver 并同步游戏状态。超时令牌需要回调主动响应；框架不会强行终止用户代码或在其仍运行时让后续事件越过它。心跳应答使用独立的有界队列。
 
 同一个具体服务可以实现位于不同命名空间、但去掉前导 `I` 后名称相同的多个契约面。生成器会把这些接口视为同一 canonical Hub 的 facet，共享线上 Hub 名，同时为生成的 C# 成员分配唯一标识；如果找不到同时实现全部同名接口的具体类型，仍报告 `PULSE005`，不会创建服务别名或名称映射。
 

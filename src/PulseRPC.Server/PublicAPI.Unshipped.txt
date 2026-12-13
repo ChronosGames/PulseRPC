@@ -89,3 +89,32 @@ PulseRPC.Server.Clustering.TcpNodeTransportOptions.SendBufferSize.get -> int
 PulseRPC.Server.Clustering.TcpNodeTransportOptions.SendBufferSize.set -> void
 PulseRPC.Server.Clustering.CertificateNodeAuthenticatorOptions.AllowedNodeIds.get -> System.Collections.Generic.HashSet<string!>!
 PulseRPC.Server.Clustering.CertificateNodeAuthenticatorOptions.AllowedNodeIds.set -> void
+PulseRPC.Server.Clustering.ClusterTopologyOptions.CallTimeout.get -> System.TimeSpan
+PulseRPC.Server.Clustering.ClusterTopologyOptions.CallTimeout.set -> void
+PulseRPC.Server.Clustering.LeaseActorDirectory.ReserveMigrationAsync(string! hub, string! key, string! sourceNodeId, string! sourceLeaseId, string! targetNodeId, string! migrationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
+PulseRPC.Server.Clustering.LeaseActorDirectory.TransferMigrationAsync(string! hub, string! key, string! migrationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<PulseRPC.Clustering.ActorPlacement?>
+PulseRPC.Server.Clustering.LeaseActorDirectory.CompleteMigrationAsync(string! hub, string! key, string! migrationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<PulseRPC.Clustering.ActorPlacement?>
+PulseRPC.Server.Clustering.LeaseActorDirectory.RollbackMigrationAsync(string! hub, string! key, string! migrationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<PulseRPC.Clustering.ActorPlacement?>
+PulseRPC.Server.Clustering.InMemoryActorLeaseStore.ReserveMigrationAsync(string! hub, string! key, string! sourceNodeId, string! sourceLeaseId, string! targetNodeId, string! migrationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
+PulseRPC.Server.Clustering.InMemoryActorLeaseStore.TransferMigrationAsync(string! hub, string! key, string! migrationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<PulseRPC.Clustering.ActorPlacement?>
+PulseRPC.Server.Clustering.InMemoryActorLeaseStore.CompleteMigrationAsync(string! hub, string! key, string! migrationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<PulseRPC.Clustering.ActorPlacement?>
+PulseRPC.Server.Clustering.InMemoryActorLeaseStore.RollbackMigrationAsync(string! hub, string! key, string! migrationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<PulseRPC.Clustering.ActorPlacement?>
+PulseRPC.Server.Clustering.ActorMigrationCoordinator.ActorMigrationCoordinator(PulseRPC.Clustering.IActorDirectory! directory, PulseRPC.Clustering.IActorStateTransport! stateTransport, Microsoft.Extensions.Options.IOptions<PulseRPC.Server.Clustering.ClusterTopologyOptions!>! topologyOptions, PulseRPC.Server.Clustering.IActorLeaseHeartbeat? leaseHeartbeat, PulseRPC.Server.Services.Management.PulseServiceManager? serviceManager, Microsoft.Extensions.Logging.ILogger<PulseRPC.Server.Clustering.ActorMigrationCoordinator!>! logger) -> void
+PulseRPC.Server.Clustering.ActorMigrationCoordinator.PrepareMigrationInAsync(string! hub, string! key, string! migrationId, byte[]! snapshot, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
+PulseRPC.Server.Clustering.ActorMigrationCoordinator.CompleteMigrationInAsync(string! hub, string! key, string! migrationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<PulseRPC.Clustering.ActorPlacement>
+PulseRPC.Server.Clustering.ActorMigrationCoordinator.AbortMigrationInAsync(string! hub, string! key, string! migrationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
+PulseRPC.Server.Clustering.LeaseActorDirectory.ValidateMigrationAsync(string! hub, string! key, string! targetNodeId, string! migrationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
+PulseRPC.Server.Clustering.InMemoryActorLeaseStore.ValidateMigrationAsync(string! hub, string! key, string! targetNodeId, string! migrationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
+PulseRPC.Server.Clustering.TcpNodeTransport.DisposeAsync() -> System.Threading.Tasks.ValueTask
+PulseRPC.Server.Clustering.TcpNodeTransportOptions.MaxSendPacketSize.get -> int?
+PulseRPC.Server.Clustering.TcpNodeTransportOptions.MaxSendPacketSize.set -> void
+PulseRPC.Server.Clustering.TcpNodeTransportOptions.MaxReceivePacketSize.get -> int?
+PulseRPC.Server.Clustering.TcpNodeTransportOptions.MaxReceivePacketSize.set -> void
+PulseRPC.Server.Clustering.TcpNodeTransportOptions.ReceiveBufferSize.get -> int?
+PulseRPC.Server.Clustering.TcpNodeTransportOptions.ReceiveBufferSize.set -> void
+PulseRPC.Server.Clustering.TcpNodeTransportOptions.MaxBufferedSendBytes.get -> long
+PulseRPC.Server.Clustering.TcpNodeTransportOptions.MaxBufferedSendBytes.set -> void
+PulseRPC.Server.Clustering.TcpNodeTransportOptions.MaxBufferedReceiveBytes.get -> long
+PulseRPC.Server.Clustering.TcpNodeTransportOptions.MaxBufferedReceiveBytes.set -> void
+PulseRPC.Server.Clustering.TcpNodeTransportOptions.ReceiveBodyTimeout.get -> System.TimeSpan
+PulseRPC.Server.Clustering.TcpNodeTransportOptions.ReceiveBodyTimeout.set -> void

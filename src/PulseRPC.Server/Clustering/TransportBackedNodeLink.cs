@@ -1,6 +1,8 @@
 using System;
-using System.Collections.Generic;
+using System.Buffers;
+using System.Buffers.Binary;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using MemoryPack;
@@ -8,6 +10,7 @@ using PulseRPC.Clustering;
 using PulseRPC.Gateway;
 using PulseRPC.Messaging;
 using PulseRPC.Server.Contexts;
+using PulseRPC.Shared.Buffers;
 
 namespace PulseRPC.Server.Clustering;
 
@@ -50,28 +53,20 @@ public sealed class TransportBackedNodeLink : INodeLink
         EnsureCallerContextCanBeForwarded(targetNodeId, session);
         if (CanUseVersionedActorProtocol(session))
         {
-            var envelope = CreateActorEnvelope(
-                hub, key, protocolId, body, sourceNodeId, replyTo,
-                messageId: Guid.NewGuid(), leaseId, session!);
-            var wirePayload = NodeWireProtocol.SerializeActorInvocation(envelope);
-            var versionedFrame = NodeWireProtocol.BuildFrame(
-                MessageType.Request,
-                NodeWireProtocol.ClusterInternalHubName,
-                NodeWireProtocol.AskActorV2ProtocolId,
-                NodeWireProtocol.SerializeByteArrayArgument(wirePayload),
-                MessageFlags.RequireResponse);
-            var versionedResponse = await _transport.AskFrameAsync(targetNodeId, versionedFrame, cancellationToken).ConfigureAwait(false);
+            var invocationId = Guid.NewGuid();
+            var header = CreateHeader(MessageType.Request, NodeWireProtocol.ClusterInternalHubName,
+                NodeWireProtocol.AskActorV2ProtocolId, MessageFlags.RequireResponse);
+            var versionedResponse = await AskSerializedAsync(targetNodeId, header,
+                (writer, budget) => WriteVersionedActorBody(writer, budget, hub, key, protocolId, body,
+                    sourceNodeId, replyTo, invocationId, leaseId, session!), cancellationToken).ConfigureAwait(false);
             return UnwrapByteArrayResponse(versionedResponse);
         }
 
-        var request = (hub, key, protocolId, body.ToArray(), sourceNodeId, replyTo);
-        var frame = NodeWireProtocol.BuildFrame(
-            MessageType.Request,
-            NodeWireProtocol.ClusterInternalHubName,
-            NodeWireProtocol.AskActorProtocolId,
-            MemoryPackSerializer.Serialize(request),
-            MessageFlags.RequireResponse);
-        var response = await _transport.AskFrameAsync(targetNodeId, frame, cancellationToken).ConfigureAwait(false);
+        var request = (hub, key, protocolId, body, sourceNodeId, replyTo);
+        var legacyHeader = CreateHeader(MessageType.Request, NodeWireProtocol.ClusterInternalHubName,
+            NodeWireProtocol.AskActorProtocolId, MessageFlags.RequireResponse);
+        var response = await AskSerializedAsync(targetNodeId, legacyHeader,
+            (writer, _) => MemoryPackSerializer.Serialize(writer, request), cancellationToken).ConfigureAwait(false);
         return UnwrapByteArrayResponse(response);
     }
 
@@ -107,31 +102,22 @@ public sealed class TransportBackedNodeLink : INodeLink
         EnsureCallerContextCanBeForwarded(targetNodeId, session);
         if (CanUseVersionedActorProtocol(session))
         {
-            var envelope = CreateActorEnvelope(
-                hub, key, protocolId, body, sourceNodeId, replyTo,
-                messageId, leaseId, session!);
-            var wirePayload = NodeWireProtocol.SerializeActorInvocation(envelope);
-            var versionedFrame = NodeWireProtocol.BuildFrame(
-                MessageType.Request,
-                NodeWireProtocol.ClusterInternalHubName,
-                NodeWireProtocol.SendActorV2ProtocolId,
-                NodeWireProtocol.SerializeByteArrayArgument(wirePayload),
-                MessageFlags.RequireResponse);
+            var header = CreateHeader(MessageType.Request, NodeWireProtocol.ClusterInternalHubName,
+                NodeWireProtocol.SendActorV2ProtocolId, MessageFlags.RequireResponse);
 
             // V2 Send 必须等待执行端 ACK。仅等待 socket write 不能支撑 AtLeastOnce/ExactlyOnce：
             // 对端可能在内核收包后、业务执行前崩溃。稳定 MessageId 让调用方安全重试，接收端去重。
-            _ = await _transport.AskFrameAsync(targetNodeId, versionedFrame, cancellationToken).ConfigureAwait(false);
+            _ = await AskSerializedAsync(targetNodeId, header,
+                (writer, budget) => WriteVersionedActorBody(writer, budget, hub, key, protocolId, body,
+                    sourceNodeId, replyTo, messageId, leaseId, session!), cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        var command = (hub, key, protocolId, body.ToArray(), sourceNodeId, replyTo, messageId);
-        var frame = NodeWireProtocol.BuildFrame(
-            MessageType.OneWay,
-            NodeWireProtocol.ClusterInternalHubName,
-            NodeWireProtocol.SendActorProtocolId,
-            MemoryPackSerializer.Serialize(command),
-            MessageFlags.None);
-        await _transport.SendFrameAsync(targetNodeId, frame, cancellationToken).ConfigureAwait(false);
+        var command = (hub, key, protocolId, body, sourceNodeId, replyTo, messageId);
+        var legacyHeader = CreateHeader(MessageType.OneWay, NodeWireProtocol.ClusterInternalHubName,
+            NodeWireProtocol.SendActorProtocolId, MessageFlags.None);
+        await SendSerializedAsync(targetNodeId, legacyHeader,
+            (writer, _) => MemoryPackSerializer.Serialize(writer, command), cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -141,14 +127,11 @@ public sealed class TransportBackedNodeLink : INodeLink
         ReadOnlyMemory<byte> framedPacket,
         CancellationToken cancellationToken = default)
     {
-        var command = (connectionId, framedPacket.ToArray());
-        var frame = NodeWireProtocol.BuildFrame(
-            MessageType.OneWay,
-            NodeWireProtocol.GatewayRelayHubName,
-            GatewayProtocolIds.RelayPushFrame,
-            MemoryPackSerializer.Serialize(command),
-            MessageFlags.None);
-        return _transport.SendFrameAsync(targetNodeId, frame, cancellationToken);
+        var command = (connectionId, framedPacket);
+        var header = CreateHeader(MessageType.OneWay, NodeWireProtocol.GatewayRelayHubName,
+            GatewayProtocolIds.RelayPushFrame, MessageFlags.None);
+        return SendSerializedAsync(targetNodeId, header,
+            (writer, _) => MemoryPackSerializer.Serialize(writer, command), cancellationToken);
     }
 
     /// <inheritdoc/>
@@ -169,14 +152,11 @@ public sealed class TransportBackedNodeLink : INodeLink
         var timeoutMs = timeout > TimeSpan.Zero
             ? (int)Math.Min(timeout.TotalMilliseconds, int.MaxValue)
             : 0;
-        var request = (connectionId, protocolId, payload.ToArray(), timeoutMs);
-        var frame = NodeWireProtocol.BuildFrame(
-            MessageType.Request,
-            NodeWireProtocol.GatewayRelayHubName,
-            GatewayProtocolIds.RelayAskConnection,
-            MemoryPackSerializer.Serialize(request),
-            MessageFlags.RequireResponse);
-        var response = await _transport.AskFrameAsync(targetNodeId, frame, effectiveToken).ConfigureAwait(false);
+        var request = (connectionId, protocolId, payload, timeoutMs);
+        var header = CreateHeader(MessageType.Request, NodeWireProtocol.GatewayRelayHubName,
+            GatewayProtocolIds.RelayAskConnection, MessageFlags.RequireResponse);
+        var response = await AskSerializedAsync(targetNodeId, header,
+            (writer, _) => MemoryPackSerializer.Serialize(writer, request), effectiveToken).ConfigureAwait(false);
         return UnwrapByteArrayResponse(response);
     }
 
@@ -225,7 +205,7 @@ public sealed class TransportBackedNodeLink : INodeLink
         string hub,
         string key,
         ushort protocolId,
-        ReadOnlyMemory<byte> body,
+        byte[] body,
         string sourceNodeId,
         string replyTo,
         Guid messageId,
@@ -239,19 +219,25 @@ public sealed class TransportBackedNodeLink : INodeLink
             Hub = hub ?? string.Empty,
             Key = key ?? string.Empty,
             ProtocolId = protocolId,
-            Body = body.ToArray(),
+            Body = body,
             SourceNodeId = sourceNodeId ?? string.Empty,
             ReplyTo = replyTo ?? string.Empty,
             MessageId = messageId,
             LeaseId = leaseId ?? string.Empty,
             Caller = context?.SourceType == CallSourceType.ExternalUser &&
                      session.Supports(NodeTransportCapabilities.ClaimsPrincipal)
-                ? CaptureCaller(context)
+                ? ForwardCaller(context)
                 : null,
         };
     }
 
-    private static NodeCallerContextSnapshot CaptureCaller(IPulseContext context)
+    // 模板派生或上游转发的上下文共享一份快照；其他上下文按请求捕获。
+    private static NodeCallerContextSnapshot ForwardCaller(IPulseContext context)
+        => context is PulseContextData { Identity: CallerIdentity identity }
+            ? identity.GetForwardSnapshot(context)
+            : CaptureCaller(context);
+
+    internal static NodeCallerContextSnapshot CaptureCaller(IPulseContext context)
     {
         var identities = context.User?.Identities
             .Select(identity => new NodeClaimsIdentitySnapshot
@@ -261,21 +247,20 @@ public sealed class TransportBackedNodeLink : INodeLink
                 RoleClaimType = identity.RoleClaimType,
                 Claims = identity.Claims.Select(claim =>
                 {
-                    var properties = new Dictionary<string, string>(StringComparer.Ordinal);
-                    foreach (var property in claim.Properties)
-                    {
-                        properties[property.Key] = property.Value;
-                    }
-
-                    return new NodeClaimSnapshot
+                    var snapshot = new NodeClaimSnapshot
                     {
                         Type = claim.Type,
                         Value = claim.Value,
                         ValueType = claim.ValueType,
                         Issuer = claim.Issuer,
                         OriginalIssuer = claim.OriginalIssuer,
-                        Properties = properties,
                     };
+                    foreach (var property in claim.Properties)
+                    {
+                        snapshot.Properties[property.Key] = property.Value;
+                    }
+
+                    return snapshot;
                 }).ToArray(),
             })
             .ToArray() ?? Array.Empty<NodeClaimsIdentitySnapshot>();
@@ -291,6 +276,84 @@ public sealed class TransportBackedNodeLink : INodeLink
         };
     }
 
+    private static MessageHeader CreateHeader(MessageType type, string hub, ushort protocolId, MessageFlags flags)
+        // Match NodeWireProtocol.BuildFrame's normalized header (zero timestamp/sequence).
+        => new() { Type = type, ServiceName = hub, MessageId = Guid.NewGuid(), ProtocolId = protocolId, Flags = flags };
+
+    private ValueTask<ReadOnlyMemory<byte>> AskSerializedAsync(string targetNodeId, MessageHeader header,
+        Action<BoundedBufferWriter, BufferBudget> writeBody, CancellationToken cancellationToken)
+    {
+        if (_transport is TcpNodeTransport tcp)
+            return tcp.AskSerializedFrameAsync(targetNodeId, header,
+                (writer, budget) => WriteFrame(writer, budget, header, writeBody), cancellationToken);
+        return _transport.AskFrameAsync(targetNodeId, BuildOwnedFrame(header, writeBody), cancellationToken);
+    }
+
+    private ValueTask SendSerializedAsync(string targetNodeId, MessageHeader header,
+        Action<BoundedBufferWriter, BufferBudget> writeBody, CancellationToken cancellationToken)
+    {
+        if (_transport is TcpNodeTransport tcp)
+            return tcp.SendSerializedFrameAsync(targetNodeId,
+                (writer, budget) => WriteFrame(writer, budget, header, writeBody), cancellationToken);
+        return _transport.SendFrameAsync(targetNodeId, BuildOwnedFrame(header, writeBody), cancellationToken);
+    }
+
+    private static byte[] BuildOwnedFrame(MessageHeader header, Action<BoundedBufferWriter, BufferBudget> writeBody)
+    {
+        // External transports retain the existing independently owned byte[] contract.
+        var budget = new BufferBudget(0);
+        using var writer = new BoundedBufferWriter(int.MaxValue, budget, pool: ArrayPool<byte>.Shared);
+        WriteFrame(writer, budget, header, writeBody);
+        return writer.WrittenSpan.ToArray();
+    }
+
+    private static void WriteFrame(BoundedBufferWriter writer, BufferBudget budget, MessageHeader header,
+        Action<BoundedBufferWriter, BufferBudget> writeBody)
+    {
+        writer.GetSpan(sizeof(int));
+        writer.Advance(sizeof(int));
+        MemoryPackSerializer.Serialize(writer, header);
+        BinaryPrimitives.WriteInt32LittleEndian(writer.WrittenSpan, writer.WrittenCount - sizeof(int));
+        writeBody(writer, budget);
+    }
+
+    private void WriteVersionedActorBody(BoundedBufferWriter writer, BufferBudget budget,
+        string hub, string key, ushort protocolId, ReadOnlyMemory<byte> body, string sourceNodeId,
+        string replyTo, Guid messageId, string leaseId, NodeTransportSession session)
+    {
+        if (_transport is TcpNodeTransport tcp && body.Length > tcp.MaxSendPacketSize)
+            throw new BufferLimitExceededException();
+        // Keep the published version-tolerant formatter. Only sliced/non-array input
+        // needs an exact temporary array, charged alongside the final frame capacity.
+        OwnedBuffer? temporaryBody = null;
+        try
+        {
+            byte[] array;
+            if (MemoryMarshal.TryGetArray(body, out var segment) && segment.Array is { } backing &&
+                segment.Offset == 0 && segment.Count == backing.Length)
+                array = backing;
+            else
+            {
+                temporaryBody = OwnedBuffer.Rent(body.Length, budget);
+                body.Span.CopyTo(temporaryBody.Memory.Span);
+                array = temporaryBody.Array;
+            }
+            var envelope = CreateActorEnvelope(hub, key, protocolId, array, sourceNodeId, replyTo,
+                messageId, leaseId, session);
+            var prefix = writer.WrittenCount;
+            writer.GetSpan(sizeof(int));
+            writer.Advance(sizeof(int));
+            MemoryPackSerializer.Serialize(writer, envelope);
+            BinaryPrimitives.WriteInt32LittleEndian(writer.WrittenSpan[prefix..], writer.WrittenCount - prefix - sizeof(int));
+        }
+        finally { temporaryBody?.Dispose(); }
+    }
+
+    /// <summary>
+    /// 远端 Hub 的 <c>byte[]</c> 返回值在响应 payload 中编码为 <c>[int32 小端长度][原始字节]</c>。
+    /// 节点传输返回的响应内存由调用方独占（见 <see cref="PulseRPC.Shared.TransportDataEventArgs"/>），
+    /// 直接切片即可；格式不符时回退到 MemoryPack 以保留原有校验与异常语义。
+    /// </summary>
     private static ReadOnlyMemory<byte> UnwrapByteArrayResponse(ReadOnlyMemory<byte> response)
     {
         if (response.IsEmpty)
@@ -298,6 +361,22 @@ public sealed class TransportBackedNodeLink : INodeLink
             return ReadOnlyMemory<byte>.Empty;
         }
 
-        return MemoryPackSerializer.Deserialize<byte[]>(response.Span) ?? Array.Empty<byte>();
+        var span = response.Span;
+        if (span.Length >= sizeof(int))
+        {
+            var length = BinaryPrimitives.ReadInt32LittleEndian(span);
+            if (length == MemoryPackCode.NullCollection)
+            {
+                return ReadOnlyMemory<byte>.Empty;
+            }
+
+            if (length >= 0 && span.Length == sizeof(int) + length)
+            {
+                return response.Slice(sizeof(int), length);
+            }
+        }
+
+        return MemoryPackSerializer.Deserialize<byte[]>(span) ?? Array.Empty<byte>();
     }
+
 }

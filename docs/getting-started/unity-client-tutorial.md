@@ -69,6 +69,8 @@ public static class PulseRpcGenerationMarker
 
 生成器将为普通 Hub 生成 Stub/泛型 `GetHub<T>()`，为 `[Channel("CLIENT")]` Receiver 生成 Dispatcher/泛型 `RegisterReceiver<T>()`。用户 DTO 应按 MemoryPack 要求声明为 `[MemoryPackable] partial`。
 
+请在 Unity 主线程调用 `RegisterReceiver<T>()`：生成的 Dispatcher 会捕获注册时的 `SynchronizationContext`，把事件及反向 RPC 回调调度回该上下文。若在后台线程注册且没有上下文，回调会使用通道工作线程。内置通道默认顺序等待异步事件完成；回调中可以 `await` 正向 RPC，但不要使用 `.Wait()` 或 `.Result` 阻塞主线程。回调声明的 `CancellationToken` 在通道关闭或消息处理超时（默认 5 秒）时取消。
+
 ## 3. IL2CPP 裁剪与泛型闭包
 
 Unity 包提供两层 preservation：

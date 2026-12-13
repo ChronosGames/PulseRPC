@@ -2,6 +2,7 @@ using System.Reflection;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using PulseRPC.Abstractions.Clustering;
 using PulseRPC.Clustering;
 using PulseRPC.Server.Clustering;
 using PulseRPC.Server.Services;
@@ -133,6 +134,127 @@ public sealed class ActorLeaseSafetyTests
         Assert.Equal(42, await actor.EnqueueAsync(() => Task.FromResult(42)));
         time.Advance(TimeSpan.FromSeconds(6));
         await Assert.ThrowsAsync<InvalidOperationException>(() => actor.EnqueueAsync(() => Task.FromResult(42)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MigrationCommit_MustRestoreFiniteExecutionDeadline(bool delayedPendingRenewal)
+    {
+        var time = new ManualTime();
+        var directory = Substitute.For<IActorDirectory>();
+        var removed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var heartbeat = CreateHeartbeat(directory, time, _ => { removed.TrySetResult(); return default; });
+        await using var actor = new TestActor("1");
+        var pending = new ActorPlacement("node-1", "lease-1", DateTime.MaxValue.Ticks, isMigrating: true);
+        Bind(heartbeat, actor, pending);
+        await actor.StartAsync();
+        time.Advance(TimeSpan.FromMinutes(1));
+        var committed = Placement(time);
+        if (delayedPendingRenewal)
+        {
+            var resolveEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var resolve = new TaskCompletionSource<ActorPlacement?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            directory.RenewAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+                .Returns(true);
+            directory.ResolveAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+                .Returns(_ => { resolveEntered.TrySetResult(); return new ValueTask<ActorPlacement?>(resolve.Task); });
+            var renewal = RenewAsync(heartbeat);
+            await resolveEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            ((IActorLeaseBinding)heartbeat).SetMigrationPlacement("Player", "1", committed);
+            resolve.SetResult(pending);
+            await renewal;
+        }
+        else ((IActorLeaseBinding)heartbeat).SetMigrationPlacement("Player", "1", committed);
+        heartbeat.Track("Player", "1", pending);
+
+        directory.RenewAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ => new ValueTask<bool>(Task.FromException<bool>(new IOException("backend unavailable"))));
+        time.Advance(TimeSpan.FromSeconds(5));
+        await RenewAsync(heartbeat);
+        Assert.Equal(42, await actor.EnqueueAsync(() => Task.FromResult(42)));
+        time.Advance(TimeSpan.FromSeconds(26));
+        heartbeat.CheckExpirations();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => actor.EnqueueAsync(() => Task.FromResult(42)));
+        await removed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(actor.LeaseToken.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task UnconfirmedMigrationCommit_BackendLossMustFenceFinitePendingActor()
+    {
+        var time = new ManualTime();
+        var directory = Substitute.For<IActorDirectory, IActorLeaseMigration>();
+        var migration = (IActorLeaseMigration)directory;
+        var pending = new ActorPlacement("node-1", "lease-1", time.GetUtcNow().AddSeconds(30).UtcTicks, isMigrating: true);
+        var authoritativePlacement = pending;
+        migration.CompleteMigrationAsync("Player", "1", "lease-1", Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                authoritativePlacement = Placement(time);
+                return new ValueTask<ActorPlacement?>(Task.FromException<ActorPlacement?>(new IOException("commit applied, reply lost")));
+            });
+        directory.RenewAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ => new ValueTask<bool>(Task.FromException<bool>(new IOException("backend unavailable"))));
+        directory.ResolveAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ => new ValueTask<ActorPlacement?>(Task.FromException<ActorPlacement?>(new IOException("backend unavailable"))));
+        var removed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var heartbeat = CreateHeartbeat(directory, time, _ => { removed.TrySetResult(); return default; });
+        await using var actor = new TestActor("1");
+        Bind(heartbeat, actor, pending);
+        await actor.StartAsync();
+
+        await Assert.ThrowsAsync<IOException>(() => migration.CompleteMigrationAsync("Player", "1", "lease-1").AsTask());
+        Assert.False(authoritativePlacement.IsMigrating);
+        time.Advance(TimeSpan.FromSeconds(5));
+        await RenewAsync(heartbeat);
+        Assert.Equal(42, await actor.EnqueueAsync(() => Task.FromResult(42)));
+        time.Advance(TimeSpan.FromSeconds(26));
+        heartbeat.CheckExpirations();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => actor.EnqueueAsync(() => Task.FromResult(42)));
+        await removed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(actor.LeaseToken.IsCancellationRequested);
+    }
+
+    [Fact]
+    public async Task SourceMigrationReservation_MustIgnoreDelayedOrdinaryRenewal()
+    {
+        var time = new ManualTime();
+        var directory = Substitute.For<IActorDirectory>();
+        var resolveEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resolve = new TaskCompletionSource<ActorPlacement?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        directory.RenewAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(true);
+        directory.ResolveAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ => { resolveEntered.TrySetResult(); return new ValueTask<ActorPlacement?>(resolve.Task); });
+        using var heartbeat = CreateHeartbeat(directory, time, _ => default);
+        await using var actor = new TestActor("1");
+        var initial = Placement(time);
+        Bind(heartbeat, actor, initial);
+        await actor.StartAsync();
+        var renewal = RenewAsync(heartbeat);
+        await resolveEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        ((IActorLeaseBinding)heartbeat).SetMigrationPlacement("Player", "1",
+            new ActorPlacement("node-1", "lease-1", DateTime.MaxValue.Ticks, isMigrating: true));
+        heartbeat.Track("Player", "1", initial);
+        resolve.SetResult(initial);
+        await renewal;
+        time.Advance(TimeSpan.FromSeconds(31));
+        heartbeat.CheckExpirations();
+        Assert.Equal(42, await actor.EnqueueAsync(() => Task.FromResult(42)));
+        Assert.False(actor.LeaseToken.IsCancellationRequested);
+    }
+
+    [Fact]
+    public void OrdinaryRenewalWithEarlierDeadline_MustNotShortenConfirmedLease()
+    {
+        var time = new ManualTime();
+        var lease = new ActorLeaseState("Player", "1", Placement(time), time, _ => { });
+        Assert.True(lease.Refresh(new ActorPlacement("node-1", "lease-1", time.GetUtcNow().AddSeconds(5).UtcTicks)));
+        time.Advance(TimeSpan.FromSeconds(6));
+        Assert.True(lease.IsValid);
+        time.Advance(TimeSpan.FromSeconds(25));
+        Assert.False(lease.IsValid);
     }
 
     [Fact]

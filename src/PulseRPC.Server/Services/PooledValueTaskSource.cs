@@ -38,6 +38,7 @@ public sealed class PooledValueTaskSource<TResult> : IValueTaskSource<TResult>, 
     /// </summary>
     private static readonly ConcurrentBag<PooledValueTaskSource<TResult>> _pool = new();
     private static readonly int _maxPoolSize = Environment.ProcessorCount * 4;
+    private static int _pooledCount;
 
     /// <summary>
     /// 核心实现
@@ -56,6 +57,7 @@ public sealed class PooledValueTaskSource<TResult> : IValueTaskSource<TResult>, 
     {
         if (_pool.TryTake(out var source))
         {
+            Interlocked.Decrement(ref _pooledCount);
             source._hasResult = false;
             return source;
         }
@@ -195,10 +197,18 @@ public sealed class PooledValueTaskSource<TResult> : IValueTaskSource<TResult>, 
         _core.Reset();
         _hasResult = false;
 
-        // 只有在池未满时才返回
-        if (_pool.Count < _maxPoolSize)
+        // 先预占名额，避免 ConcurrentBag.Count 冻结所有本地队列，也防止并发归还超出容量。
+        var count = Volatile.Read(ref _pooledCount);
+        while (count < _maxPoolSize)
         {
-            _pool.Add(this);
+            var observed = Interlocked.CompareExchange(ref _pooledCount, count + 1, count);
+            if (observed == count)
+            {
+                try { _pool.Add(this); }
+                catch { Interlocked.Decrement(ref _pooledCount); throw; }
+                return;
+            }
+            count = observed;
         }
     }
 }
@@ -210,6 +220,7 @@ public sealed class PooledValueTaskSource : IValueTaskSource
 {
     private static readonly ConcurrentBag<PooledValueTaskSource> _pool = new();
     private static readonly int _maxPoolSize = Environment.ProcessorCount * 4;
+    private static int _pooledCount;
 
     private ManualResetValueTaskSourceCore<byte> _core;
     private volatile bool _hasResult;
@@ -218,6 +229,7 @@ public sealed class PooledValueTaskSource : IValueTaskSource
     {
         if (_pool.TryTake(out var source))
         {
+            Interlocked.Decrement(ref _pooledCount);
             source._hasResult = false;
             return source;
         }
@@ -303,10 +315,18 @@ public sealed class PooledValueTaskSource : IValueTaskSource
         _core.Reset();
         _hasResult = false;
 
-        // 只有在池未满时才返回
-        if (_pool.Count < _maxPoolSize)
+        // 先预占名额，避免 ConcurrentBag.Count 冻结所有本地队列，也防止并发归还超出容量。
+        var count = Volatile.Read(ref _pooledCount);
+        while (count < _maxPoolSize)
         {
-            _pool.Add(this);
+            var observed = Interlocked.CompareExchange(ref _pooledCount, count + 1, count);
+            if (observed == count)
+            {
+                try { _pool.Add(this); }
+                catch { Interlocked.Decrement(ref _pooledCount); throw; }
+                return;
+            }
+            count = observed;
         }
     }
 }

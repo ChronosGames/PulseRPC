@@ -3,6 +3,8 @@ using System.Net.Sockets;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using PulseRPC.Shared;
+using PulseRPC.Shared.Buffers;
+using PulseRPC.Shared.Security;
 using PulseRPC.Shared.Tcp;
 using ConnectionState = PulseRPC.Shared.ConnectionState;
 
@@ -48,7 +50,7 @@ public class TcpServerTransport : TcpTransport, IServerTransport
 
         // 订阅基类事件并转发到ITransportConnection事件
         this.StateChanged += OnBaseStateChanged;
-        this.DataReceived += OnBaseDataReceived;
+        ReceiveActivity = OnBaseDataReceived;
 
         _logger.LogInformation("接受客户端连接: {ConnectionId} 从 {RemoteEndPoint}", _id, socket.RemoteEndPoint);
     }
@@ -82,7 +84,7 @@ public class TcpServerTransport : TcpTransport, IServerTransport
     /// <summary>
     /// 处理基类数据接收事件
     /// </summary>
-    private void OnBaseDataReceived(object? sender, TransportDataEventArgs e)
+    private void OnBaseDataReceived()
     {
         // 更新最后活动时间
         _lastActivityAt = DateTime.UtcNow;
@@ -98,6 +100,14 @@ public class TcpServerTransport : TcpTransport, IServerTransport
         {
             _lastActivityAt = DateTime.UtcNow;
         }
+        return result;
+    }
+
+    internal new async Task<bool> SendSerializedAsync(Action<BoundedBufferWriter> serialize, int maxPacketSize,
+        CancellationToken cancellationToken = default, TimeSpan? timeout = null)
+    {
+        var result = await base.SendSerializedAsync(serialize, maxPacketSize, cancellationToken, timeout).ConfigureAwait(false);
+        if (result) _lastActivityAt = DateTime.UtcNow;
         return result;
     }
 
@@ -232,7 +242,10 @@ public class TcpServerTransport : TcpTransport, IServerTransport
 public class TcpServerListener : IServerListener
 {
     private readonly TcpListener _listener;
+    private readonly Func<TcpListener, CancellationToken, ValueTask<TcpClient>> _accept;
     private readonly TcpTransportOptions _options;
+    private readonly BufferBudget _sendBudget;
+    private readonly BufferBudget _receiveBudget;
     private readonly ILogger _logger;
     private readonly CancellationTokenSource _cts = new CancellationTokenSource();
     private Task? _acceptTask;
@@ -252,11 +265,21 @@ public class TcpServerListener : IServerListener
     }
 
     internal TcpServerListener(int port, TcpTransportOptions? options, ILogger? logger, IPAddress listenAddress)
+        : this(port, options, logger, listenAddress, null)
+    {
+    }
+
+    internal TcpServerListener(int port, TcpTransportOptions? options, ILogger? logger, IPAddress listenAddress,
+        Func<TcpListener, CancellationToken, ValueTask<TcpClient>>? accept)
     {
         _port = port;
         _options = options ?? new TcpTransportOptions();
+        TransportWireNegotiator.ValidateOptions(_options);
+        _sendBudget = new BufferBudget(_options.MaxBufferedSendBytes);
+        _receiveBudget = new BufferBudget(_options.MaxBufferedReceiveBytes);
         _logger = logger ?? NullLogger.Instance;
         _listener = new TcpListener(listenAddress ?? throw new ArgumentNullException(nameof(listenAddress)), port);
+        _accept = accept ?? ((listener, token) => listener.AcceptTcpClientAsync(token));
     }
 
     /// <summary>
@@ -329,7 +352,17 @@ public class TcpServerListener : IServerListener
             while (!cancellationToken.IsCancellationRequested)
             {
                 // 接受新连接
-                var tcpClient = await _listener.AcceptTcpClientAsync(cancellationToken);
+                TcpClient tcpClient;
+                try
+                {
+                    tcpClient = await _accept(_listener, cancellationToken);
+                }
+                catch (SocketException exception) when (!cancellationToken.IsCancellationRequested &&
+                    exception.SocketErrorCode is SocketError.ConnectionReset or SocketError.ConnectionAborted)
+                {
+                    // 尚未接受的客户端中止连接，不应终止整个监听循环。
+                    continue;
+                }
 
                 // 设置TCP选项
                 tcpClient.NoDelay = _options.NoDelay;
@@ -341,6 +374,7 @@ public class TcpServerListener : IServerListener
 
                 // 创建服务端连接
                 var connection = new TcpServerTransport(connectionId, tcpClient.Client, _options, _logger);
+                connection.ConfigureMemoryBudgets(_sendBudget, _receiveBudget);
 
                 // 触发连接接受事件
                 ConnectionAccepted?.Invoke(this, new ServerConnectionEventArgs(connection));

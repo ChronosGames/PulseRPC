@@ -25,7 +25,9 @@ Gateway keyed 路由会按 Hub 接口短名解析服务。例如 `IPlayerHub` �
 
 - 生成的 keyed 路由在实例为 `PulseServiceBase` 时把普通方法提交为独占 mailbox 工作；调用完成或异常后才向上游返回。
 - `[Reentrant]` 方法作为只读工作执行：读者之间可并发，但不会与写者重叠。只在不会修改 Actor 状态时使用。
-- 正常停止 Actor 时，运行时先停止接收新工作，最多等待 30 秒处理已接收的 mailbox，再调用 `OnStoppingAsync`；超时后会取消处理循环。
+- 正常停止 Actor 时，运行时先停止接收新工作，所有调度模式都等待已接受工作完成后才调用 `OnStoppingAsync`。超过 30 秒时停止抛出超时异常，不能继续迁移快照或释放所有权；后续释放仍须等待实际执行结束。
+- `DefaultPool` 使用 `MaxConcurrency` 限制实际执行并发，0 表示不限制。`ThreadAffinity` 必须提供调度器。
+- `StatefulIO` 与 Actor 一样在 `await` 期间保持串行。自动让出尚未实现，显式设置 `EnableYielding=true` 会在构造时失败；只读查询使用 `EnqueueReadAsync` 或 `[Reentrant]`。
 - 同一 Actor 内部避免裸 `Task.Run`、计时器回调或直接 DI 调用修改状态；这些路径会绕过 mailbox。
 - 外部 IO 应设置超时和取消。
 - 扣费、发奖、库存等操作必须业务幂等。

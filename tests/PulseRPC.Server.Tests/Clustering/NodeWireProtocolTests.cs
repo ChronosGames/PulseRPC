@@ -11,17 +11,227 @@ using Microsoft.Extensions.Options;
 using NSubstitute;
 using PulseRPC.Clustering;
 using PulseRPC.Messaging;
+using PulseRPC.Routing;
 using PulseRPC.Server.Clustering;
 using PulseRPC.Server.Contexts;
+using PulseRPC.Server.Routing;
 using PulseRPC.Server.Security;
 using PulseRPC.Server.Services.Management;
 using PulseRPC.Server.Transport;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace PulseRPC.Server.Tests.Clustering;
 
 public sealed class NodeWireProtocolTests
 {
+    private readonly ITestOutputHelper _output;
+
+    public NodeWireProtocolTests(ITestOutputHelper output) => _output = output;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TransportBackedNodeLink_V2_AllocatesAtMostFourPayloadCopies(bool ask)
+    {
+        const int iterations = 128;
+        var transport = new CapturingVersionedTransport(NodeWireProtocol.SupportedCapabilities);
+        var link = new TransportBackedNodeLink(transport);
+        var small = new byte[1024];
+        var large = new byte[16 * 1024];
+        using var scope = PulseContext.SetContext(PulseContextData.CreateServiceContext("allocation", "node-a"));
+        // Warm both sizes before measuring: MemoryPack's reusable scratch storage
+        // and formatter initialization must not be charged to either payload.
+        for (var index = 0; index < 64; index++)
+        {
+            InvokeVersionedActorSynchronously(link, ask, small);
+            InvokeVersionedActorSynchronously(link, ask, large);
+        }
+
+        var smallBytes = MeasureVersionedActorAllocations(link, ask, small, iterations);
+        var largeBytes = MeasureVersionedActorAllocations(link, ask, large, iterations);
+        var copies = (double)(largeBytes - smallBytes) / (iterations * (large.Length - small.Length));
+        _output.WriteLine($"{(ask ? "Ask" : "Send")}: small={smallBytes / iterations} B/call, large={largeBytes / iterations} B/call, copies={copies:F6}");
+
+        copies.Should().BeLessThanOrEqualTo(4.5,
+            "V2 needs the body snapshot, owned envelope, encoded argument and frame, but not another envelope clone; " +
+            $"small={smallBytes / iterations} B/call, large={largeBytes / iterations} B/call");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TransportBackedNodeLink_V2_PreservesWireEncodingAndFrameOwnership(bool ask)
+    {
+        var transport = new CapturingVersionedTransport(NodeWireProtocol.SupportedCapabilities);
+        var link = new TransportBackedNodeLink(transport);
+        var input = new byte[] { 99, 1, 2, 3, 88 };
+        var messageId = Guid.NewGuid();
+        using var scope = PulseContext.SetContext(PulseContextData.CreateUserContext(
+            "user-owned", "client-owned", new HashSet<string> { "room.write" }, new HashSet<string> { "player" }));
+        if (ask)
+            await link.AskActorAsync("node-b", "RoomHub", "room-1", 0x4321, input.AsMemory(1, 3),
+                sourceNodeId: "gateway-a", replyTo: "conn-9", leaseId: "lease-owned");
+        else
+            await link.SendActorAsync("node-b", "RoomHub", "room-1", 0x4321, input.AsMemory(1, 3),
+                sourceNodeId: "gateway-a", replyTo: "conn-9", messageId: messageId, leaseId: "lease-owned");
+
+        var firstFrame = transport.LastFrame;
+        var firstBytes = firstFrame.ToArray();
+        EnvelopeRelay.TryReadHeader(firstFrame, out var header, out var methodBody).Should().BeTrue();
+        header.Type.Should().Be(MessageType.Request);
+        header.Hub.Should().Be(NodeWireProtocol.ClusterInternalHubName);
+        header.MethodId.Should().Be(ask ? NodeWireProtocol.AskActorV2ProtocolId : NodeWireProtocol.SendActorV2ProtocolId);
+        header.Flags.Should().HaveFlag(MessageFlags.RequireResponse);
+        var encodedEnvelope = NodeWireProtocol.ParseByteArrayResult(methodBody.Span);
+        var invocation = NodeWireProtocol.ParseActorInvocation(encodedEnvelope);
+        invocation.Hub.Should().Be("RoomHub");
+        invocation.Key.Should().Be("room-1");
+        invocation.ProtocolId.Should().Be(0x4321);
+        invocation.Body.Should().Equal(1, 2, 3);
+        invocation.SourceNodeId.Should().Be("gateway-a");
+        invocation.ReplyTo.Should().Be("conn-9");
+        invocation.LeaseId.Should().Be("lease-owned");
+        invocation.MessageId.Should().NotBe(Guid.Empty);
+        if (!ask) invocation.MessageId.Should().Be(messageId);
+        invocation.Caller!.UserId.Should().Be("user-owned");
+        invocation.Caller.Permissions.Should().Equal("room.write");
+        invocation.Caller.Roles.Should().Equal("player");
+        methodBody.ToArray().Should().Equal(NodeWireProtocol.SerializeByteArrayArgument(encodedEnvelope),
+            "the optimized owned-array path must produce exactly the existing Span helper's wire bytes");
+
+        Array.Fill(input, (byte)0xFF);
+        InvokeVersionedActorSynchronously(link, ask, new byte[16 * 1024]);
+        firstFrame.ToArray().Should().Equal(firstBytes,
+            "the transport may retain its owned frame after caller mutation and later requests");
+        transport.AskCount.Should().Be(2);
+        transport.SendCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task TransportBackedNodeLink_V2_SendWaitsForExecutionAcknowledgement()
+    {
+        var acknowledgement = new TaskCompletionSource<ReadOnlyMemory<byte>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transport = new CapturingVersionedTransport(NodeWireProtocol.SupportedCapabilities)
+        {
+            ResponseTask = acknowledgement.Task,
+        };
+        var link = new TransportBackedNodeLink(transport);
+        var pending = link.SendActorAsync("node-b", "RoomHub", "room-1", 0x4321, new byte[] { 1, 2, 3 },
+            messageId: Guid.NewGuid(), leaseId: "lease-ack");
+
+        pending.IsCompleted.Should().BeFalse("writing the owned request frame is not the execution ACK");
+        transport.AskCount.Should().Be(1);
+        transport.SendCount.Should().Be(0);
+        acknowledgement.SetResult(ReadOnlyMemory<byte>.Empty);
+        await pending.AsTask().WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
+    [Theory]
+    [InlineData("valid")]
+    [InlineData("replaced")]
+    [InlineData("expired")]
+    public async Task ActorAsk_SessionWaitMustNotBypassLeaseFencingOrReplay(string leaseChange)
+    {
+        var harness = CreateHarness();
+        var store = new InMemoryActorLeaseStore();
+        var directory = new LeaseActorDirectory(
+            Options.Create(new LeaseActorDirectoryOptions { LeaseDuration = TimeSpan.FromMinutes(1) }), store);
+        var original = await directory.ActivateAsync("RoomHub", "room-1", "node-local");
+        harness.ActorDirectory.ActivateAsync("RoomHub", "room-1", "node-local", Arg.Any<CancellationToken>())
+            .Returns(call => directory.ActivateAsync("RoomHub", "room-1", "node-local", call.Arg<CancellationToken>()));
+        harness.ActorDirectory.ResolveAsync("RoomHub", "room-1", Arg.Any<CancellationToken>())
+            .Returns(call => directory.ResolveAsync("RoomHub", "room-1", call.Arg<CancellationToken>()));
+        var session = new TaskCompletionSource<NodeTransportSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transport = new CapturingVersionedTransport(NodeWireProtocol.SupportedCapabilities)
+        {
+            SessionTask = session.Task,
+            AskHandler = async (frame, _) =>
+            {
+                EnvelopeRelay.TryReadHeader(frame, out var header, out var body).Should().BeTrue();
+                header.MethodId.Should().Be(NodeWireProtocol.AskActorV2ProtocolId);
+                var envelope = NodeWireProtocol.ParseByteArrayResult(body.Span);
+                using var nodeScope = EnterNodeScope(CreateNodeAuthentication(), negotiated: true);
+                return NodeWireProtocol.SerializeByteArrayArgument(await harness.Hub.AskActorV2Async(envelope));
+            }
+        };
+        var local = new LocalPulseRouter(harness.ChannelManager, Substitute.For<IGroupManager>(),
+            Substitute.For<IUserConnectionMapping>(), Substitute.For<IServiceProvider>(), NullLogger<LocalPulseRouter>.Instance);
+        var backplane = Substitute.For<IPulseBackplane>();
+        backplane.Subscribe(Arg.Any<BackplaneMessageHandler>()).Returns(Substitute.For<IDisposable>());
+        using var router = new ClusterPulseRouter(local, new NodeConsistentHashRing(new[] { "node-peer", "node-local" }),
+            harness.ActorDirectory, new TransportBackedNodeLink(transport), backplane,
+            Options.Create(new ClusterTopologyOptions { LocalNodeId = "node-peer", CallTimeout = TimeSpan.FromSeconds(3) }),
+            NullLogger<ClusterPulseRouter>.Instance);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var pending = router.AskAsync(PulseAddress.Actor("RoomHub", "room-1", "node-local"),
+            0x2222, ReadOnlyMemory<byte>.Empty, deadline.Token).AsTask();
+        transport.SessionCount.Should().Be(1);
+        transport.AskCount.Should().Be(0);
+        pending.IsCompleted.Should().BeFalse();
+
+        if (leaseChange == "replaced")
+        {
+            await directory.ReleaseAsync("RoomHub", "room-1", original.NodeId, original.LeaseId);
+            var replacement = await directory.ActivateAsync("RoomHub", "room-1", "node-local");
+            replacement.LeaseId.Should().NotBe(original.LeaseId);
+        }
+        else if (leaseChange == "expired")
+        {
+            // Shorten only after the session gate is reached; wait for the real store's
+            // expiry observation, not an assumed sleep duration or a mocked rejection.
+            (await store.RenewAsync("RoomHub", "room-1", original.NodeId, original.LeaseId,
+                TimeSpan.FromMilliseconds(1))).Should().BeTrue();
+            while (await directory.ResolveAsync("RoomHub", "room-1") is not null)
+                await Task.Delay(1, deadline.Token);
+        }
+
+        session.SetResult(new NodeTransportSession("node-local", NodeWireProtocol.CurrentWireVersion,
+            NodeWireProtocol.SupportedCapabilities));
+        if (leaseChange == "valid")
+            (await pending).IsEmpty.Should().BeTrue();
+        else
+        {
+            var action = async () => await pending;
+            await action.Should().ThrowAsync<InvalidOperationException>().WithMessage("*lease fencing rejected*");
+        }
+
+        transport.AskCount.Should().Be(1);
+        transport.SendCount.Should().Be(0);
+        await harness.ActorDirectory.Received(1).ActivateAsync("RoomHub", "room-1", "node-local", Arg.Any<CancellationToken>());
+        await harness.RoutingTable.Received(leaseChange == "valid" ? 1 : 0).RouteByProtocolIdAsync(
+            Arg.Any<IServiceProvider>(), "RoomHub", 0x2222, "room-1", Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<CancellationToken>());
+        EnvelopeRelay.TryReadHeader(transport.LastFrame, out _, out var sentBody).Should().BeTrue();
+        NodeWireProtocol.ParseActorInvocation(NodeWireProtocol.ParseByteArrayResult(sentBody.Span))
+            .LeaseId.Should().Be(original.LeaseId, "the request retains its pre-session placement snapshot");
+    }
+
+    private static long MeasureVersionedActorAllocations(TransportBackedNodeLink link, bool ask, byte[] body, int iterations)
+    {
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var index = 0; index < iterations; index++)
+            InvokeVersionedActorSynchronously(link, ask, body);
+        return GC.GetAllocatedBytesForCurrentThread() - before;
+    }
+
+    private static void InvokeVersionedActorSynchronously(TransportBackedNodeLink link, bool ask, ReadOnlyMemory<byte> body)
+    {
+        if (ask)
+        {
+            var pending = link.AskActorAsync("node-b", "RoomHub", "room-1", 0x4321, body,
+                sourceNodeId: "gateway-a", replyTo: "conn-9", leaseId: "lease-allocation");
+            if (!pending.IsCompletedSuccessfully) throw new InvalidOperationException("Allocation probe must remain synchronous.");
+            pending.GetAwaiter().GetResult();
+        }
+        else
+        {
+            var pending = link.SendActorAsync("node-b", "RoomHub", "room-1", 0x4321, body,
+                sourceNodeId: "gateway-a", replyTo: "conn-9", messageId: Guid.NewGuid(), leaseId: "lease-allocation");
+            if (!pending.IsCompletedSuccessfully) throw new InvalidOperationException("Allocation probe must remain synchronous.");
+            pending.GetAwaiter().GetResult();
+        }
+    }
+
     [Fact]
     public void ActorEnvelope_RoundTripsDuplicateClaimsAndClaimMetadata()
     {
@@ -184,6 +394,44 @@ public sealed class NodeWireProtocolTests
             .RouteByProtocolIdAsync(default!, default!, default, default!, default, default);
         harness.LeaseHeartbeat.DidNotReceiveWithAnyArgs()
             .Track(default!, default!, default);
+    }
+
+    [Theory]
+    [InlineData("missing", false)]
+    [InlineData("missing", true)]
+    [InlineData("migrating", false)]
+    [InlineData("migrating", true)]
+    [InlineData("expired", false)]
+    [InlineData("expired", true)]
+    [InlineData("owner", false)]
+    [InlineData("owner", true)]
+    [InlineData("generation", false)]
+    [InlineData("generation", true)]
+    public async Task ActorV2_InvalidPlacementMustRejectBeforeBusinessWithoutLeaseMutation(string reason, bool ask)
+    {
+        var harness = CreateHarness();
+        ActorPlacement? placement = reason == "missing" ? null : new ActorPlacement(
+            reason == "owner" ? "node-other" : "node-local",
+            reason == "generation" ? "lease-new" : "lease-1",
+            DateTime.UtcNow.AddMinutes(reason == "expired" ? -1 : 1).Ticks,
+            isMigrating: reason == "migrating");
+        harness.ActorDirectory.ResolveAsync("RoomHub", "room-1", Arg.Any<CancellationToken>()).Returns(placement);
+        using var nodeScope = EnterNodeScope(CreateNodeAuthentication(), negotiated: true);
+        var envelope = NodeWireProtocol.SerializeActorInvocation(CreateEnvelope("lease-1", caller: null));
+
+        Func<Task> action = async () =>
+        {
+            if (ask) await harness.Hub.AskActorV2Async(envelope);
+            else await harness.Hub.SendActorV2Async(envelope);
+        };
+        await action.Should().ThrowAsync<InvalidOperationException>().WithMessage("*lease fencing rejected*");
+
+        await harness.RoutingTable.DidNotReceiveWithAnyArgs()
+            .RouteByProtocolIdAsync(default!, default!, default, default!, default, default);
+        harness.LeaseHeartbeat.DidNotReceiveWithAnyArgs().Track(default!, default!, default);
+        await harness.ActorDirectory.DidNotReceiveWithAnyArgs().ActivateAsync(default!, default!, default!, default);
+        await harness.ActorDirectory.DidNotReceiveWithAnyArgs().ReleaseAsync(default!, default!, default!, default!, default);
+        await harness.ActorDirectory.DidNotReceiveWithAnyArgs().RenewAsync(default!, default!, default!, default!, default);
     }
 
     [Fact]
@@ -464,14 +712,23 @@ public sealed class NodeWireProtocolTests
         public ReadOnlyMemory<byte> LastFrame { get; private set; }
         public int SendCount { get; private set; }
         public int AskCount { get; private set; }
+        public int SessionCount { get; private set; }
+        public Task<NodeTransportSession>? SessionTask { get; init; }
+        public Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask<ReadOnlyMemory<byte>>>? AskHandler { get; init; }
+        public Task<ReadOnlyMemory<byte>>? ResponseTask { get; init; }
 
         public ValueTask<NodeTransportSession> GetSessionAsync(
             string targetNodeId,
             CancellationToken cancellationToken = default)
-            => new(new NodeTransportSession(
+        {
+            SessionCount++;
+            return SessionTask is not null
+                ? new ValueTask<NodeTransportSession>(SessionTask.WaitAsync(cancellationToken))
+                : new ValueTask<NodeTransportSession>(new NodeTransportSession(
                 targetNodeId,
                 NodeWireProtocol.CurrentWireVersion,
                 _capabilities));
+        }
 
         public ValueTask SendFrameAsync(
             string targetNodeId,
@@ -490,7 +747,10 @@ public sealed class NodeWireProtocolTests
         {
             LastFrame = framedPacket;
             AskCount++;
-            return new ValueTask<ReadOnlyMemory<byte>>(ReadOnlyMemory<byte>.Empty);
+            if (AskHandler is not null) return AskHandler(framedPacket, cancellationToken);
+            return ResponseTask is null
+                ? new ValueTask<ReadOnlyMemory<byte>>(ReadOnlyMemory<byte>.Empty)
+                : new ValueTask<ReadOnlyMemory<byte>>(ResponseTask);
         }
     }
 }

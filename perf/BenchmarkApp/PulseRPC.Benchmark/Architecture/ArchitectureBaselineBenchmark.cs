@@ -15,7 +15,7 @@ namespace PulseRPC.Benchmark.Architecture;
 
 internal static class ArchitectureBaselineBenchmark
 {
-    private const int SchemaVersion = 2;
+    private const int SchemaVersion = 3;
     private static int _warmupOperations;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -67,7 +67,7 @@ internal static class ArchitectureBaselineBenchmark
             ? Math.Max(100, operations / 4)
             : Math.Max(5_000, checked(operations * 2));
 
-        var scenarioSamples = new List<ArchitectureScenarioResult>[4];
+        var scenarioSamples = new List<ArchitectureScenarioResult>[5];
         for (var index = 0; index < scenarioSamples.Length; index++)
         {
             scenarioSamples[index] = new List<ArchitectureScenarioResult>(repetitions);
@@ -79,6 +79,7 @@ internal static class ArchitectureBaselineBenchmark
             scenarioSamples[1].Add(await RunActorHotLookupAsync(hotLookupOperations, concurrency, cancellationToken));
             scenarioSamples[2].Add(await RunActorMailboxBackpressureAsync(operations, concurrency, cancellationToken));
             scenarioSamples[3].Add(await RunActorLifecycleAsync(lifecycleOperations, concurrency, cancellationToken));
+            scenarioSamples[4].Add(await RunActorAskPoolAsync(hotLookupOperations, concurrency, cancellationToken));
         }
 
         var scenarios = scenarioSamples.Select(AggregateMedian).ToList();
@@ -268,6 +269,41 @@ internal static class ArchitectureBaselineBenchmark
             },
             () => waitSamples,
             cancellationToken);
+    }
+
+    private static async Task<ArchitectureScenarioResult> RunActorAskPoolAsync(
+        int operations,
+        int concurrency,
+        CancellationToken cancellationToken)
+    {
+        var actors = Enumerable.Range(0, concurrency)
+            .Select(index => new BenchmarkActor($"ask-{index}")).ToArray();
+        try
+        {
+            foreach (var actor in actors)
+                await actor.StartAsync(cancellationToken);
+
+            async ValueTask InvokeAsync(int index, long unusedStarted)
+            {
+                // Generated Actor Ask routes share the object result pool across actors.
+                var result = await actors[index % actors.Length].EnqueueAsync<object>(async () =>
+                {
+                    await Task.Yield();
+                    return index;
+                }, cancellationToken).ConfigureAwait(false);
+                if (result is not int actual || actual != index)
+                    throw new InvalidOperationException("Actor Ask returned another operation's result.");
+            }
+
+            await WarmupAsync(Math.Min(_warmupOperations, operations), concurrency, InvokeAsync, cancellationToken);
+            return await MeasureAsync("actor-ask-shared-pool", operations, concurrency,
+                InvokeAsync, waitSamples: null, cancellationToken);
+        }
+        finally
+        {
+            foreach (var actor in actors)
+                await actor.DisposeAsync();
+        }
     }
 
     private static async Task<ArchitectureScenarioResult> RunActorLifecycleAsync(

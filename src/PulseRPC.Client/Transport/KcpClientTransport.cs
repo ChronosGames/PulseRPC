@@ -161,6 +161,7 @@ public class KcpClientTransport : KcpTransport, IClientTransport, IAbortableClie
         _handshakePacket = CreateWireHandshakePacket();
         var maxRetries = _options.HandshakeRetryCount;
         var baseDelay = 100; // 基础延迟100ms
+        Exception? lastException = null;
 
         for (var attempt = 0; attempt < maxRetries; attempt++)
         {
@@ -194,22 +195,29 @@ public class KcpClientTransport : KcpTransport, IClientTransport, IAbortableClie
             }
             catch (Exception ex)
             {
+                lastException = ex;
                 _logger.LogWarning(ex, "KCP握手最后一次尝试 {Attempt}/{MaxRetries} 失败: {Error}",
                     attempt + 1, maxRetries, ex.Message);
             }
         }
 
         // 所有重试都失败了，创建详细的握手异常
-        await CreateDetailedHandshakeExceptionAsync(maxRetries, cancellationToken);
+        await CreateDetailedHandshakeExceptionAsync(maxRetries, lastException, cancellationToken);
     }
 
     /// <summary>
     /// 创建详细的握手异常
     /// </summary>
-    private async Task CreateDetailedHandshakeExceptionAsync(int attemptCount, CancellationToken cancellationToken)
+    private async Task CreateDetailedHandshakeExceptionAsync(int attemptCount, Exception? innerException, CancellationToken cancellationToken)
     {
-        var exception = new HandshakeException(
+        var exception = innerException == null ? new HandshakeException(
             $"KCP握手失败，已尝试{attemptCount}次",
+            HandshakeStage.WaitingConfirmation,
+            _options.ConversationId,
+            _remoteEndpoint?.ToString(),
+            attemptCount) : new HandshakeException(
+            $"KCP握手失败，已尝试{attemptCount}次",
+            innerException,
             HandshakeStage.WaitingConfirmation,
             _options.ConversationId,
             _remoteEndpoint?.ToString(),
@@ -335,11 +343,9 @@ public class KcpClientTransport : KcpTransport, IClientTransport, IAbortableClie
                         out var extensions) ||
                     conversationId != _options.ConversationId)
                 {
-                    throw new HandshakeException(
-                        $"KCP握手确认与 wire v{ProtocolConstants.CurrentProtocolVersion} 不兼容",
-                        HandshakeStage.WaitingConfirmation,
-                        _options.ConversationId,
-                        sender.ToString());
+                    // UDP 端口可能被新会话复用；迟到数据或旧会话确认不能消耗本次握手重试。
+                    // 继续等待当前会话的确认，仍受本次握手原有取消期限约束。
+                    continue;
                 }
 
                 if (!accepted)

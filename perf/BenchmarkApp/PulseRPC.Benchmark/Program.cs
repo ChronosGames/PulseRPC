@@ -7,6 +7,7 @@ using PulseRPC.Benchmark.Clustering;
 using PulseRPC.Benchmark.Models;
 using PulseRPC.Benchmark.Server;
 using PulseRPC.Benchmark.Architecture;
+using PulseRPC.Benchmark.Soak;
 
 var rootCommand = new RootCommand("PulseRPC 基准测试工具");
 
@@ -193,6 +194,7 @@ listCommand.SetAction((ParseResult _) =>
     Console.WriteLine("  stability  - 长时间运行测试，监控内存泄漏和连接稳定性");
     Console.WriteLine("  cluster-three-hop - 真实三节点 Gateway A -> B -> C TCP 端到端基准（独立命令）");
     Console.WriteLine("  architecture-baseline - 传输与 Actor 高并发延迟、分配和背压基线（独立命令）");
+    Console.WriteLine("  rpc-soak client|cluster - 持续并发、故障注入与恢复观测（独立命令）");
 });
 
 rootCommand.Subcommands.Add(serverCommand);
@@ -256,6 +258,105 @@ architectureCommand.SetAction(async (ParseResult parseResult, CancellationToken 
         cancellationToken);
 });
 rootCommand.Subcommands.Add(architectureCommand);
+
+// ============ RPC 持续并发与故障恢复压测 ============
+var soakCommand = new Command("rpc-soak")
+{
+    Description = "真实 TCP/KCP 客户端或三节点集群持续压测，记录故障恢复、吞吐、尾延迟与内存"
+};
+var soakScenarioArgument = new Argument<string>("scenario") { Description = "client 或 cluster" };
+var soakDurationOption = new Option<int>("--duration")
+{
+    Description = "持续负载时间（秒），不含预热和清理",
+    DefaultValueFactory = _ => 600
+};
+var soakConcurrencyOption = new Option<int>("--concurrency")
+{
+    Description = "集群并发 worker 数",
+    DefaultValueFactory = _ => 32
+};
+var soakConnectionsOption = new Option<int>("--connections")
+{
+    Description = "客户端每种协议的正常连接数，每连接两个 worker；另有故障连接",
+    DefaultValueFactory = _ => 8
+};
+var soakSizeOption = new Option<int>("--size")
+{
+    Description = "Echo 请求载荷字节数；非对称客户端模式仅用于故障连接",
+    DefaultValueFactory = _ => 1024
+};
+var soakResponseSizeOption = new Option<int>("--response-size")
+{
+    Description = "客户端正常 TCP/KCP 回包字节数（64..65536），请求固定64字节；0保持Echo",
+    DefaultValueFactory = _ => 0
+};
+var soakOutputOption = new Option<string?>("--output")
+{
+    Description = "报告目录，默认 artifacts/soak/<UTC 时间>/<scenario>"
+};
+soakCommand.Arguments.Add(soakScenarioArgument);
+soakCommand.Options.Add(soakDurationOption);
+soakCommand.Options.Add(soakConcurrencyOption);
+soakCommand.Options.Add(soakConnectionsOption);
+soakCommand.Options.Add(soakSizeOption);
+soakCommand.Options.Add(soakResponseSizeOption);
+soakCommand.Options.Add(soakOutputOption);
+soakCommand.SetAction(async (ParseResult parseResult, CancellationToken cancellationToken) =>
+{
+    var scenario = parseResult.GetValue(soakScenarioArgument)!.ToLowerInvariant();
+    if (scenario is not ("client" or "cluster"))
+        throw new ArgumentException("rpc-soak 场景必须为 client 或 cluster。");
+
+    var duration = parseResult.GetValue(soakDurationOption);
+    var concurrency = parseResult.GetValue(soakConcurrencyOption);
+    var connections = parseResult.GetValue(soakConnectionsOption);
+    var payloadBytes = parseResult.GetValue(soakSizeOption);
+    var responseBytes = parseResult.GetValue(soakResponseSizeOption);
+    ArgumentOutOfRangeException.ThrowIfLessThan(duration, 60);
+    ArgumentOutOfRangeException.ThrowIfLessThan(concurrency, 1);
+    ArgumentOutOfRangeException.ThrowIfLessThan(connections, 1);
+    ArgumentOutOfRangeException.ThrowIfLessThan(payloadBytes, 1);
+    if (responseBytes != 0 && (scenario != "client" || responseBytes is < 64 or > 65536))
+        throw new ArgumentException("--response-size 仅支持client场景的64..65536字节；0保持Echo。");
+
+    var options = new SoakOptions
+    {
+        Duration = TimeSpan.FromSeconds(duration),
+        Concurrency = concurrency,
+        Connections = connections,
+        PayloadBytes = payloadBytes,
+        ResponseBytes = responseBytes,
+        OutputDirectory = parseResult.GetValue(soakOutputOption)
+            ?? Path.Combine("artifacts", "soak", DateTime.UtcNow.ToString("yyyyMMdd-HHmmss"), scenario)
+    };
+    await using var metrics = new SoakMetrics(scenario, options);
+    try
+    {
+        if (scenario == "client")
+            await ClientRpcSoak.RunAsync(options, metrics, cancellationToken);
+        else
+            await ClusterRpcSoak.RunAsync(options, metrics, cancellationToken);
+        metrics.CurrentPhase = "released";
+        metrics.CaptureCheckpoint("released", forceGc: true);
+        if (options.Duration >= TimeSpan.FromMinutes(5))
+        {
+            await Task.Delay(TimeSpan.FromSeconds(15), cancellationToken);
+            metrics.CaptureCheckpoint("idle", forceGc: true);
+        }
+    }
+    catch (Exception error)
+    {
+        metrics.InvariantFailure($"压测未完整结束: {error.GetType().Name}: {error.Message}");
+        throw;
+    }
+    finally
+    {
+        Console.WriteLine($"压测报告: {await metrics.CompleteAsync()}");
+    }
+    if (metrics.HasFailures)
+        throw new InvalidOperationException("压测出现非预期错误或一致性失败，详见报告。");
+});
+rootCommand.Subcommands.Add(soakCommand);
 rootCommand.Subcommands.Add(listCommand);
 
 return await rootCommand.Parse(args).InvokeAsync();

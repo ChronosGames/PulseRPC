@@ -41,6 +41,7 @@ public sealed class LocalPulseRouter : IPulseRouter
     private readonly ILogger<LocalPulseRouter> _logger;
     private readonly MessageDeduplicationCache _deduplicationCache;
     private readonly DeliveryRetryOptions _retryOptions;
+    private readonly SemaphoreSlim _fanoutDispatchGate = new(1, 1);
 
     public LocalPulseRouter(
         IServerChannelManager channelManager,
@@ -95,10 +96,22 @@ public sealed class LocalPulseRouter : IPulseRouter
             return;
         }
 
-        var estimatedSize = 4 + 128 + body.Length;
-        var buffer = ArrayPool<byte>.Shared.Rent(estimatedSize);
+        // Hold ordering only until every target has started. In-flight sends keep their
+        // shared plaintext alive without blocking the next broadcast's fast targets.
         try
         {
+            await _fanoutDispatchGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+        var dispatchReleased = 0;
+        byte[]? buffer = null;
+        try
+        {
+            var estimatedSize = 4 + 128 + body.Length;
+            buffer = ArrayPool<byte>.Shared.Rent(estimatedSize);
             var header = new MessageHeader(MessageType.Event, string.Empty, string.Empty)
             {
                 ProtocolId = protocolId,
@@ -107,17 +120,38 @@ public sealed class LocalPulseRouter : IPulseRouter
             var bytesWritten = packet.WriteTo(buffer);
             var payload = buffer.AsMemory(0, bytesWritten);
 
-            var tasks = new Task[targets.Count];
-            for (var i = 0; i < targets.Count; i++)
+            var nextTarget = -1;
+            var remainingStarts = targets.Count;
+            var tasks = new Task[Math.Min(32, targets.Count)];
+            for (var i = 0; i < tasks.Length; i++)
             {
-                tasks[i] = SendToTargetAsync(targets[i], payload, delivery, cancellationToken);
+                tasks[i] = SendWorkerAsync();
             }
 
             await Task.WhenAll(tasks).ConfigureAwait(false);
+
+            async Task SendWorkerAsync()
+            {
+                while (true)
+                {
+                    var index = Interlocked.Increment(ref nextTarget);
+                    if (index >= targets.Count) return;
+
+                    var send = SendToTargetAsync(targets[index], payload, delivery, cancellationToken);
+                    if (Interlocked.Decrement(ref remainingStarts) == 0) ReleaseDispatch();
+                    await send.ConfigureAwait(false);
+                }
+            }
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            ReleaseDispatch();
+            if (buffer is not null) ArrayPool<byte>.Shared.Return(buffer);
+        }
+
+        void ReleaseDispatch()
+        {
+            if (Interlocked.Exchange(ref dispatchReleased, 1) == 0) _fanoutDispatchGate.Release();
         }
     }
 

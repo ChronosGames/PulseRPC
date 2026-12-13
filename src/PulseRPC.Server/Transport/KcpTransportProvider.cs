@@ -42,6 +42,10 @@ internal sealed class KcpTransportProvider : ITransportProvider
         // KCP特定配置验证
         if (config.Options != null && config.Options is KcpTransportOptions kcpOptions)
         {
+            if (kcpOptions.SendQueueCapacity <= 0)
+            {
+                errors.Add("KCP发送队列容量必须为正数。");
+            }
 
             // KCP更新间隔验证
             if (kcpOptions.Interval <= 0 || kcpOptions.Interval > 1000)
@@ -114,6 +118,7 @@ internal sealed class KcpTransportProvider : ITransportProvider
             kcpOptions.DisableFlowControl = kcpOpts?.DisableFlowControl ?? false;
             kcpOptions.SendWindow = kcpOpts?.SendWindow ?? 128;
             kcpOptions.RecvWindow = kcpOpts?.RecvWindow ?? 128;
+            kcpOptions.SendQueueCapacity = kcpOpts?.SendQueueCapacity ?? 1024;
         }
 
         return kcpOptions;

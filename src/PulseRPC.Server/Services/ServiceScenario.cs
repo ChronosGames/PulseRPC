@@ -107,7 +107,7 @@ public enum ServiceScenario
     /// <list type="bullet">
     /// <item><description>SchedulingMode = DedicatedQueue</description></item>
     /// <item><description>MaxConcurrency = 1</description></item>
-    /// <item><description>EnableYielding = true（关键！）</description></item>
+    /// <item><description>EnableYielding = false</description></item>
     /// </list>
     /// <para><strong>适用场景</strong>：</para>
     /// <list type="bullet">
@@ -118,8 +118,8 @@ public enum ServiceScenario
     /// </list>
     /// <para><strong>核心机制</strong>：</para>
     /// <para>
-    /// await 时自动让出队列执行权，IO 完成后重新排队恢复执行。
-    /// 既保证了线程安全（单线程），又不阻塞其他消息的处理。
+    /// await 期间保留邮箱执行权，保证有状态写操作不会交错。
+    /// 不修改状态的查询可显式使用只读重入。
     /// </para>
     /// </remarks>
     StatefulIO = 4,

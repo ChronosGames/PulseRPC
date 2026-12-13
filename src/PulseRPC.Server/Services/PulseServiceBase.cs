@@ -65,6 +65,10 @@ public abstract class PulseServiceBase : IPulseService, IPulseServiceLifecycle, 
     private Task? _messageProcessingTask;
     private CancellationTokenSource? _processingCts;
     private ActorLeaseState? _actorLease;
+    private readonly object _admissionLock = new();
+    private readonly SemaphoreSlim? _concurrencyGate;
+    private int _acceptedWork;
+    private TaskCompletionSource? _workDrained;
 
     /// <summary>
     /// 当前 Actor 实例失租时取消的令牌；非集群服务返回不可取消令牌。
@@ -247,7 +251,15 @@ public abstract class PulseServiceBase : IPulseService, IPulseServiceLifecycle, 
         ServiceType = serviceType;
         ServiceId = serviceId;
         Logger = logger ?? NullLogger.Instance;
-        ExecutionOptions = executionOptions ?? ServiceExecutionOptions.Default;
+        ExecutionOptions = executionOptions ?? ServiceExecutionOptions.FromAttribute(
+            GetType().GetCustomAttribute<PulseServiceAttribute>());
+        ExecutionOptions.Validate();
+        if (ExecutionOptions.EnableYielding)
+            throw new NotSupportedException("Automatic await yielding is not supported. Use Actor execution and explicit read-only reentrancy.");
+        if (ExecutionOptions.SchedulingMode == ServiceSchedulingMode.ThreadAffinity && affinityScheduler is null)
+            throw new ArgumentException("ThreadAffinity execution requires a scheduler.", nameof(affinityScheduler));
+        if (ExecutionOptions.SchedulingMode == ServiceSchedulingMode.DefaultPool && ExecutionOptions.MaxConcurrency > 0)
+            _concurrencyGate = new SemaphoreSlim(ExecutionOptions.MaxConcurrency, ExecutionOptions.MaxConcurrency);
         ArgumentOutOfRangeException.ThrowIfLessThan(ExecutionOptions.MaxConcurrentReentrantRequests, 1);
         _affinityScheduler = affinityScheduler;
 
@@ -342,6 +354,8 @@ public abstract class PulseServiceBase : IPulseService, IPulseServiceLifecycle, 
         await _stateLock.WaitAsync(cancellationToken);
         try
         {
+            if (State == ServiceLifecycleState.Faulted)
+                throw new InvalidOperationException("A faulted service cannot report a successful stop. Dispose it before replacing the activation.");
             if (State != ServiceLifecycleState.Running)
             {
                 Logger.LogWarning(
@@ -350,7 +364,13 @@ public abstract class PulseServiceBase : IPulseService, IPulseServiceLifecycle, 
                 return;
             }
 
-            State = ServiceLifecycleState.Stopping;
+            Task acceptedWork;
+            lock (_admissionLock)
+            {
+                State = ServiceLifecycleState.Stopping;
+                acceptedWork = _acceptedWork == 0 ? Task.CompletedTask :
+                    (_workDrained ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+            }
             Logger.LogInformation("Stopping service: {ServiceAddress}", ((IPulseService)this).ServiceAddress);
 
             try
@@ -362,16 +382,18 @@ public abstract class PulseServiceBase : IPulseService, IPulseServiceLifecycle, 
                 _messageQueue?.Writer.TryComplete();
 
                 // 等待消息处理完成
-                if (_messageProcessingTask != null)
+                if (_messageProcessingTask != null || !acceptedWork.IsCompleted)
                 {
                     try
                     {
-                        await _messageProcessingTask.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
+                        await Task.WhenAll(_messageProcessingTask ?? Task.CompletedTask, acceptedWork)
+                            .WaitAsync(TimeSpan.FromSeconds(30), cancellationToken);
                     }
                     catch (TimeoutException)
                     {
                         Logger.LogWarning("Message processing did not complete within timeout");
                         _processingCts?.Cancel();
+                        throw;
                     }
                 }
 
@@ -446,11 +468,7 @@ public abstract class PulseServiceBase : IPulseService, IPulseServiceLifecycle, 
     private async Task EnqueueCoreAsync(Func<Task> work, bool reentrant, CancellationToken cancellationToken)
     {
         EnsureCanExecute(cancellationToken);
-        if (State != ServiceLifecycleState.Running)
-        {
-            throw new InvalidOperationException($"Service is not running: {((IPulseService)this).ServiceAddress}");
-        }
-
+        using var workLifetime = BeginWork();
         // 更新访问时间（用于空闲清理）
         UpdateAccessTime();
 
@@ -511,8 +529,10 @@ public abstract class PulseServiceBase : IPulseService, IPulseServiceLifecycle, 
         }
         else
         {
-            // DefaultPool 模式或 ThreadAffinity fallback：直接执行
-            await work();
+            if (_concurrencyGate is not null)
+                await _concurrencyGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try { EnsureCanExecute(cancellationToken); await work(); }
+            finally { _concurrencyGate?.Release(); }
         }
     }
 
@@ -562,11 +582,7 @@ public abstract class PulseServiceBase : IPulseService, IPulseServiceLifecycle, 
     private async Task<TResult> EnqueueCoreAsync<TResult>(Func<Task<TResult>> work, bool reentrant, CancellationToken cancellationToken)
     {
         EnsureCanExecute(cancellationToken);
-        if (State != ServiceLifecycleState.Running)
-        {
-            throw new InvalidOperationException($"Service is not running: {((IPulseService)this).ServiceAddress}");
-        }
-
+        using var workLifetime = BeginWork();
         // 更新访问时间
         UpdateAccessTime();
 
@@ -635,9 +651,39 @@ public abstract class PulseServiceBase : IPulseService, IPulseServiceLifecycle, 
         }
         else
         {
-            // DefaultPool 模式或 ThreadAffinity fallback：直接执行
-            return await work();
+            if (_concurrencyGate is not null)
+                await _concurrencyGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try { EnsureCanExecute(cancellationToken); return await work(); }
+            finally { _concurrencyGate?.Release(); }
         }
+    }
+
+    private WorkLifetime BeginWork()
+    {
+        lock (_admissionLock)
+        {
+            if (State != ServiceLifecycleState.Running)
+                throw new InvalidOperationException($"Service is not running: {((IPulseService)this).ServiceAddress}");
+            _acceptedWork++;
+            return new WorkLifetime(this);
+        }
+    }
+
+    private void EndWork()
+    {
+        lock (_admissionLock)
+        {
+            if (--_acceptedWork == 0)
+            {
+                _workDrained?.TrySetResult();
+                _workDrained = null;
+            }
+        }
+    }
+
+    private readonly struct WorkLifetime(PulseServiceBase owner) : IDisposable
+    {
+        public void Dispose() => owner.EndWork();
     }
 
     /// <inheritdoc/>
@@ -803,6 +849,7 @@ public abstract class PulseServiceBase : IPulseService, IPulseServiceLifecycle, 
         _tickCts?.Dispose();
         _processingCts?.Dispose();
         _stateLock.Dispose();
+        _concurrencyGate?.Dispose();
         _mailboxMetrics?.Dispose();
 
         GC.SuppressFinalize(this);
@@ -812,14 +859,13 @@ public abstract class PulseServiceBase : IPulseService, IPulseServiceLifecycle, 
     {
         _messageQueue?.Writer.TryComplete();
         _processingCts?.Cancel();
-        if (_messageProcessingTask is null)
-        {
-            return;
-        }
-
         try
         {
-            await _messageProcessingTask.ConfigureAwait(false);
+            Task acceptedWork;
+            lock (_admissionLock)
+                acceptedWork = _acceptedWork == 0 ? Task.CompletedTask :
+                    (_workDrained ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+            await Task.WhenAll(_messageProcessingTask ?? Task.CompletedTask, acceptedWork).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {

@@ -86,7 +86,8 @@ public class WireContractConsistencyTests
         var clientGeneratedText = ProtocolIdConsistencyTestsHelpers.RunClientGenerator(compilation);
         var serverGeneratedText = ProtocolIdConsistencyTestsHelpers.RunServerGenerator(compilation);
 
-        clientGeneratedText.Should().Contain("MemoryPack.MemoryPackSerializer.Serialize(__buffer__, value);");
+        clientGeneratedText.Should().Contain("ClientRpc.InvokeAsync<string, string>");
+        clientGeneratedText.Should().Contain("request: value, cancellationToken: cancellationToken");
         clientGeneratedText.Should().Contain("cancellationToken: cancellationToken");
         clientGeneratedText.Should().NotContain("(value, cancellationToken)");
 
@@ -120,7 +121,7 @@ public class WireContractConsistencyTests
         serverGeneratedText.Should().NotContain("MemoryPackSerializer.Serialize((query, cancellationToken))");
 
         clientGeneratedText.Should().Contain("MemoryPackSerializer.Deserialize<string>(__data__.Span)");
-        clientGeneratedText.Should().Contain("_implementation.OnMessageAsync(__arg__, System.Threading.CancellationToken.None)");
+        clientGeneratedText.Should().Contain("await _implementation.OnMessageAsync(__arg__, __ct__)");
         clientGeneratedText.Should().Contain("_implementation.QueryAsync(__arg__, __ct__)");
         clientGeneratedText.Should().Contain("await DispatchOnMessageAsyncAsync(message, System.Threading.CancellationToken.None);");
         clientGeneratedText.Should().NotContain("Deserialize<(string, System.Threading.CancellationToken)>");
@@ -236,6 +237,18 @@ public class WireContractConsistencyTests
     }
 
     [Fact]
+    public void ReceiverCallbacks_MustAwaitEventsAndCaptureRegistrationContext()
+    {
+        var compilation = ProtocolIdConsistencyTestsHelpers.CreateCompilation(CancellableReceiverSource);
+        var generated = ProtocolIdConsistencyTestsHelpers.RunClientGenerator(compilation);
+
+        generated.Should().Contain("channel.RegisterEventHandlerAsync(");
+        generated.Should().Contain("System.Threading.SynchronizationContext.Current");
+        generated.Should().Contain("synchronizationContext: __context__");
+        generated.Should().NotContain("_ = _implementation.");
+    }
+
+    [Fact]
     public void ClientCancellationTokenOutput_MustRemainCSharp9Compatible()
     {
         var compilation = ProtocolIdConsistencyTestsHelpers.CreateCompilation(CancellableReceiverSource);
@@ -298,9 +311,9 @@ public class WireContractConsistencyTests
         serverGeneratedText.Should().Contain("int? typedResponse = typed;",
             "非 null Nullable<T> 也必须保留 nullable wire 格式");
 
-        clientGeneratedText.Should().Contain("MemoryPack.MemoryPackSerializer.Deserialize<string?>");
-        clientGeneratedText.Should().Contain("MemoryPack.MemoryPackSerializer.Deserialize<NullableResponseContractNs.NullableDto?>");
-        clientGeneratedText.Should().Contain("MemoryPack.MemoryPackSerializer.Deserialize<int?>");
+        clientGeneratedText.Should().Contain("ClientRpc.InvokeAsync<PulseRPC.EmptyResponse, string?>");
+        clientGeneratedText.Should().Contain("ClientRpc.InvokeAsync<PulseRPC.EmptyResponse, NullableResponseContractNs.NullableDto?>");
+        clientGeneratedText.Should().Contain("ClientRpc.InvokeAsync<PulseRPC.EmptyResponse, int?>");
 
         var csharp9 = new CSharpParseOptions(LanguageVersion.CSharp9);
         foreach (var generatedSource in clientResult.Results.SelectMany(generator => generator.GeneratedSources))

@@ -54,6 +54,8 @@
 ## 协议和传输事实
 
 - TCP/KCP 实现位于 `PulseRPC.Shared`。
+- `TcpTransportOptions.MaxSendPacketSize/MaxReceivePacketSize` 分别限制发送/接收原文，未设置时沿用 `MaxPacketSize`；`ReceiveBufferSize` 为独立托管读取块，未设置时沿用 socket 的 `RecvBufferSize`。
+- TCP 和节点 TCP 的 `MaxBufferedSendBytes/MaxBufferedReceiveBytes` 是 owner 内共享的活跃暂存容量配额（默认 `0`）；`ReceiveBodyTimeout` 默认 30 秒，只限制完整合法帧头之后的包体读取。预算与公开数据所有权边界见[传输模型](../concepts/transport-model.md#tcp-与-kcp)。
 - 传输抽象为 `ITransport`、`IClientTransport`、`IServerTransport`、`IServerListener`。
 - 当前帧头、握手和协议常量以 `src/PulseRPC.Abstractions/Transport/ProtocolConstants.cs` 以及 `PulseRPC.Shared` 中实现为准。
 - `TransportOptions.SmallPacketThreshold` 和 `ChunkSize` 当前保留兼容，已不作为应用层分片主路径依据。
@@ -61,6 +63,7 @@
 - `TcpNodeTransport` 是默认节点数据面，提供连接复用、实际写完成、执行 ACK、请求关联、超时隔离、断线淘汰和 node wire 能力协商；`SecurityMode` 未显式设置时 fail closed，生产必须声明并实际提供外部 mTLS。
 - node wire 当前生产版本为 v2；legacy Actor wire 默认关闭。
 - `IHubAddressedClientChannel` 让生成代理显式携带 canonical Hub，服务端按 `(Hub, ProtocolId)` 强校验；生成代理不再回退到无 Hub API。
+- `ClientRpc.InvokeAsync<TRequest,TResponse>` / `SendAsync<TRequest>` 是生成代理使用的高级强类型运行时入口；旧代理与 raw API 保持兼容，内部 owner 不向普通业务返回值暴露。
 - `ServiceRoutingTableRegistry` 与 `ResponseSerializerRegistry` 组合所有已加载程序集的生成结果，DI 在解析时取得该组合视图。
 
 ## Unity IL2CPP 事实

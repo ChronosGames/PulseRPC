@@ -7,7 +7,7 @@ PulseRPC 集群能力围绕 `IPulseRouter`、`IClusterMembership`、`INodeEndpoi
 - L0：本进程服务实例，直接调度。
 - L1：本节点多个实例或多连接之间的路由。
 - L2：多节点 Actor 属主选择、租约目录和节点间调用。严格的跨进程单一激活依赖共享租约存储；默认进程内存储不提供该保证。
-- L3：可选状态迁移，通过 `IActorStateSnapshot` 和 `IActorStateTransport` 保留内存态。
+- L3：可选状态迁移，通过 `IActorStateSnapshot`、`IActorMigrationTransport` 与共享租约 CAS 交接保留内存态。
 
 ## 成员发现
 
@@ -27,6 +27,12 @@ PulseRPC 集群能力围绕 `IPulseRouter`、`IClusterMembership`、`INodeEndpoi
 客户端可以通过生成的 `gatewayChannel.GetGatewayActor<IHub>(key)` 复用普通 Hub Stub。调用先进入 Gateway Front，再由 `IPulseRouter` 定位 Actor owner；远程 owner 经 `TransportBackedNodeLink`、内置 `TcpNodeTransport` 和 `IClusterInternalHub` 接收请求。生成的 keyed 路由在 Actor 继承 `PulseServiceBase` 时把调用提交到 mailbox。
 
 后端若要向原客户端推送或发起反向 Ask，会使用 `GatewayVirtualChannel` 表示远程连接，再经 `IGatewayRelayHub` 回到持有真实连接的 Gateway。完整调用链和代码见[经 Gateway 调用 Actor](../guides/gateway-actors.md)。
+
+本地路由 fan-out 和 Channel Manager 广播每轮最多同时等待 32 个目标发送，完成一个后继续下一个。
+同一入口的下一轮广播等前一轮所有目标都已发起后开始；这不保证跨入口或重试完成的全局顺序，也不是跨轮次
+总计 32 个发送的限制。共享明文保留到全部实际发送结束，各 TCP 目标独立执行发送准入和变换，不能共享加密输出。
+窗口内全部连接很慢时，后续目标需等待发送完成、超时或取消；自定义通道也应提供对应的退出能力。
+等待调度的广播可取消退出，已经发起的发送仍须完成后才能归还明文。共享明文与调用方载荷不计入各 TCP 帧预算。
 
 ## 认证边界
 
@@ -48,6 +54,8 @@ claims 快照建立在“已认证节点可代表其入口认证结果”的集�
 
 集群路由解决“消息发往哪里”，不自动提供业务强一致。需要 exactly-once 效果的业务仍需业务幂等、持久化、去重窗口和补偿策略。
 
+`AtMostOnce` 发送和 `Ask` 遇到网络失败或确认丢失时直接报告失败，不自动换属主重投；缺少应答不能证明远端业务未执行。`ClusterTopologyOptions.CallTimeout` 默认 30 秒，限制一次路由调用的总等待，包含目录查询、节点调用、退避和租约交接。业务主动重试仍需处理重复效果。
+
 默认 `IActorLeaseStore` 仍是供单进程开发使用的 `InMemoryActorLeaseStore`，但多成员拓扑会在解析 `IActorDirectory` 时 fail closed，除非测试显式设置 `AllowInMemoryStoreForMultiNode=true`。生产多节点应调用 `AddRedisActorLeases(...)`；`RedisActorLeaseStore` 以单键 Lua 脚本原子完成 owner/lease compare-and-set、TTL、续租和 compare-and-delete。也可以提供等价的 Etcd/数据库实现。
 
 所有本地和远程候选都必须先取得共享租约；wire v2 携带 lease id，执行节点在反序列化和激活前核对当前 owner、lease id、TTL 与本节点身份，并在接纳远程调用后启动 owner 心跳。网络失败不会主动释放远端租约，接管方必须等待旧租约失效，避免把网络分区误当成节点退出。
@@ -60,7 +68,9 @@ claims 快照建立在“已认证节点可代表其入口认证结果”的集�
 
 同一服务地址的创建、正在创建中的发布、停止、Dispose 和租约释放由 `PulseServiceManager` 串行化。移除请求会等待共享激活任务完成，新一轮创建则必须等旧实例完成 Dispose 和 lease release，避免移除错过尚未发布实例或新旧 owner 短暂并存。
 
-L3 迁移对同一 `(Hub, Key)` 串行执行。迁出顺序为静默排空、捕获/传输快照、Dispose 本地实例、停止心跳、释放 fencing lease；迁入仅在恢复与启动全部成功后跟踪心跳，失败会 Dispose 未发布实例并补偿释放刚取得的租约。
+L3 迁移对同一 `(Hub, Key)` 串行执行：预留共享租约及两端管理器地址，排空并捕获快照，准备目标，释放源实例，再 CAS 交接所有权；目标恢复、启动并确认后才对正常路由开放。迁移期间普通路由拒绝接纳，恢复实例也不会被另一条正常激活路径替换为空实例。只有确认目标已停止，才允许通过新的源 lease generation 回滚。
+
+迁移中的共享预留不随普通 TTL 消失，避免慢恢复时第三节点抢先激活；本地执行资格仍采用有限观察期限并受心跳保护。Redis 返回的期限保守扣除完整请求往返耗时。迁移确认后共享租约恢复普通 TTL，迟到的续租结果不能改变迁移阶段。未确认的失败保留预留和快照并明确报错；进程崩溃后的恢复依赖业务持久化及人工确认，不自动删除隔离记录。接线和容量限制见[客户端与服务端指南](../guides/client-server.md#l3-actor-状态迁移)。
 
 租约 fencing 是“执行准入”保护，不会自动把业务状态写入变成 exactly-once。长时间处理、外部副作用和跨租约状态写入仍应使用业务幂等键、事务/outbox，必要时让持久化层同时校验 fencing token。框架也没有通用 durable Actor state store；业务应在 `OnStartingAsync`/`OnStoppingAsync` 与写路径中接入自己的仓储和崩溃恢复策略。
 

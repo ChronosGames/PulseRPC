@@ -2,6 +2,38 @@
 
 本文记录当前推荐迁移方向。历史设计文档中的 `BaseService`、`ConcurrentServiceBase`、旧 ServiceDiscovery 包名和旧 Receiver 模型不再作为新代码入口。
 
+## 强类型 RPC 与内部缓冲所有权
+
+新生成的 Hub 代理调用 `ClientRpc.InvokeAsync<TRequest, TResponse>` / `SendAsync<TRequest>`，
+需搭配包含该 helper 的客户端运行时升级。旧生成代理不必重生成：旧租用接口仍返回
+`ArrayBufferWriter<byte>`，旧 raw API 和线上协议保持兼容。自定义通道继续通过 `IHubAddressedClientChannel` 调用。
+
+内置 TCP 将请求或响应直接写入发送 owner，发送完成即可归还请求缓冲，无需等业务响应。
+强类型响应的接收 owner 保留至原调用上下文中的反序列化完成，不改变 Unity formatter 的调用上下文。
+公开 raw 数据仍可独立保留。启用接收硬配额时，须同时容纳内部排队、处理中和等待客户端上下文恢复的缓冲；
+不能只按单次 socket 读取大小设置额度。
+
+## TCP 方向限制与内存准入
+
+现有 `MaxPacketSize`、`RecvBufferSize` 和 TCP/节点 wire 格式保持兼容，不需要重新生成代理。
+只有显式设置 `MaxSendPacketSize`、`MaxReceivePacketSize` 或 `ReceiveBufferSize` 时才覆盖对应旧值；
+节点方向上限默认沿用 `MaxFrameSize`。小上行、大下行的游戏配置应在两端对应设置相反的收发上限。
+
+可分别启用 `MaxBufferedSendBytes` / `MaxBufferedReceiveBytes` 活跃缓冲配额（默认 `0`）。
+配额需要容纳变换工作区、实际发送帧以及扩容时同时存活的旧、新数组，不应仅按逻辑 payload 大小设置。
+详见[传输与连接模型](../concepts/transport-model.md#tcp-与-kcp)中的作用范围与所有权边界。
+满载发送会返回 `false`；应用应沿用现有发送失败处理，避免无界重试。
+
+TCP 包体默认须在合法帧头到达后 30 秒内收完；慢速大包可显式增大 `ReceiveBodyTimeout`，空闲连接不受影响。
+响应超过既有 1 MiB 上限现在返回 `RESPONSE_TOO_LARGE`，替代此前的静默跳过和请求超时；
+错误仍沿用现有错误消息协议。业务可据此拆分过大的下行响应。
+
+## 迁移到安全的 Actor 交接与客户端回调
+
+- Actor 迁移传输应实现 `PulseRPC.Abstractions.Clustering.IActorMigrationTransport` 的 Prepare / Complete / Abort，并通过已认证节点 RPC 调用目标协调器的对应入口。仅发送快照的旧传输及直接 `MigrateInAsync` 导入会明确拒绝。使用共享迁移租约存储、正常服务工厂和带 `PulseServiceManager` 的协调器，详见[Actor 迁移接线](client-server.md#l3-actor-状态迁移)。
+- 自定义 `IClientChannel` 若承接重新生成的 Receiver 事件，应实现可选的 `PulseRPC.Abstractions.Channels.IAsyncEventClientChannel`。内置通道默认等待异步事件按顺序完成；Unity 中在主线程注册 Receiver，以捕获正确的线程上下文。
+- `AtMostOnce` 与 `Ask` 不再在结果不明时自动换属主重投。需要主动重试的业务应使用幂等键；路由总期限通过 `ClusterTopologyOptions.CallTimeout` 配置。
+
 ## 迁移到统一 IPulseHub
 
 1. 把服务契约收敛到继承 `IPulseHub` 的接口。
@@ -117,6 +149,20 @@ services.AddPulseServer(options =>
 - 多节点环境注册共享 `IActorLeaseStore`；默认进程内实现不再被多成员拓扑接受。
 - 显式设置 `TcpNodeTransportOptions.SecurityMode`。生产选择 `ExternalMutualTls` 前必须先让节点端口实际处于 mTLS 保护层之后；本机测试才可使用 `InsecureDevelopment`。
 - wire v2 的 Send 现在等待远端执行 ACK。容量规划应重新测量延迟/吞吐；跨进程 exactly-once 仍需持久 inbox 或业务幂等，不能只依赖进程内去重窗口。
+
+### 节点 RPC 的远端错误
+
+节点调用收到合法 `ErrorResponse` 时现在抛出 `PulseRemoteException`，不再把远端失败包装为 `InvalidOperationException`。原先捕获后者的代码应改为捕获 `PulseRemoteException`，读取 `ErrorCode`、`Message` 和可空的 `ErrorDetails`；不要从消息文本推断错误类型。未知错误码会保留，协议帧格式不变。远端 `TIMEOUT` 仍属于远端执行失败，不是本地网络超时，也不会触发结果不明请求的自动重投。
+
+节点解码器保留收到的原始详情。中间节点转发该异常时保留错误码和消息；默认 `IncludeStackTrace=false` 会把不透明的远端详情置空，避免将其中的堆栈或敏感文本继续公开。启用该内部设置时原样转发详情，不追加中间节点堆栈。业务需要对外公开的错误信息应放入经过检查的错误码和消息中，不应依赖详情始终存在。
+
+执行节点在业务反序列化与调用前拒绝失效的 Actor 租约时，错误码为 `ACTOR_LEASE_FENCED`。它覆盖租约缺失或过期、迁移保留、属主或租约代次不匹配；具体原因不通过此错误码公开。调用方应读取 `PulseRemoteException.ErrorCode`，而非匹配 `INVALID_OPERATION` 或消息文本。该拒绝保留原有租约校验，不触发自动重投或节点健康降级。
+
+内置 TCP 传输的内部连接代次被关闭时，以 `IOException` 报告网络失败，并保留已记录的原始关闭原因。已释放的顶层 `TcpNodeTransport` 仍报告 `ObjectDisposedException`。连接关闭后只有后续显式调用可以建立新连接，已发送但缺少响应的请求不会自动重放。
+
+### 集群调用的取消来源
+
+集群 Ask、AtMostOnce Send 与内置 TCP 节点调用的期限转换边界，在自身创建的链接令牌被调用方取消时，会将 `OperationCanceledException.CancellationToken` 恢复为该边界收到的调用方令牌，并把原异常保留在 `InnerException`。只有异常携带本层拥有的链接令牌，且调用方令牌已取消时才做这一转换；这些边界不会仅因调用方或期限恰好已取消，就改写陌生令牌的取消和其他异常。自身期限触发的取消仍报告 `TimeoutException`。该调整不改变取消时机、请求重投或已经发送到远端的业务效果；缺少应答仍不能证明远端没有执行。
 
 ## 相关文档
 

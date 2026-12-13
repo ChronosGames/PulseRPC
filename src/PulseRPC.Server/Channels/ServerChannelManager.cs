@@ -1,5 +1,6 @@
 ﻿using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
+using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.Options;
 using PulseRPC.Messaging;
 using PulseRPC.Server.Processing.Engine;
@@ -28,6 +29,8 @@ internal class ServerChannelManager : IServerChannelManager, IServerChannelRegis
     private readonly Timer _cleanupTimer;
     private volatile bool _disposed;
     private bool _acceptingChannels = true;
+    private OwnedMessageReceiver? _messageReceiver;
+    private readonly SemaphoreSlim _broadcastDispatchGate = new(1, 1);
 
     // 统计信息
     private long _totalChannelsCreated;
@@ -82,6 +85,38 @@ internal class ServerChannelManager : IServerChannelManager, IServerChannelRegis
         _cleanupTimer = new Timer(CleanupExpiredChannels, null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
     }
 
+    internal void RegisterMessageReceiver(OwnedMessageReceiver receiver)
+    {
+        lock (_channelMutationLock)
+        {
+            if (_messageReceiver is not null)
+                throw new InvalidOperationException("Channel manager already has a message owner.");
+            _messageReceiver = receiver;
+        }
+    }
+
+    internal void UnregisterMessageReceiver(OwnedMessageReceiver receiver)
+    {
+        lock (_channelMutationLock)
+        {
+            if (_messageReceiver == receiver) _messageReceiver = null;
+        }
+    }
+
+    private OwnedMessageReceiver? GetOwnedMessageReceiver()
+        => ChannelMessageParsed is null ? Volatile.Read(ref _messageReceiver) : null;
+
+    private void SubscribeChannelMessages(IServerChannel channel)
+    {
+        if (channel is ServerTransportChannel runtimeChannel)
+        {
+            runtimeChannel.RuntimeMessageParsed += OnChannelMessageParsed;
+            runtimeChannel.OwnedMessageReceiverProvider = GetOwnedMessageReceiver;
+        }
+        else
+            channel.MessageParsed += OnChannelMessageParsed;
+    }
+
     /// <summary>
     /// 添加新的传输通道
     /// </summary>
@@ -104,7 +139,7 @@ internal class ServerChannelManager : IServerChannelManager, IServerChannelRegis
                 ThrowIfNotAcceptingChannels();
 
                 channel.StateChanged += OnChannelStateChanged;
-                channel.MessageParsed += OnChannelMessageParsed;
+                SubscribeChannelMessages(channel);
 
                 if (_channels.TryAdd(transport.Id, channel))
                 {
@@ -167,7 +202,7 @@ internal class ServerChannelManager : IServerChannelManager, IServerChannelRegis
                 }
 
                 candidate.StateChanged += OnChannelStateChanged;
-                candidate.MessageParsed += OnChannelMessageParsed;
+                SubscribeChannelMessages(candidate);
                 _channels[connectionId] = candidate;
                 Interlocked.Increment(ref _totalChannelsCreated);
 
@@ -296,21 +331,68 @@ internal class ServerChannelManager : IServerChannelManager, IServerChannelRegis
     public async Task<int> BroadcastAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default)
     {
         var authenticatedChannels = GetAuthenticatedChannels().ToList();
-        var tasks = authenticatedChannels.Select(async channel =>
-        {
-            try
-            {
-                return await channel.SendAsync(data, cancellationToken);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "向通道 {ConnectionId} 发送广播消息失败", channel.Id);
-                return false;
-            }
-        });
+        if (authenticatedChannels.Count == 0) return 0;
 
-        var results = await Task.WhenAll(tasks);
-        return results.Count(success => success);
+        try
+        {
+            await _broadcastDispatchGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return 0;
+        }
+        var dispatchReleased = 0;
+        var nextTarget = -1;
+        var remainingStarts = authenticatedChannels.Count;
+        var successes = 0;
+        Exception? loggingFailure = null;
+        try
+        {
+            var tasks = new Task[Math.Min(32, authenticatedChannels.Count)];
+            for (var i = 0; i < tasks.Length; i++) tasks[i] = SendWorkerAsync();
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+            if (loggingFailure is not null) ExceptionDispatchInfo.Capture(loggingFailure).Throw();
+            return successes;
+        }
+        finally
+        {
+            ReleaseDispatch();
+        }
+
+        async Task SendWorkerAsync()
+        {
+            while (true)
+            {
+                var index = Interlocked.Increment(ref nextTarget);
+                if (index >= authenticatedChannels.Count) return;
+                var channel = authenticatedChannels[index];
+                try
+                {
+                    Task<bool> send;
+                    try { send = channel.SendAsync(data, cancellationToken); }
+                    finally
+                    {
+                        if (Interlocked.Decrement(ref remainingStarts) == 0) ReleaseDispatch();
+                    }
+                    if (await send.ConfigureAwait(false)) Interlocked.Increment(ref successes);
+                }
+                catch (Exception ex)
+                {
+                    try { _logger.LogWarning(ex, "向通道 {ConnectionId} 发送广播消息失败", channel.Id); }
+                    catch (Exception logException)
+                    {
+                        // Preserve the logging failure, but still drain every target before
+                        // returning borrowed data to the caller.
+                        Interlocked.CompareExchange(ref loggingFailure, logException, null);
+                    }
+                }
+            }
+        }
+
+        void ReleaseDispatch()
+        {
+            if (Interlocked.Exchange(ref dispatchReleased, 1) == 0) _broadcastDispatchGate.Release();
+        }
     }
 
     /// <summary>
@@ -433,7 +515,7 @@ internal class ServerChannelManager : IServerChannelManager, IServerChannelRegis
             // Logging must not break payload ownership transfer.
         }
 
-        if (sender is not IServerChannel)
+        if (sender is not IServerChannel channel)
         {
             try
             {
@@ -450,6 +532,18 @@ internal class ServerChannelManager : IServerChannelManager, IServerChannelRegis
         }
 
         var handlers = ChannelMessageParsed;
+        var receiver = Volatile.Read(ref _messageReceiver);
+        if (receiver is not null)
+        {
+            // An observer owns its event holder and can dispose it immediately. Give the engine
+            // an independent copy only when both consumers are present.
+            MessagePacketHolder? holder = handlers is null ? eventArgs.MessagePacket
+                : new MessagePacketHolder(new MessagePacket(eventArgs.MessagePacket.Header,
+                    eventArgs.MessagePacket.Payload.Span), eventArgs.ConnectionId);
+            try { receiver(channel, ref holder); }
+            finally { holder?.Dispose(); }
+            if (handlers is null) return;
+        }
         if (handlers is null)
         {
             eventArgs.MessagePacket.Dispose();
@@ -631,7 +725,13 @@ internal class ServerChannelManager : IServerChannelManager, IServerChannelRegis
 
         try
         {
-            channel.MessageParsed -= OnChannelMessageParsed;
+            if (channel is ServerTransportChannel runtimeChannel)
+            {
+                runtimeChannel.RuntimeMessageParsed -= OnChannelMessageParsed;
+                runtimeChannel.OwnedMessageReceiverProvider = null;
+            }
+            else
+                channel.MessageParsed -= OnChannelMessageParsed;
         }
         catch (Exception ex)
         {

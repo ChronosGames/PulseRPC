@@ -45,6 +45,8 @@ public sealed class PulseServiceManager : IAsyncDisposable
     // 同一地址上的创建、发布、移除必须串行化，避免移除错过尚未发布的创建任务，
     // 或新实例在旧实例完成 Dispose/lease release 前被重新激活。
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _serviceOperationGates = new();
+    private readonly ConcurrentDictionary<string, string> _migrationReservations = new();
+    private readonly ConcurrentDictionary<string, Lazy<Task>> _migrationRetirements = new(StringComparer.Ordinal);
 
     // 实例创建属于 Manager 生命周期；单个调用方取消只能停止自己的等待，不能取消其它调用方共享的激活。
     private readonly CancellationTokenSource _lifetimeCts = new();
@@ -249,6 +251,9 @@ public sealed class PulseServiceManager : IAsyncDisposable
             {
                 ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
 
+                if (_migrationReservations.ContainsKey(serviceAddress))
+                    throw new PulseRPC.Server.Processing.RpcAdmissionException($"Service '{serviceAddress}' is being migrated.");
+
                 if (_instancesPendingCleanup.ContainsKey(serviceAddress))
                 {
                     throw new InvalidOperationException(
@@ -329,7 +334,8 @@ public sealed class PulseServiceManager : IAsyncDisposable
         string serviceAddress,
         ServiceTypeRegistration registration,
         string serviceId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<IPulseService, CancellationToken, ValueTask>? initialize = null)
     {
         // 再次检查是否已存在（可能在等待获取创建任务时被其他线程创建）
         if (_instances.TryGetValue(serviceAddress, out var existingService))
@@ -349,7 +355,9 @@ public sealed class PulseServiceManager : IAsyncDisposable
                 ?? throw new InvalidOperationException(
                     $"Service factory for '{serviceAddress}' returned null.");
             ServiceActivationScope.BindService(service);
-            if (registration.Attribute.StartupType == ServiceStartupType.OnDemand &&
+            if (initialize is not null)
+                await initialize(service, cancellationToken).ConfigureAwait(false);
+            if ((initialize is not null || registration.Attribute.StartupType == ServiceStartupType.OnDemand) &&
                 service.State == ServiceLifecycleState.Created)
             {
                 await service.StartAsync(cancellationToken).ConfigureAwait(false);
@@ -424,8 +432,98 @@ public sealed class PulseServiceManager : IAsyncDisposable
     public IPulseService? GetService(string serviceType, string serviceId)
     {
         var serviceAddress = $"{serviceType}:{serviceId}";
+        if (_migrationReservations.ContainsKey(serviceAddress)) return null;
         _instances.TryGetValue(serviceAddress, out var service);
         return service;
+    }
+
+    internal async ValueTask ReserveMigrationAsync(string serviceType, string serviceId, string migrationId,
+        IPulseService? expectedSource, CancellationToken cancellationToken)
+    {
+        var address = $"{serviceType}:{serviceId}";
+        var gate = _serviceOperationGates.GetOrAdd(address, static _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            lock (_disposeLock)
+            {
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
+                if (_migrationReservations.TryGetValue(address, out var existing))
+                {
+                    if (existing == migrationId) return;
+                    throw new InvalidOperationException($"Another migration owns '{address}'.");
+                }
+                if (!_registrations.TryGetValue(serviceType, out var registration))
+                    throw new InvalidOperationException($"Service type '{serviceType}' is not registered.");
+                ValidateServiceId(registration, serviceId);
+                if (_pendingCreations.ContainsKey(address) || _instancesPendingCleanup.ContainsKey(address))
+                    throw new InvalidOperationException($"Service '{address}' has an unfinished lifecycle operation.");
+                _instances.TryGetValue(address, out var current);
+                if (!ReferenceEquals(current, expectedSource))
+                    throw new InvalidOperationException($"Migration does not own the managed service '{address}'.");
+                _migrationReservations[address] = migrationId;
+            }
+        }
+        finally { gate.Release(); }
+    }
+
+    internal async ValueTask<IPulseService> ActivateMigrationAsync(string serviceType, string serviceId, string migrationId,
+        Func<IPulseService, CancellationToken, ValueTask> initialize, CancellationToken cancellationToken)
+    {
+        var address = $"{serviceType}:{serviceId}";
+        var gate = _serviceOperationGates.GetOrAdd(address, static _ => new SemaphoreSlim(1, 1));
+        Lazy<Task<IPulseService>> creation;
+        var created = false;
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            lock (_disposeLock)
+            {
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposeState) != 0, this);
+                if (!_migrationReservations.TryGetValue(address, out var reserved) || reserved != migrationId)
+                    throw new InvalidOperationException($"Migration no longer owns '{address}'.");
+                if (_instances.TryGetValue(address, out var existing)) return existing;
+                if (_instancesPendingCleanup.ContainsKey(address))
+                    throw new InvalidOperationException($"Service '{address}' is pending cleanup.");
+                if (!_pendingCreations.TryGetValue(address, out creation!))
+                {
+                    var registration = _registrations[serviceType];
+                    creation = new Lazy<Task<IPulseService>>(() => CreateAndRegisterServiceAsync(
+                        address, registration, serviceId, _lifetimeCts.Token, initialize), LazyThreadSafetyMode.ExecutionAndPublication);
+                    _pendingCreations[address] = creation;
+                    created = true;
+                }
+            }
+        }
+        finally { gate.Release(); }
+        var task = creation.Value;
+        if (created) _ = RemovePendingCreationWhenCompleteAsync(address, creation);
+        return await task.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    internal void CompleteMigration(string hub, string key, string migrationId)
+        => _migrationReservations.TryRemove(new KeyValuePair<string, string>($"{hub}:{key}", migrationId));
+
+    internal ValueTask RetireMigrationAsync(string hub, string key, string migrationId)
+    {
+        var address = $"{hub}:{key}";
+        Lazy<Task>? retirement = null;
+        retirement = new Lazy<Task>(async () =>
+        {
+            try { await RetireMigrationCoreAsync(hub, key, migrationId).ConfigureAwait(false); }
+            finally { _migrationRetirements.TryRemove(new KeyValuePair<string, Lazy<Task>>(address, retirement!)); }
+        }, LazyThreadSafetyMode.ExecutionAndPublication);
+        return new ValueTask(_migrationRetirements.GetOrAdd(address, retirement).Value);
+    }
+    private async Task RetireMigrationCoreAsync(string hub, string key, string migrationId)
+    {
+        if (!_migrationReservations.TryGetValue($"{hub}:{key}", out var reserved) || reserved != migrationId)
+            throw new InvalidOperationException("Migration no longer owns the managed address.");
+        // Removal waits for a pending startup too: cancellation of its caller never
+        // permits rollback while that startup can still publish an instance.
+        var result = await RemoveServiceCoreAsync(hub, key, CancellationToken.None).ConfigureAwait(false);
+        if (result.Found && !result.Disposed)
+            throw result.DisposeException ?? new InvalidOperationException("Migration cleanup remains incomplete.");
     }
 
     /// <summary>

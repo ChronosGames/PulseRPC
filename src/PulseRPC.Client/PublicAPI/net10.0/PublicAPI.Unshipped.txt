@@ -1,4 +1,7 @@
 #nullable enable
+PulseRPC.Client.ClientRpc
+static PulseRPC.Client.ClientRpc.InvokeAsync<TRequest, TResponse>(PulseRPC.Client.IClientChannel! channel, string! hub, ushort protocolId, TRequest request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<TResponse>
+static PulseRPC.Client.ClientRpc.SendAsync<TRequest>(PulseRPC.Client.IClientChannel! channel, string! hub, ushort protocolId, TRequest request, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 PulseRPC.Client.Configuration.ClientOptions.LoadBalancing.get -> PulseRPC.Client.Configuration.ConnectionLoadBalancingOptions!
 PulseRPC.Client.Configuration.ClientOptions.LoadBalancing.set -> void
 PulseRPC.Client.Configuration.ConnectionLoadBalancingOptions
@@ -23,3 +26,6 @@ PulseRPC.Client.IContextualConnectionManager.RouteAsync(string! serviceName, Pul
 PulseRPC.Client.IContextualLoadBalancer
 PulseRPC.Client.IContextualLoadBalancer.SelectConnection(System.Collections.Generic.IReadOnlyList<PulseRPC.Client.IClientChannel!>! connections, PulseRPC.Client.Configuration.LoadBalancingContext context) -> PulseRPC.Client.IClientChannel?
 static PulseRPC.Client.ConnectionRoutingExtensions.RouteWithOptionsAsync(this PulseRPC.Client.IConnectionManager! connectionManager, string! serviceName, PulseRPC.Client.Configuration.ServiceProxyOptions? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PulseRPC.Client.IClientChannel?>!
+PulseRPC.Client.ClientCallbackExtensions
+static PulseRPC.Client.ClientCallbackExtensions.RegisterEventHandlerAsync(this PulseRPC.Client.IClientChannel! channel, ushort protocolId, System.Func<System.ReadOnlyMemory<byte>, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! deserializeAndInvoke, System.Threading.SynchronizationContext? synchronizationContext = null) -> PulseRPC.ISubscriptionToken!
+static PulseRPC.Client.ClientCallbackExtensions.RegisterRequestHandler(this PulseRPC.Client.IClientChannel! channel, ushort protocolId, System.Func<System.ReadOnlyMemory<byte>, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<System.ReadOnlyMemory<byte>>>! handler, System.Threading.SynchronizationContext? synchronizationContext) -> PulseRPC.ISubscriptionToken!

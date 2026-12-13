@@ -13,6 +13,124 @@ public sealed class KcpClientTransportTests
 {
     private const uint ConversationId = 0x10203040;
 
+    [Fact]
+    public async Task Handshake_ExplicitRejectionMustPreserveServerReasonInInnerException()
+    {
+        using var server = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        server.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var serverTask = Task.Run(async () =>
+        {
+            var buffer = new byte[1024];
+            var request = await server.ReceiveFromAsync(buffer, SocketFlags.None, new IPEndPoint(IPAddress.Any, 0), stop.Token);
+            var confirmation = CreateHandshakeResponse(buffer.AsSpan(0, request.ReceivedBytes));
+            var reason = System.Text.Encoding.UTF8.GetBytes("test server rejected");
+            var rejection = new byte[confirmation.Length + reason.Length];
+            confirmation.AsSpan(0, 9).CopyTo(rejection);
+            rejection[6] = 0;
+            BinaryPrimitives.WriteUInt16LittleEndian(rejection.AsSpan(7, 2), (ushort)reason.Length);
+            reason.CopyTo(rejection, 9);
+            confirmation.AsSpan(9).CopyTo(rejection.AsSpan(9 + reason.Length));
+            await server.SendToAsync(rejection, SocketFlags.None, request.RemoteEndPoint, stop.Token);
+        });
+        using var client = new KcpClientTransport("explicit-rejection", new KcpTransportOptions
+        {
+            ConversationId = ConversationId, HandshakeTimeout = 1000, HandshakeRetryCount = 1,
+            EnableNetworkDiagnostics = false
+        });
+        var elapsed = Stopwatch.StartNew();
+        var error = await Assert.ThrowsAsync<HandshakeException>(() => client.ConnectAsync(
+            "127.0.0.1", ((IPEndPoint)server.LocalEndPoint!).Port, stop.Token));
+        Assert.InRange(elapsed.ElapsedMilliseconds, 0, 800);
+        Assert.Contains("test server rejected", Assert.IsType<HandshakeException>(error.InnerException).Message);
+        await serverTask;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Handshake_MustIgnoreOldDatagramsWithoutExtendingDeadline(bool sendValidResponse)
+    {
+        using var server = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        server.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var serverTask = Task.Run(async () =>
+        {
+            var buffer = new byte[1024];
+            var request = await server.ReceiveFromAsync(buffer, SocketFlags.None, new IPEndPoint(IPAddress.Any, 0), stop.Token);
+            var confirmation = CreateHandshakeResponse(buffer.AsSpan(0, request.ReceivedBytes));
+            var staleConfirmation = confirmation.ToArray();
+            BinaryPrimitives.WriteUInt32LittleEndian(staleConfirmation, ConversationId + 1);
+            await server.SendToAsync(new byte[24], SocketFlags.None, request.RemoteEndPoint, stop.Token);
+            await server.SendToAsync(staleConfirmation, SocketFlags.None, request.RemoteEndPoint, stop.Token);
+            if (sendValidResponse)
+            {
+                await Task.Delay(20, stop.Token);
+                await server.SendToAsync(confirmation, SocketFlags.None, request.RemoteEndPoint, stop.Token);
+            }
+        });
+        using var client = new KcpClientTransport("stale-handshake-packets", new KcpTransportOptions
+        {
+            ConversationId = ConversationId, HandshakeTimeout = 300, HandshakeRetryCount = 1,
+            EnableNetworkDiagnostics = false
+        });
+        var elapsed = Stopwatch.StartNew();
+        if (sendValidResponse)
+        {
+            await client.ConnectAsync("127.0.0.1", ((IPEndPoint)server.LocalEndPoint!).Port, stop.Token);
+            Assert.True(client.IsConnected);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<HandshakeException>(() => client.ConnectAsync(
+                "127.0.0.1", ((IPEndPoint)server.LocalEndPoint!).Port, stop.Token));
+            Assert.InRange(elapsed.ElapsedMilliseconds, 250, 1500);
+        }
+        await serverTask;
+    }
+
+    [Fact]
+    public async Task CompleteInput_MustDeliverInOrderWithoutWaitingForUpdateInterval()
+    {
+        using var serverSocket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        serverSocket.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var handshake = CompleteHandshakeAsync(serverSocket, TimeSpan.Zero, stop.Token);
+        using var transport = new KcpClientTransport("prompt-input", new KcpTransportOptions
+        {
+            ConversationId = ConversationId, Interval = 1000, HandshakeRetryCount = 1,
+            EnableNetworkDiagnostics = false
+        });
+        var messages = new List<byte>();
+        var completed = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var active = 0;
+        var overlap = 0;
+        transport.DataReceived += (_, args) =>
+        {
+            if (Interlocked.Increment(ref active) != 1) Interlocked.Exchange(ref overlap, 1);
+            try
+            {
+                lock (messages)
+                {
+                    messages.Add(args.Data.Span[0]);
+                    if (messages.Count == 12) completed.TrySetResult(messages.ToArray());
+                }
+            }
+            finally { Interlocked.Decrement(ref active); }
+        };
+        await transport.ConnectAsync("127.0.0.1", ((IPEndPoint)serverSocket.LocalEndPoint!).Port, stop.Token);
+        await handshake;
+        using var sender = new KcpCore(ConversationId, (data, count) => serverSocket.SendTo(
+            data, 0, count, SocketFlags.None, new IPEndPoint(IPAddress.Loopback, ((IPEndPoint)transport.LocalEndPoint).Port)));
+        sender.NoDelay(1, 10, 2, true);
+        for (byte index = 1; index <= 12; index++) Assert.Equal(0, sender.Send(new byte[] { 0, index }));
+        sender.Update(0);
+
+        Assert.Equal(Enumerable.Range(1, 12).Select(value => (byte)value),
+            await completed.Task.WaitAsync(TimeSpan.FromMilliseconds(500)));
+        Assert.Equal(0, Volatile.Read(ref overlap));
+    }
+
     [Theory]
     [InlineData(64)]
     [InlineData(16 * 1024)]

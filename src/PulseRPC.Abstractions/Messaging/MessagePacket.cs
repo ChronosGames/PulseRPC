@@ -73,6 +73,16 @@ public sealed class MessagePacketHolder : IDisposable
         _payload = payload;
     }
 
+    internal MessagePacketHolder(MessageHeader header, IMemoryOwner<byte> owner, int offset, int length,
+        string? connectionId = null)
+    {
+        // Validate before adopting the owner; constructor failure leaves it with the caller.
+        _payload = owner.Memory.Slice(offset, length);
+        Header = header;
+        ConnectionId = connectionId;
+        _owner = owner;
+    }
+
     /// <summary>
     /// 归还池化缓冲。幂等：重复调用安全，不会二次归还。
     /// </summary>

@@ -41,6 +41,7 @@ public sealed class ClusterInternalHub : IClusterInternalHub
     private readonly string _localNodeId;
     private readonly ClusterNodeWireOptions _wireOptions;
     private readonly IActorLeaseHeartbeat? _leaseHeartbeat;
+    private readonly Stack<ArrayBufferWriter<byte>> _responseWriters = new();
 
     /// <summary>创建集群内部 Hub。</summary>
     public ClusterInternalHub(
@@ -238,9 +239,7 @@ public sealed class ClusterInternalHub : IClusterInternalHub
             registry.TryGetSerializer(protocolId, out var serializer) &&
             (result is not null || serializer is INullResponseSerializer))
         {
-            var writer = new ArrayBufferWriter<byte>();
-            serializer.Serialize(result!, writer);
-            return writer.WrittenSpan.ToArray();
+            return SerializeResponse(result!, serializer);
         }
 
         if (result is null)
@@ -272,9 +271,7 @@ public sealed class ClusterInternalHub : IClusterInternalHub
             registry.TryGetSerializer(invocation.ProtocolId, out var serializer) &&
             (result is not null || serializer is INullResponseSerializer))
         {
-            var writer = new ArrayBufferWriter<byte>();
-            serializer.Serialize(result!, writer);
-            return writer.WrittenSpan.ToArray();
+            return SerializeResponse(result!, serializer);
         }
 
         if (result is null)
@@ -284,6 +281,36 @@ public sealed class ClusterInternalHub : IClusterInternalHub
 
         throw new InvalidOperationException(
             $"未找到协议号 0x{invocation.ProtocolId:X4} 对应的响应序列化器（IResponseSerializerRegistry），无法完成跨节点 Actor Ask 调用的结果序列化。");
+    }
+
+    private byte[] SerializeResponse(object result, IResponseSerializer serializer)
+    {
+        ArrayBufferWriter<byte> writer;
+        lock (_responseWriters)
+        {
+            writer = _responseWriters.TryPop(out var cached) ? cached : new ArrayBufferWriter<byte>();
+        }
+
+        try
+        {
+            serializer.Serialize(result, writer);
+            return writer.WrittenSpan.ToArray();
+        }
+        finally
+        {
+            // 只缓存常规响应的临时缓冲，返回值仍由调用方独占。
+            if (writer.Capacity <= 64 * 1024)
+            {
+                writer.Clear();
+                lock (_responseWriters)
+                {
+                    if (_responseWriters.Count < 32)
+                    {
+                        _responseWriters.Push(writer);
+                    }
+                }
+            }
+        }
     }
 
     /// <inheritdoc/>
@@ -659,11 +686,12 @@ public sealed class ClusterInternalHub : IClusterInternalHub
             invocation.Key,
             cancellationToken).ConfigureAwait(false);
         if (placement is null ||
+            placement.Value.IsMigrating ||
             !placement.Value.IsValidAt(DateTime.UtcNow) ||
             !string.Equals(placement.Value.NodeId, _localNodeId, StringComparison.Ordinal) ||
             !string.Equals(placement.Value.LeaseId, invocation.LeaseId, StringComparison.Ordinal))
         {
-            throw new InvalidOperationException(
+            throw new ActorLeaseFencingException(
                 $"Actor lease fencing rejected '{invocation.Hub}:{invocation.Key}' for local node '{_localNodeId}'.");
         }
 
@@ -785,39 +813,8 @@ public sealed class ClusterInternalHub : IClusterInternalHub
             return PulseContext.SetContext(anonymousContext);
         }
 
+        // 主体、认证上下文与权限集合由 CallerIdentity 在首次访问时恢复；继续转发时复用收到的快照。
         var caller = invocation.Caller;
-        var identities = caller.Identities.Select(RestoreIdentity).ToArray();
-        var principal = identities.Length == 0 ? null : new ClaimsPrincipal(identities);
-        AuthenticationContext? authentication = null;
-        if (!string.IsNullOrEmpty(caller.UserId))
-        {
-            var authenticationConnectionId = virtualConnectionId ?? $"forwarded:{caller.CallerId}";
-            var name = principal?.Identity?.Name;
-            if (string.IsNullOrEmpty(name))
-            {
-                name = string.IsNullOrEmpty(caller.CallerId) ? caller.UserId : caller.CallerId;
-            }
-
-            authentication = new AuthenticationContext(authenticationConnectionId);
-            authentication.SetClientAuthentication(
-                caller.UserId,
-                name!,
-                token: null,
-                principal: principal);
-        }
-
-        var claims = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (principal is not null)
-        {
-            foreach (var claim in principal.Claims)
-            {
-                if (claim.Type != ClaimTypes.Role)
-                {
-                    claims[claim.Type] = claim.Value;
-                }
-            }
-        }
-
         var restoredContext = new PulseContextData
         {
             RequestId = invocation.MessageId,
@@ -827,46 +824,43 @@ public sealed class ClusterInternalHub : IClusterInternalHub
             CancellationToken = ambient?.CancellationToken ?? default,
             StartTimestamp = Stopwatch.GetTimestamp(),
             TraceContext = ambient?.TraceContext ?? default,
-            User = principal,
             SourceType = CallSourceType.ExternalUser,
             CallerId = caller.CallerId,
             UserId = caller.UserId,
             Token = null,
-            Permissions = new HashSet<string>(caller.Permissions, StringComparer.Ordinal),
-            Roles = new HashSet<string>(caller.Roles, StringComparer.Ordinal),
-            Claims = claims,
             ExpiresAt = caller.ExpiresAtUtcTicks is { } ticks
                 ? new DateTime(ticks, DateTimeKind.Utc)
                 : null,
-            AuthenticationContext = authentication,
+            Identity = CallerIdentity.FromSnapshot(caller, virtualConnectionId),
         };
 
         return PulseContext.SetContext(restoredContext);
     }
 
-    private static ClaimsIdentity RestoreIdentity(NodeClaimsIdentitySnapshot snapshot)
+    internal static ClaimsIdentity RestoreIdentity(NodeClaimsIdentitySnapshot snapshot)
     {
-        var claims = snapshot.Claims.Select(claimSnapshot =>
+        var identity = new ClaimsIdentity(
+            snapshot.AuthenticationType,
+            snapshot.NameClaimType,
+            snapshot.RoleClaimType);
+        foreach (var claimSnapshot in snapshot.Claims)
         {
             var claim = new Claim(
                 claimSnapshot.Type,
                 claimSnapshot.Value,
                 claimSnapshot.ValueType,
                 claimSnapshot.Issuer,
-                claimSnapshot.OriginalIssuer);
+                claimSnapshot.OriginalIssuer,
+                identity);
             foreach (var property in claimSnapshot.Properties)
             {
                 claim.Properties[property.Key] = property.Value;
             }
 
-            return claim;
-        });
+            identity.AddClaim(claim);
+        }
 
-        return new ClaimsIdentity(
-            claims,
-            snapshot.AuthenticationType,
-            snapshot.NameClaimType,
-            snapshot.RoleClaimType);
+        return identity;
     }
 
     /// <summary>

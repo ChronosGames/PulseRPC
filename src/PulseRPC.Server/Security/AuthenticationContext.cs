@@ -10,7 +10,7 @@ namespace PulseRPC.Server.Security;
 public class AuthenticationContext : IAuthenticationContext
 {
     private readonly object _syncLock = new object();
-    private readonly ConcurrentDictionary<string, object> _properties = new ConcurrentDictionary<string, object>();
+    private ConcurrentDictionary<string, object>? _properties;
 
     private PulseRPC.Authentication.AuthenticationType _type = PulseRPC.Authentication.AuthenticationType.None;
     private string? _identity;
@@ -19,6 +19,10 @@ public class AuthenticationContext : IAuthenticationContext
     private DateTime? _authenticationTime;
     private ClaimsPrincipal? _principal;
     private string[]? _scopes;
+    private int _version;
+
+    /// <summary>就地修改计数；请求上下文模板据此判断缓存是否仍然有效。</summary>
+    internal int Version => Volatile.Read(ref _version);
 
     /// <summary>
     /// 构造函数
@@ -119,7 +123,7 @@ public class AuthenticationContext : IAuthenticationContext
     }
 
     /// <inheritdoc />
-    public IDictionary<string, object> Properties => _properties;
+    public IDictionary<string, object> Properties => LazyInitializer.EnsureInitialized(ref _properties);
 
     /// <inheritdoc />
     public string[]? Scopes
@@ -148,6 +152,7 @@ public class AuthenticationContext : IAuthenticationContext
             _authenticationTime = DateTime.UtcNow;
             _principal = principal;
             _scopes = null; // 客户端认证不使用scopes
+            _version++;
         }
     }
 
@@ -167,6 +172,7 @@ public class AuthenticationContext : IAuthenticationContext
             _authenticationTime = DateTime.UtcNow;
             _principal = principal;
             _scopes = scopes?.ToArray(); // 创建副本
+            _version++;
         }
     }
 
@@ -182,7 +188,8 @@ public class AuthenticationContext : IAuthenticationContext
             _authenticationTime = null;
             _principal = null;
             _scopes = null;
-            _properties.Clear();
+            Volatile.Read(ref _properties)?.Clear();
+            _version++;
         }
     }
 

@@ -47,6 +47,40 @@ public sealed class RedisActorLeaseStoreTests
     }
 
     [Fact]
+    public async Task ResolveAsync_ResponseArrivesAfterRedisExpiry_DoesNotExtendLease()
+    {
+        var (store, _, database) = Create(PlacementResult("node-a", "lease-a", 25));
+        database.ScriptEvaluateAsync(Arg.Any<string>(), Arg.Any<RedisKey[]>(), Arg.Any<RedisValue[]>(), Arg.Any<CommandFlags>())
+            .Returns(async _ =>
+            {
+                var response = PlacementResult("node-a", "lease-a", 25);
+                await Task.Delay(100);
+                return response;
+            });
+
+        var placement = await store.ResolveAsync("RoomHub", "room-1");
+
+        (placement is null || !placement.Value.IsValidAt(DateTime.UtcNow)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ActivateAsync_ResponseArrivesAfterRedisExpiry_DoesNotReturnValidLease()
+    {
+        var (store, _, database) = Create(PlacementResult("node-a", "lease-a", 25));
+        database.ScriptEvaluateAsync(Arg.Any<string>(), Arg.Any<RedisKey[]>(), Arg.Any<RedisValue[]>(), Arg.Any<CommandFlags>())
+            .Returns(async _ =>
+            {
+                var response = PlacementResult("node-a", "lease-a", 25);
+                await Task.Delay(100);
+                return response;
+            });
+
+        var action = async () => await store.ActivateAsync("RoomHub", "room-1", "node-a", TimeSpan.FromMilliseconds(25));
+
+        await action.Should().ThrowAsync<TimeoutException>();
+    }
+
+    [Fact]
     public async Task ResolveAsync_ParsesOwnerLeaseAndRedisTtl()
     {
         var (store, _, _) = Create(PlacementResult("node-a", "lease-a", 2_000));

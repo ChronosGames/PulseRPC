@@ -61,7 +61,7 @@ jobs:
         env:
           EVIDENCE: ${{ steps.acceptance.outputs.artifact_path }}
         run: python3 scripts/cleanup-game-acceptance.py --output "$EVIDENCE"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: game-server-${{ inputs.mode }}-${{ github.run_id }}-${{ github.run_attempt }}

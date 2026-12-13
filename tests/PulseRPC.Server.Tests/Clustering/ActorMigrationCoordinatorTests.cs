@@ -60,17 +60,6 @@ public class ActorMigrationCoordinatorTests
         }
     }
 
-    private sealed class NonMigratableActor : IPulseService
-    {
-        public readonly ConcurrentQueue<string> Calls = new();
-        public string ServiceType => "Room";
-        public string ServiceId => Key;
-        ServiceLifecycleState IPulseService.State => ServiceLifecycleState.Running;
-        public Task StartAsync(CancellationToken cancellationToken = default) { Calls.Enqueue("Start"); return Task.CompletedTask; }
-        public Task StopAsync(CancellationToken cancellationToken = default) { Calls.Enqueue("Stop"); return Task.CompletedTask; }
-        public ValueTask DisposeAsync() => default;
-    }
-
     private static ActorMigrationCoordinator Create(
         IActorDirectory directory,
         IActorStateTransport transport,
@@ -81,43 +70,30 @@ public class ActorMigrationCoordinatorTests
             NullLogger<ActorMigrationCoordinator>.Instance);
 
     [Fact]
-    public async Task MigrateOut_QuiescesCapturesTransfersAndReleases_InOrder()
+    public async Task MigrateIn_LegacyDirectActivationIsRejectedBeforeCreatingParallelInstance()
     {
-        var directory = Substitute.For<IActorDirectory>();
-        directory.ResolveAsync(Hub, Key, Arg.Any<CancellationToken>())
-            .Returns(new ValueTask<ActorPlacement?>(new ActorPlacement(Local, "lease-1", DateTime.UtcNow.AddMinutes(1).Ticks)));
-        var transport = Substitute.For<IActorStateTransport>();
-        var actor = new FakeMigratableActor { State = "player-count=7" };
-
-        var coordinator = Create(directory, transport);
-        await coordinator.MigrateOutAsync(Hub, Key, Target, actor);
-
-        // 顺序：先 Stop（排空在途）再 Capture（状态稳定）。
-        actor.Calls.Should().ContainInOrder("Stop", "Capture", "Dispose");
-
-        // 快照按捕获内容跨节点搬运。
-        await transport.Received(1).SendSnapshotAsync(Target, Hub, Key,
-            Arg.Is<byte[]>(b => Encoding.UTF8.GetString(b) == "player-count=7"), Arg.Any<CancellationToken>());
-
-        // 释放本地租约（属主转移）。
-        await directory.Received(1).ReleaseAsync(Hub, Key, Local, "lease-1", Arg.Any<CancellationToken>());
+        var directory = new LeaseActorDirectory();
+        await directory.ActivateAsync(Hub, Key, Local);
+        var actor = new FakeMigratableActor();
+        var action = () => Create(directory, Substitute.For<IActorStateTransport>())
+            .MigrateInAsync(Hub, Key, Encoding.UTF8.GetBytes("state"), actor);
+        await action.Should().ThrowAsync<NotSupportedException>();
+        actor.Calls.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task MigrateOut_NonMigratableActor_TransfersEmptySnapshot()
+    public async Task MigrateOut_LegacyTransportIsRejectedBeforeStoppingSource()
     {
-        var directory = Substitute.For<IActorDirectory>();
-        directory.ResolveAsync(Hub, Key, Arg.Any<CancellationToken>())
-            .Returns(new ValueTask<ActorPlacement?>((ActorPlacement?)null));
-        var transport = Substitute.For<IActorStateTransport>();
-        var actor = new NonMigratableActor();
+        var directory = new LeaseActorDirectory();
+        await directory.ActivateAsync(Hub, Key, Local);
+        var actor = new FakeMigratableActor { State = "score=42" };
+        var coordinator = Create(directory, Substitute.For<IActorStateTransport>());
 
-        var coordinator = Create(directory, transport);
-        await coordinator.MigrateOutAsync(Hub, Key, Target, actor);
+        var action = async () => await coordinator.MigrateOutAsync(Hub, Key, Target, actor);
 
-        actor.Calls.Should().Contain("Stop");
-        await transport.Received(1).SendSnapshotAsync(Target, Hub, Key,
-            Arg.Is<byte[]>(b => b.Length == 0), Arg.Any<CancellationToken>());
+        await action.Should().ThrowAsync<NotSupportedException>();
+        actor.Calls.Should().BeEmpty("an unsupported migration must leave the running source untouched");
+        (await directory.ResolveAsync(Hub, Key))!.Value.NodeId.Should().Be(Local);
     }
 
     [Fact]
@@ -128,88 +104,5 @@ public class ActorMigrationCoordinatorTests
         await act.Should().ThrowAsync<InvalidOperationException>();
     }
 
-    [Fact]
-    public async Task MigrateIn_ActivatesRestoresThenStarts_InOrder_AndPreservesState()
-    {
-        var directory = Substitute.For<IActorDirectory>();
-        directory.ActivateAsync(Hub, Key, Local, Arg.Any<CancellationToken>())
-            .Returns(new ValueTask<ActorPlacement>(new ActorPlacement(Local, "lease-2", DateTime.UtcNow.AddMinutes(1).Ticks)));
-        var actor = new FakeMigratableActor();
 
-        var heartbeat = Substitute.For<IActorLeaseHeartbeat>();
-        var coordinator = Create(directory, Substitute.For<IActorStateTransport>(), heartbeat: heartbeat);
-        var snapshot = Encoding.UTF8.GetBytes("player-count=7");
-        var placement = await coordinator.MigrateInAsync(Hub, Key, snapshot, actor);
-
-        placement.NodeId.Should().Be(Local);
-        actor.State.Should().Be("player-count=7", "迁入后状态应从快照恢复（跨激活保留）");
-        // 顺序：Restore 必须在 Start 之前（恢复完再开始处理消息）。
-        actor.Calls.Should().ContainInOrder("Restore", "Start");
-        heartbeat.Received(1).Track(Hub, Key, placement);
-    }
-
-    [Fact]
-    public async Task MigrateIn_WhenStartFails_DisposesAndReleasesAcquiredLease()
-    {
-        var placement = new ActorPlacement(Local, "lease-2", DateTime.UtcNow.AddMinutes(1).Ticks);
-        var directory = Substitute.For<IActorDirectory>();
-        directory.ActivateAsync(Hub, Key, Local, Arg.Any<CancellationToken>())
-            .Returns(new ValueTask<ActorPlacement>(placement));
-        var heartbeat = Substitute.For<IActorLeaseHeartbeat>();
-        var actor = new FakeMigratableActor { FailOnStart = true };
-
-        var action = async () => await Create(
-            directory,
-            Substitute.For<IActorStateTransport>(),
-            heartbeat: heartbeat).MigrateInAsync(Hub, Key, Encoding.UTF8.GetBytes("x"), actor);
-
-        await action.Should().ThrowAsync<InvalidOperationException>().WithMessage("start failed");
-        actor.Calls.Should().ContainInOrder("Restore", "Start", "Dispose");
-        heartbeat.DidNotReceive().Track(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ActorPlacement>());
-        await directory.Received(1).ReleaseAsync(Hub, Key, Local, placement.LeaseId, Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task MigrateIn_WhenAlreadyOwnedByAnotherNode_DoesNotRestoreOrStart()
-    {
-        var directory = Substitute.For<IActorDirectory>();
-        // 目录显示属主已是别的节点（并发抢占）：应放弃本地恢复，避免双激活。
-        directory.ActivateAsync(Hub, Key, Local, Arg.Any<CancellationToken>())
-            .Returns(new ValueTask<ActorPlacement>(new ActorPlacement("node-other", "lease-x", DateTime.UtcNow.AddMinutes(1).Ticks)));
-        var actor = new FakeMigratableActor();
-
-        var coordinator = Create(directory, Substitute.For<IActorStateTransport>());
-        var placement = await coordinator.MigrateInAsync(Hub, Key, Encoding.UTF8.GetBytes("x"), actor);
-
-        placement.NodeId.Should().Be("node-other");
-        actor.Calls.Should().NotContain("Restore");
-        actor.Calls.Should().NotContain("Start");
-        actor.Calls.Should().Contain("Dispose");
-    }
-
-    [Fact]
-    public async Task RoundTrip_OutThenIn_PreservesStateAcrossActivation()
-    {
-        // 端到端（进程内模拟）：迁出节点捕获 -> 传输 -> 迁入节点恢复，状态跨激活保留。
-        byte[]? transferred = null;
-        var transport = Substitute.For<IActorStateTransport>();
-        transport.SendSnapshotAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<byte[]>(), Arg.Any<CancellationToken>())
-            .Returns(ci => { transferred = ci.ArgAt<byte[]>(3); return ValueTask.CompletedTask; });
-
-        var outDir = Substitute.For<IActorDirectory>();
-        outDir.ResolveAsync(Hub, Key, Arg.Any<CancellationToken>())
-            .Returns(new ValueTask<ActorPlacement?>(new ActorPlacement(Local, "lease-1", DateTime.UtcNow.AddMinutes(1).Ticks)));
-        var source = new FakeMigratableActor { State = "score=999" };
-        await Create(outDir, transport, Local).MigrateOutAsync(Hub, Key, Target, source);
-
-        transferred.Should().NotBeNull();
-
-        var inDir = Substitute.For<IActorDirectory>();
-        inDir.ActivateAsync(Hub, Key, Target, Arg.Any<CancellationToken>())
-            .Returns(new ValueTask<ActorPlacement>(new ActorPlacement(Target, "lease-2", DateTime.UtcNow.AddMinutes(1).Ticks)));
-        var destination = new FakeMigratableActor();
-        await Create(inDir, transport, Target).MigrateInAsync(Hub, Key, transferred!, destination);
-
-        destination.State.Should().Be("score=999", "状态应端到端跨激活保留");
-    }
 }

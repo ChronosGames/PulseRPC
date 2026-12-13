@@ -32,11 +32,15 @@ internal static class ServerRuntimeComponentFactory
         ISerializerProvider? serializerProvider,
         IResponseSerializerRegistry? responseSerializerRegistry,
         IServiceRoutingTable? routingTable,
-        ILoggerFactory loggerFactory)
+        ILoggerFactory loggerFactory,
+        int maxConcurrentMessagesPerConnection = 1)
         => new ResponseProcessor(
             channelRegistry,
             serializerProvider,
-            options: null,
+            options: new ResponseProcessorSettings
+            {
+                MaxConcurrentMessagesPerConnection = maxConcurrentMessagesPerConnection
+            },
             loggerFactory.CreateLogger<ResponseProcessor>(),
             responseSerializerRegistry,
             routingTable);

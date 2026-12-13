@@ -55,6 +55,7 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
     private CancellationTokenSource _cancellationTokenSource;
     private readonly object _lifecycleLock = new();
     private readonly ConcurrentDictionary<long, Task> _connectionDeactivationTasks = new();
+    private readonly HashSet<Task> _requestCancellationTasks = new();
     private long _connectionDeactivationTaskId;
     private bool _acceptingConnections;
     private Task? _startTask;
@@ -134,14 +135,17 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
             connectedSubscribed = true;
             _channelManager.ChannelDisconnected += OnChannelDisconnected;
             disconnectedSubscribed = true;
-            _channelManager.ChannelMessageParsed += OnChannelMessageParsed;
+            if (_channelManager is ServerChannelManager runtimeManager)
+                runtimeManager.RegisterMessageReceiver(OnOwnedChannelMessageParsed);
+            else
+                _channelManager.ChannelMessageParsed += OnChannelMessageParsed;
             messageSubscribed = true;
         }
         catch
         {
             if (messageSubscribed)
             {
-                try { _channelManager.ChannelMessageParsed -= OnChannelMessageParsed; } catch { }
+                try { UnsubscribeMessageReceiver(); } catch { }
             }
 
             if (disconnectedSubscribed)
@@ -624,17 +628,37 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
         => UnregisterConnection(e.Channel);
 
     private void OnChannelMessageParsed(object? sender, PulseRPC.Server.Transport.MessageParsedEventArgs eventArgs)
+        => RouteParsedMessage(eventArgs.ConnectionId, eventArgs.MessagePacket,
+            DetermineMessagePriority(eventArgs.MessagePacket.Header), sender as IServerChannel);
+
+    private void OnOwnedChannelMessageParsed(IServerChannel channel, ref MessagePacketHolder? holder)
+    {
+        var message = holder!;
+        var priority = DetermineMessagePriority(message.Header);
+        holder = null;
+        RouteParsedMessage(channel.ConnectionId, message, priority, channel);
+    }
+
+    private void UnsubscribeMessageReceiver()
+    {
+        if (_channelManager is ServerChannelManager runtimeManager)
+            runtimeManager.UnregisterMessageReceiver(OnOwnedChannelMessageParsed);
+        else
+            _channelManager.ChannelMessageParsed -= OnChannelMessageParsed;
+    }
+
+    private void RouteParsedMessage(string connectionId, MessagePacketHolder message,
+        MessagePriority priority, IServerChannel? sourceChannel)
     {
         // 将消息路由到引擎
         // 传递完整消息包而非仅 Payload
-        var header = eventArgs.MessagePacket.Header;
-        var priority = DetermineMessagePriority(header);
+        var header = message.Header;
 
         var success = TryEnqueueMessageCore(
-            eventArgs.ConnectionId,
-            eventArgs.MessagePacket, // 传递完整结构
+            connectionId,
+            message, // 传递完整结构
             priority,
-            sender as IServerChannel);
+            sourceChannel);
 
         if (success)
         {
@@ -642,7 +666,7 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
             {
                 _logger.LogTrace(
                     "[消息路由] {ConnectionId} 消息已成功路由到引擎: 服务={ServiceName}, 方法={MethodName}, MessageId={MessageId}",
-                    eventArgs.ConnectionId,
+                    connectionId,
                     header.ServiceName,
                     header.MethodName,
                     header.MessageId);
@@ -658,7 +682,7 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
             {
                 _logger.LogWarning(
                     "[消息路由] {ConnectionId} 消息入队失败",
-                    eventArgs.ConnectionId);
+                    connectionId);
             }
             catch
             {
@@ -737,37 +761,17 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
 
                 if (channel is ServerTransportChannel serverChannel)
                 {
-                    var authContext = serverChannel.AuthenticationContext;
-
-                    // 创建统一上下文，包含 RPC、认证和传输信息
-                    PulseContextData context;
-                    if (authContext != null && authContext.IsAuthenticated)
+                    // 统一上下文 = 连接级模板（认证、身份集合、传输）+ 本次请求的标量字段。
+                    var context = serverChannel.GetRequestContextTemplate() with
                     {
-                        context = PulseContextData.FromAuthenticationContext(authContext, serverChannel.Transport);
-                        context = context with
-                        {
-                            RequestId = envelope.MessageId,
-                            ConnectionId = envelope.ConnectionId,
-                            ServiceName = serviceName,
-                            ServiceKey = serviceKey,
-                            MethodName = methodName,
-                            CancellationToken = dispatchToken,
-                        };
-                    }
-                    else
-                    {
-                        context = PulseContextData.CreateAnonymousClientContext(
-                            envelope.ConnectionId,
-                            serverChannel.Transport,
-                            dispatchToken);
-                        context = context with
-                        {
-                            RequestId = envelope.MessageId,
-                            ServiceName = serviceName,
-                            ServiceKey = serviceKey,
-                            MethodName = methodName
-                        };
-                    }
+                        RequestId = envelope.MessageId,
+                        ConnectionId = envelope.ConnectionId,
+                        ServiceName = serviceName,
+                        ServiceKey = serviceKey,
+                        MethodName = methodName,
+                        CancellationToken = dispatchToken,
+                        StartTimestamp = Stopwatch.GetTimestamp(),
+                    };
 
                     contextScope = PulseContext.SetContext(context);
                     hasContext = true;
@@ -913,14 +917,16 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
             return;
         }
 
-        try
+        lock (_lifecycleLock)
         {
-            requestCancellation.Cancel();
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "取消请求时回调异常: ConnectionId={ConnectionId}, MessageId={MessageId}",
-                connectionLease.ConnectionId, messageId);
+            if (!_acceptingConnections) return;
+            // Repeated cancel frames share one task; the receive callback never waits for user callbacks.
+            var task = requestCancellation.CancelAsync(_logger, messageId);
+            if (task.IsCompleted || !_requestCancellationTasks.Add(task)) return;
+            _ = task.ContinueWith(completed =>
+            {
+                lock (_lifecycleLock) _requestCancellationTasks.Remove(completed);
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
     }
 
@@ -1077,12 +1083,12 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
         _connections.Clear();
         _metrics.ActiveConnections.Set(0);
 
-        var connectionDeactivations = _connectionDeactivationTasks.Values.ToArray();
-        _stopTask = StopCoreAsync(connectionDeactivations, _startTask);
+        var cancellations = _connectionDeactivationTasks.Values.Concat(_requestCancellationTasks).ToArray();
+        _stopTask = StopCoreAsync(cancellations, _startTask);
         return _stopTask;
     }
 
-    private async Task StopCoreAsync(Task[] connectionDeactivations, Task? startTask)
+    private async Task StopCoreAsync(Task[] cancellations, Task? startTask)
     {
         SafeLog(() => _logger.LogInformation("停止MessageEngine"));
 
@@ -1108,7 +1114,7 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
             }
         }
 
-        await Task.WhenAll(connectionDeactivations).ConfigureAwait(false);
+        await Task.WhenAll(cancellations).ConfigureAwait(false);
 
         // 先关闭响应输入以解除 shard 在有界响应队列上的等待，再等待 worker 退出。
         var responseStopTask = StopResponseProcessorSafelyAsync();
@@ -1247,7 +1253,7 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
 
             try { _channelManager.ChannelConnected -= OnChannelConnected; } catch { }
             try { _channelManager.ChannelDisconnected -= OnChannelDisconnected; } catch { }
-            try { _channelManager.ChannelMessageParsed -= OnChannelMessageParsed; } catch { }
+            try { UnsubscribeMessageReceiver(); } catch { }
             _cancellationTokenSource.Dispose();
 
             SafeLog(() => _logger.LogInformation("MessageEngine资源释放完成"));
@@ -1317,10 +1323,7 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
 
         public bool IsCancellationRequested => _cts.IsCancellationRequested;
 
-        public void Cancel()
-            => GetOrCreateCancelTask().GetAwaiter().GetResult();
-
-        private Task GetOrCreateCancelTask()
+        public Task CancelAsync(ILogger logger, Guid messageId)
         {
             lock (_gate)
             {
@@ -1329,17 +1332,23 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
                     return Task.CompletedTask;
                 }
 
-                _cancelTask ??= CancelCoreAsync();
+                _cancelTask ??= CancelCoreAsync(logger, messageId);
                 return _cancelTask;
             }
         }
 
-        private async Task CancelCoreAsync()
+        private async Task CancelCoreAsync(ILogger logger, Guid messageId)
         {
             await Task.Yield();
             try
             {
                 await _cts.CancelAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                SafeLog(() => logger.LogError(ex,
+                    "取消请求时回调异常: ConnectionId={ConnectionId}, MessageId={MessageId}",
+                    ConnectionLease.ConnectionId, messageId));
             }
             finally
             {

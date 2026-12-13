@@ -1,8 +1,10 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using PulseRPC.Abstractions.Transport.Security;
+using PulseRPC.Shared.Buffers;
 
 namespace PulseRPC.Shared.Security;
 
@@ -37,6 +39,25 @@ internal static class TransportWireNegotiator
             throw new ArgumentOutOfRangeException(nameof(options.MaxPacketSize));
         if (options.CompressionThreshold <= 0)
             throw new ArgumentOutOfRangeException(nameof(options.CompressionThreshold));
+        if (options is TcpTransportOptions tcp)
+        {
+            if (tcp.MaxSendPacketSize <= 0)
+                throw new ArgumentOutOfRangeException(nameof(tcp.MaxSendPacketSize));
+            if (tcp.MaxReceivePacketSize <= 0)
+                throw new ArgumentOutOfRangeException(nameof(tcp.MaxReceivePacketSize));
+            if (tcp.ReceiveBufferSize <= 0)
+                throw new ArgumentOutOfRangeException(nameof(tcp.ReceiveBufferSize));
+            if (tcp.RecvBufferSize <= 0)
+                throw new ArgumentOutOfRangeException(nameof(tcp.RecvBufferSize));
+            if (tcp.MaxBufferedSendBytes < 0)
+                throw new ArgumentOutOfRangeException(nameof(tcp.MaxBufferedSendBytes));
+            if (tcp.MaxBufferedReceiveBytes < 0)
+                throw new ArgumentOutOfRangeException(nameof(tcp.MaxBufferedReceiveBytes));
+            if (tcp.ReceiveBodyTimeout <= TimeSpan.Zero || tcp.ReceiveBodyTimeout.TotalMilliseconds > int.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(tcp.ReceiveBodyTimeout));
+            if (tcp.SendQueueCapacity <= 0 || tcp.SendQueueCapacity == int.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(tcp.SendQueueCapacity));
+        }
 
         if (!options.UseEncryption)
             return;
@@ -292,7 +313,8 @@ internal sealed class TransportWireSession : IDisposable
 
     private readonly TransportWireCapabilities _capabilities;
     private readonly int _compressionThreshold;
-    private readonly int _maxPacketSize;
+    private readonly int _maxSendPacketSize;
+    private readonly int _maxReceivePacketSize;
     private readonly uint _keyId;
     private readonly byte[]? _sendKey;
     private readonly byte[]? _receiveKey;
@@ -309,7 +331,8 @@ internal sealed class TransportWireSession : IDisposable
     private TransportWireSession(
         TransportWireCapabilities capabilities,
         int compressionThreshold,
-        int maxPacketSize,
+        int maxSendPacketSize,
+        int maxReceivePacketSize,
         uint keyId,
         byte[]? sendKey,
         byte[]? receiveKey,
@@ -318,7 +341,8 @@ internal sealed class TransportWireSession : IDisposable
     {
         _capabilities = capabilities;
         _compressionThreshold = compressionThreshold;
-        _maxPacketSize = maxPacketSize;
+        _maxSendPacketSize = maxSendPacketSize;
+        _maxReceivePacketSize = maxReceivePacketSize;
         _keyId = keyId;
         _sendKey = sendKey;
         _receiveKey = receiveKey;
@@ -335,10 +359,12 @@ internal sealed class TransportWireSession : IDisposable
         byte[] serverNonce,
         bool isClient)
     {
+        var maxSendPacketSize = (options as TcpTransportOptions)?.MaxSendPacketSize ?? options.MaxPacketSize;
+        var maxReceivePacketSize = (options as TcpTransportOptions)?.MaxReceivePacketSize ?? options.MaxPacketSize;
         if ((capabilities & TransportWireCapabilities.Aes256GcmEncryption) == 0)
         {
             return new TransportWireSession(
-                capabilities, compressionThreshold, options.MaxPacketSize, 0, null, null, null, null);
+                capabilities, compressionThreshold, maxSendPacketSize, maxReceivePacketSize, 0, null, null, null, null);
         }
 
         if (!options.EncryptionKeyProvider!.TryGetKey(keyId, out var material))
@@ -355,7 +381,8 @@ internal sealed class TransportWireSession : IDisposable
         return new TransportWireSession(
             capabilities,
             compressionThreshold,
-            options.MaxPacketSize,
+            maxSendPacketSize,
+            maxReceivePacketSize,
             keyId,
             isClient ? clientToServer : serverToClient,
             isClient ? serverToClient : clientToServer,
@@ -363,60 +390,95 @@ internal sealed class TransportWireSession : IDisposable
             isClient ? serverNoncePrefix : clientNoncePrefix);
     }
 
-    public TransportWirePayload Encode(ReadOnlySpan<byte> input)
+    public TransportWirePayload Encode(ReadOnlySpan<byte> input, BufferBudget? budget = null)
     {
-        if (input.Length <= 0 || input.Length > _maxPacketSize)
+        if (input.Length <= 0 || input.Length > _maxSendPacketSize)
             throw new InvalidDataException($"wire 原始消息长度 {input.Length} 超出范围。");
 
-        var transformFlags = (byte)0;
-        byte[] payload = input.ToArray();
-        if ((_capabilities & TransportWireCapabilities.BrotliCompression) != 0 &&
-            input.Length >= _compressionThreshold)
+        OwnedBuffer? compressed = null;
+        OwnedBuffer? output = null;
+        try
         {
-            var compressed = Compress(input);
-            if (compressed.Length < input.Length)
+            var transformFlags = (byte)0;
+            var payload = input;
+            if ((_capabilities & TransportWireCapabilities.BrotliCompression) != 0 &&
+                input.Length >= _compressionThreshold)
             {
-                payload = compressed;
-                transformFlags |= CompressedFlag;
+                // A result at least as large as the original will not be sent compressed.
+                // Bound scratch before invoking Brotli rather than growing a MemoryStream.
+                compressed = OwnedBuffer.Rent(input.Length, budget);
+                if (BrotliEncoder.TryCompress(input, compressed.Memory.Span, out var written, quality: 1, window: 22) &&
+                    written < input.Length)
+                {
+                    payload = compressed.Memory.Span.Slice(0, written);
+                    transformFlags |= CompressedFlag;
+                }
+                else
+                {
+                    compressed.Dispose();
+                    compressed = null;
+                }
             }
-        }
 
-        ulong sequence = 0;
-        var encrypted = RequiresEncryption;
-        if (encrypted)
+            ulong sequence = 0;
+            var encrypted = RequiresEncryption;
+            if (encrypted)
+            {
+                transformFlags |= EncryptedFlag;
+                sequence = checked((ulong)Interlocked.Increment(ref _sendSequence));
+            }
+
+            if (transformFlags == 0)
+            {
+                output = OwnedBuffer.Rent(payload.Length, budget);
+                payload.CopyTo(output.Memory.Span);
+            }
+            else
+            {
+                output = OwnedBuffer.Rent(checked(HeaderSize + payload.Length + (encrypted ? AuthenticationTagSize : 0)), budget);
+                var header = output.Memory.Span.Slice(0, HeaderSize);
+                header[0] = EnvelopeVersion;
+                header[1] = transformFlags;
+                BinaryPrimitives.WriteUInt32LittleEndian(header.Slice(2, 4), encrypted ? _keyId : 0);
+                BinaryPrimitives.WriteUInt64LittleEndian(header.Slice(6, 8), sequence);
+                BinaryPrimitives.WriteInt32LittleEndian(header.Slice(14, 4), input.Length);
+
+                if (encrypted)
+                {
+                    Span<byte> nonce = stackalloc byte[12];
+                    WriteFrameNonce(_sendNoncePrefix!, sequence, nonce);
+                    var cipher = output.Memory.Span.Slice(HeaderSize, payload.Length);
+                    var tag = output.Memory.Span.Slice(HeaderSize + payload.Length, AuthenticationTagSize);
+                    Encrypt(_sendKey!, nonce, payload, cipher, tag, header);
+                }
+                else
+                {
+                    payload.CopyTo(output.Memory.Span.Slice(HeaderSize));
+                }
+            }
+            var result = new TransportWirePayload(output, transformFlags);
+            output = null;
+            return result;
+        }
+        finally
         {
-            transformFlags |= EncryptedFlag;
-            sequence = checked((ulong)Interlocked.Increment(ref _sendSequence));
+            compressed?.Dispose();
+            output?.Dispose();
         }
-
-        if (transformFlags == 0)
-            return new TransportWirePayload(payload, 0);
-
-        var output = new byte[HeaderSize + payload.Length + (encrypted ? AuthenticationTagSize : 0)];
-        var header = output.AsSpan(0, HeaderSize);
-        header[0] = EnvelopeVersion;
-        header[1] = transformFlags;
-        BinaryPrimitives.WriteUInt32LittleEndian(header.Slice(2, 4), encrypted ? _keyId : 0);
-        BinaryPrimitives.WriteUInt64LittleEndian(header.Slice(6, 8), sequence);
-        BinaryPrimitives.WriteInt32LittleEndian(header.Slice(14, 4), input.Length);
-
-        if (encrypted)
-        {
-            var nonce = CreateFrameNonce(_sendNoncePrefix!, sequence);
-            var cipher = output.AsSpan(HeaderSize, payload.Length);
-            var tag = output.AsSpan(HeaderSize + payload.Length, AuthenticationTagSize);
-            Encrypt(_sendKey!, nonce, payload, cipher, tag, header);
-        }
-        else
-        {
-            payload.CopyTo(output, HeaderSize);
-        }
-
-        return new TransportWirePayload(output, transformFlags);
     }
 
-    public byte[] Decode(ReadOnlySpan<byte> input, byte outerFlags)
+    public byte[] Decode(ReadOnlySpan<byte> input, byte outerFlags, BufferBudget? budget = null)
     {
+        // Public/raw callers retain an independent GC array. Only the internal owned path
+        // may use a pool and keep the capacity charged until asynchronous consumption ends.
+        using var decoded = DecodeOwned(input, outerFlags, out _, budget);
+        return decoded.Array;
+    }
+
+    internal OwnedBuffer DecodeOwned(ReadOnlySpan<byte> input, byte outerFlags, out int length,
+        BufferBudget? budget = null, ArrayPool<byte>? pool = null)
+    {
+        length = input.Length;
         var outerEncrypted = (outerFlags & EncryptedFlag) != 0;
         var outerCompressed = (outerFlags & CompressedFlag) != 0;
         if (outerEncrypted && !RequiresEncryption)
@@ -428,12 +490,16 @@ internal sealed class TransportWireSession : IDisposable
             throw new InvalidDataException("加密会话收到未加密业务帧，拒绝降级。");
         if (!outerEncrypted && !outerCompressed)
         {
-            if (input.Length <= 0 || input.Length > _maxPacketSize)
+            if (input.Length <= 0 || input.Length > _maxReceivePacketSize)
                 throw new InvalidDataException("wire 原始业务帧长度超限。");
-            return input.ToArray();
+            var copied = OwnedBuffer.Rent(input.Length, budget, pool);
+            input.CopyTo(copied.Memory.Span);
+            return copied;
         }
         if (input.Length < HeaderSize + (outerEncrypted ? AuthenticationTagSize : 0))
             throw new InvalidDataException("wire 变换帧过短。");
+        if (input.Length > (long)_maxReceivePacketSize + MaxEnvelopeOverhead)
+            throw new InvalidDataException("wire 变换帧长度超限。");
 
         var header = input.Slice(0, HeaderSize);
         if (header[0] != EnvelopeVersion)
@@ -447,76 +513,77 @@ internal sealed class TransportWireSession : IDisposable
         var keyId = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(2, 4));
         var sequence = BinaryPrimitives.ReadUInt64LittleEndian(header.Slice(6, 8));
         var originalLength = BinaryPrimitives.ReadInt32LittleEndian(header.Slice(14, 4));
-        if (originalLength <= 0 || originalLength > _maxPacketSize)
+        if (originalLength <= 0 || originalLength > _maxReceivePacketSize)
             throw new InvalidDataException("wire 帧原始长度超限。");
+        length = originalLength;
 
-        byte[] payload;
-        if (outerEncrypted)
+        OwnedBuffer? decrypted = null;
+        try
         {
-            if (!RequiresEncryption || keyId != _keyId || sequence == 0)
-                throw new InvalidDataException("wire 加密 key id 或序号无效。");
-            var previous = checked((ulong)Interlocked.Read(ref _receiveSequence));
-            if (sequence <= previous)
-                throw new InvalidDataException("wire 加密帧重放或乱序。");
+            ReadOnlySpan<byte> payload;
+            if (outerEncrypted)
+            {
+                if (!RequiresEncryption || keyId != _keyId || sequence == 0)
+                    throw new InvalidDataException("wire 加密 key id 或序号无效。");
+                var previous = checked((ulong)Interlocked.Read(ref _receiveSequence));
+                if (sequence <= previous)
+                    throw new InvalidDataException("wire 加密帧重放或乱序。");
 
-            var cipherLength = input.Length - HeaderSize - AuthenticationTagSize;
-            payload = new byte[cipherLength];
-            var nonce = CreateFrameNonce(_receiveNoncePrefix!, sequence);
-            Decrypt(
-                _receiveKey!,
-                nonce,
-                input.Slice(HeaderSize, cipherLength),
-                input.Slice(HeaderSize + cipherLength, AuthenticationTagSize),
-                payload,
-                header);
-            Interlocked.Exchange(ref _receiveSequence, checked((long)sequence));
+                var cipherLength = input.Length - HeaderSize - AuthenticationTagSize;
+                decrypted = OwnedBuffer.Rent(cipherLength, budget, pool);
+                Span<byte> nonce = stackalloc byte[12];
+                WriteFrameNonce(_receiveNoncePrefix!, sequence, nonce);
+                Decrypt(_receiveKey!, nonce, input.Slice(HeaderSize, cipherLength),
+                    input.Slice(HeaderSize + cipherLength, AuthenticationTagSize), decrypted.Memory.Span.Slice(0, cipherLength), header);
+                Interlocked.Exchange(ref _receiveSequence, checked((long)sequence));
+                payload = decrypted.Memory.Span.Slice(0, cipherLength);
+            }
+            else
+            {
+                if (keyId != 0 || sequence != 0)
+                    throw new InvalidDataException("未加密 wire 帧携带了密钥或序号。");
+                payload = input.Slice(HeaderSize);
+            }
+
+            if (outerCompressed)
+            {
+                var output = OwnedBuffer.Rent(originalLength, budget, pool);
+                try
+                {
+                    using var decoder = new BrotliDecoder();
+                    var status = decoder.Decompress(payload, output.Memory.Span.Slice(0, originalLength), out var consumed, out var written);
+                    if (status != OperationStatus.Done || consumed != payload.Length || written != originalLength)
+                        throw new InvalidDataException("Brotli 解压长度与协商帧不一致。");
+                    // Finish scratch cleanup before publishing the output owner. If a custom
+                    // pool throws on return, the catch still releases the decoded output.
+                    decrypted?.Dispose();
+                    decrypted = null;
+                    return output;
+                }
+                catch { output.Dispose(); throw; }
+            }
+            if (payload.Length != originalLength)
+                throw new InvalidDataException("wire 帧原始长度与载荷不一致。");
+            if (decrypted != null)
+            {
+                var result = decrypted;
+                decrypted = null;
+                return result;
+            }
+            var copied = OwnedBuffer.Rent(originalLength, budget, pool);
+            payload.CopyTo(copied.Memory.Span);
+            return copied;
         }
-        else
+        finally
         {
-            if (keyId != 0 || sequence != 0)
-                throw new InvalidDataException("未加密 wire 帧携带了密钥或序号。");
-            payload = input.Slice(HeaderSize).ToArray();
+            decrypted?.Dispose();
         }
-
-        if (outerCompressed)
-            return Decompress(payload, originalLength, _maxPacketSize);
-        if (payload.Length != originalLength)
-            throw new InvalidDataException("wire 帧原始长度与载荷不一致。");
-        return payload;
     }
 
-    private static byte[] Compress(ReadOnlySpan<byte> input)
+    private static void WriteFrameNonce(byte[] prefix, ulong sequence, Span<byte> nonce)
     {
-        using var output = new MemoryStream();
-        using (var stream = new BrotliStream(output, CompressionLevel.Fastest, leaveOpen: true))
-            stream.Write(input.ToArray(), 0, input.Length);
-        return output.ToArray();
-    }
-
-    private static byte[] Decompress(byte[] input, int expectedLength, int maxPacketSize)
-    {
-        using var source = new MemoryStream(input, writable: false);
-        using var stream = new BrotliStream(source, CompressionMode.Decompress);
-        var output = new byte[expectedLength];
-        var offset = 0;
-        while (offset < output.Length)
-        {
-            var read = stream.Read(output, offset, output.Length - offset);
-            if (read == 0)
-                break;
-            offset += read;
-        }
-        if (offset != expectedLength || stream.ReadByte() != -1 || output.Length > maxPacketSize)
-            throw new InvalidDataException("Brotli 解压长度与协商帧不一致。");
-        return output;
-    }
-
-    private static byte[] CreateFrameNonce(byte[] prefix, ulong sequence)
-    {
-        var nonce = new byte[12];
-        prefix.CopyTo(nonce, 0);
-        BinaryPrimitives.WriteUInt64BigEndian(nonce.AsSpan(4), sequence);
-        return nonce;
+        prefix.AsSpan().CopyTo(nonce);
+        BinaryPrimitives.WriteUInt64BigEndian(nonce.Slice(4), sequence);
     }
 
     private static byte[] Derive(
@@ -538,8 +605,8 @@ internal sealed class TransportWireSession : IDisposable
 
     private static void Encrypt(
         byte[] key,
-        byte[] nonce,
-        byte[] plaintext,
+        ReadOnlySpan<byte> nonce,
+        ReadOnlySpan<byte> plaintext,
         Span<byte> ciphertext,
         Span<byte> tag,
         ReadOnlySpan<byte> associatedData)
@@ -556,7 +623,7 @@ internal sealed class TransportWireSession : IDisposable
 
     private static void Decrypt(
         byte[] key,
-        byte[] nonce,
+        ReadOnlySpan<byte> nonce,
         ReadOnlySpan<byte> ciphertext,
         ReadOnlySpan<byte> tag,
         Span<byte> plaintext,
@@ -587,14 +654,25 @@ internal sealed class TransportWireSession : IDisposable
     }
 }
 
-internal readonly struct TransportWirePayload
+internal readonly struct TransportWirePayload : IDisposable
 {
+    private readonly OwnedBuffer? _owner;
     public byte[] Data { get; }
     public byte Flags { get; }
 
     public TransportWirePayload(byte[] data, byte flags)
     {
+        _owner = null;
         Data = data;
         Flags = flags;
     }
+
+    public TransportWirePayload(OwnedBuffer owner, byte flags)
+    {
+        _owner = owner;
+        Data = owner.Array;
+        Flags = flags;
+    }
+
+    public void Dispose() => _owner?.Dispose();
 }

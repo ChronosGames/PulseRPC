@@ -45,6 +45,7 @@ public sealed class ClusterPulseRouter : IPulseRouter, IDisposable
     private readonly DeliveryRetryOptions _retryOptions;
     private readonly IActorLeaseHeartbeat? _leaseHeartbeat;
     private readonly IClusterDiagnostics _diagnostics;
+    private readonly TimeSpan _callTimeout;
 
     // P7 故障接管：当注入 IClusterMembership 时，属主解析基于「存活成员」动态重建的环，
     // 且跨节点调用失败会上报健康、把故障节点移出存活集并重新映射属主。未注入时 _currentRing 恒为构造时
@@ -81,6 +82,9 @@ public sealed class ClusterPulseRouter : IPulseRouter, IDisposable
 
         ArgumentNullException.ThrowIfNull(topologyOptions);
         _localNodeId = topologyOptions.Value?.LocalNodeId ?? string.Empty;
+        _callTimeout = topologyOptions.Value?.CallTimeout ?? TimeSpan.FromSeconds(30);
+        if (_callTimeout <= TimeSpan.Zero || _callTimeout.TotalMilliseconds > uint.MaxValue - 1)
+            throw new ArgumentOutOfRangeException(nameof(topologyOptions), "Cluster call timeout must be positive and bounded.");
         if (string.IsNullOrEmpty(_localNodeId))
         {
             throw new InvalidOperationException(
@@ -158,7 +162,27 @@ public sealed class ClusterPulseRouter : IPulseRouter, IDisposable
         CancellationToken cancellationToken = default,
         Guid messageId = default)
         // 异步方法不能使用 in/ref/out 参数：先按值捕获地址（只读结构体，值语义安全），再委派给异步实现。
-        => SendCoreAsync(address, protocolId, body, delivery, cancellationToken, messageId);
+        => SendWithDeadlineAsync(address, protocolId, body, delivery, cancellationToken, messageId);
+
+    private async ValueTask SendWithDeadlineAsync(PulseAddress address, ushort protocolId,
+        ReadOnlyMemory<byte> body, DeliveryMode delivery, CancellationToken cancellationToken, Guid messageId)
+    {
+        using var deadline = new CancellationTokenSource(_callTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+        try
+        {
+            await SendCoreAsync(address, protocolId, body, delivery, linked.Token, messageId)
+                .AsTask().WaitAsync(linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (ex.CancellationToken == linked.Token)
+        {
+            if (cancellationToken.IsCancellationRequested)
+                throw new OperationCanceledException(ex.Message, ex, cancellationToken);
+            if (deadline.IsCancellationRequested)
+                throw new TimeoutException($"Cluster call exceeded its total timeout of {_callTimeout}.", ex);
+            throw;
+        }
+    }
 
     private async ValueTask SendCoreAsync(
         PulseAddress address,
@@ -179,7 +203,7 @@ public sealed class ClusterPulseRouter : IPulseRouter, IDisposable
             // 在进入重试/接管循环之前一次性敲定 messageId（未显式指定时生成一个新的），确保本次调用的
             // 所有重试/接管尝试都携带同一个值，使远端节点的 Actor 侧去重（ExactlyOnce）能正确识别"是同一条消息的重投"
             // 而不是每次尝试都被误判为一条新消息。
-            var effectiveMessageId = messageId == Guid.Empty ? Guid.NewGuid() : messageId;
+            messageId = messageId == Guid.Empty ? Guid.NewGuid() : messageId;
 
             HashSet<string>? triedOwners = null;
             while (true)
@@ -199,13 +223,18 @@ public sealed class ClusterPulseRouter : IPulseRouter, IDisposable
                         ct => _nodeLink.SendActorAsync(
                             ownerNodeId, address.Hub, address.Key, protocolId, body,
                             sourceNodeId: sourceNodeId, replyTo: replyTo, cancellationToken: ct,
-                            messageId: effectiveMessageId, leaseId: placement.LeaseId),
+                            messageId: messageId, leaseId: placement.LeaseId),
                         _logger, $"跨节点 Actor Send '{address.Hub}:{address.Key}' -> '{ownerNodeId}'", cancellationToken).ConfigureAwait(false);
                     _membership?.ReportNodeSuccess(ownerNodeId);
                     return;
                 }
                 catch (Exception ex) when (IsNodeTransportFailure(ex))
                 {
+                    if (delivery == DeliveryMode.AtMostOnce)
+                    {
+                        _membership?.ReportNodeFailure(ownerNodeId);
+                        throw;
+                    }
                     if (!TryFailover(ex, ownerNodeId, explicitNode, address, ref triedOwners))
                     {
                         throw;
@@ -261,7 +290,27 @@ public sealed class ClusterPulseRouter : IPulseRouter, IDisposable
         ReadOnlyMemory<byte> body,
         CancellationToken cancellationToken = default)
         // 异步方法不能使用 in/ref/out 参数：先按值捕获地址（只读结构体，值语义安全），再委派给异步实现。
-        => AskCoreAsync(address, protocolId, body, cancellationToken);
+        => AskWithDeadlineAsync(address, protocolId, body, cancellationToken);
+
+    private async ValueTask<ReadOnlyMemory<byte>> AskWithDeadlineAsync(PulseAddress address, ushort protocolId,
+        ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
+    {
+        using var deadline = new CancellationTokenSource(_callTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+        try
+        {
+            return await AskCoreAsync(address, protocolId, body, linked.Token)
+                .AsTask().WaitAsync(linked.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex) when (ex.CancellationToken == linked.Token)
+        {
+            if (cancellationToken.IsCancellationRequested)
+                throw new OperationCanceledException(ex.Message, ex, cancellationToken);
+            if (deadline.IsCancellationRequested)
+                throw new TimeoutException($"Cluster call exceeded its total timeout of {_callTimeout}.", ex);
+            throw;
+        }
+    }
 
     private async ValueTask<ReadOnlyMemory<byte>> AskCoreAsync(
         PulseAddress address,
@@ -272,22 +321,18 @@ public sealed class ClusterPulseRouter : IPulseRouter, IDisposable
         ActorPlacement? localActorPlacement = null;
         if (address.Kind == AddressKind.Actor)
         {
-            var explicitNode = !string.IsNullOrEmpty(address.NodeId);
             var relay = GatewayRelayContext.Current;
             var sourceNodeId = relay?.GatewayNodeId ?? string.Empty;
             var replyTo = relay?.ClientConnectionId ?? string.Empty;
 
-            HashSet<string>? triedOwners = null;
-            while (true)
+            var placement = await ResolveActorPlacementAsync(address, cancellationToken).ConfigureAwait(false);
+            var ownerNodeId = placement.NodeId;
+            if (string.Equals(ownerNodeId, _localNodeId, StringComparison.Ordinal))
             {
-                var placement = await ResolveActorPlacementAsync(address, cancellationToken).ConfigureAwait(false);
-                var ownerNodeId = placement.NodeId;
-                if (string.Equals(ownerNodeId, _localNodeId, StringComparison.Ordinal))
-                {
-                    localActorPlacement = placement;
-                    break; // 属主为本节点：转本地投递。
-                }
-
+                localActorPlacement = placement;
+            }
+            else
+            {
                 try
                 {
                     var response = await _nodeLink.AskActorAsync(
@@ -299,12 +344,9 @@ public sealed class ClusterPulseRouter : IPulseRouter, IDisposable
                 }
                 catch (Exception ex) when (IsNodeTransportFailure(ex))
                 {
-                    if (!TryFailover(ex, ownerNodeId, explicitNode, address, ref triedOwners))
-                    {
-                        throw;
-                    }
-
-                    await WaitForLeaseHandoffAsync(address, placement, cancellationToken).ConfigureAwait(false);
+                    // A missing response cannot establish whether the remote business method ran.
+                    _membership?.ReportNodeFailure(ownerNodeId);
+                    throw;
                 }
             }
         }
@@ -439,6 +481,9 @@ public sealed class ClusterPulseRouter : IPulseRouter, IDisposable
         var placement = await _actorDirectory
             .ActivateAsync(address.Hub, address.Key, candidate, cancellationToken)
             .ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (placement.IsMigrating)
+            throw new PulseRPC.Server.Processing.RpcAdmissionException($"Actor '{address.Hub}:{address.Key}' is being migrated.");
         if (!string.Equals(placement.NodeId, candidate, StringComparison.Ordinal))
         {
             _logger.LogWarning(

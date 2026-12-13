@@ -79,23 +79,141 @@ public class ClusterPulseRouterFailoverTests
         throw new InvalidOperationException("未能构造出满足故障接管路径的 Key，测试环境哈希分布异常。");
     }
 
-    private static ClusterPulseRouter CreateRouter(StaticClusterMembership membership, INodeLink nodeLink)
+    private static ClusterPulseRouter CreateRouter(StaticClusterMembership membership, INodeLink nodeLink,
+        IActorDirectory? directory = null, ClusterTopologyOptions? options = null)
     {
         var ring = new NodeConsistentHashRing(new[] { Local, A, B });
-        var actorDirectory = new LeaseActorDirectory(
+        var actorDirectory = directory ?? new LeaseActorDirectory(
             Options.Create(new LeaseActorDirectoryOptions
             {
                 LeaseDuration = TimeSpan.FromMilliseconds(40),
             }));
         var backplane = Substitute.For<IPulseBackplane>();
         backplane.Subscribe(Arg.Any<BackplaneMessageHandler>()).Returns(Substitute.For<IDisposable>());
-        var topology = Options.Create(new ClusterTopologyOptions { LocalNodeId = Local });
+        var topology = Options.Create(options ?? new ClusterTopologyOptions { LocalNodeId = Local });
 
         return new ClusterPulseRouter(
             CreateLocal(), ring, actorDirectory, nodeLink, backplane, topology,
             NullLogger<ClusterPulseRouter>.Instance,
             new DeliveryRetryOptions { MaxAttempts = 1 },
             membership);
+    }
+
+    [Fact]
+    public async Task SendAsync_AtLeastOnce_WhenFailedOwnerKeepsRenewing_UsesTotalDeadline()
+    {
+        using var membership = CreateMembership(failureThreshold: 1);
+        var key = FindKeyForFailover(A, B);
+        var directory = Substitute.For<IActorDirectory>();
+        directory.ActivateAsync("RoomHub", key, Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ => ValueTask.FromResult(new ActorPlacement(A, "lease-a", DateTime.UtcNow.AddSeconds(1).Ticks)));
+        directory.ResolveAsync("RoomHub", key, Arg.Any<CancellationToken>())
+            .Returns(_ => ValueTask.FromResult<ActorPlacement?>(new ActorPlacement(A, "lease-a", DateTime.UtcNow.AddSeconds(1).Ticks)));
+        var nodeLink = Substitute.For<INodeLink>();
+        nodeLink.SendActorAsync(A, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ushort>(),
+                Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>(),
+                Arg.Any<Guid>(), Arg.Any<string>())
+            .Returns(ValueTask.FromException(new System.IO.IOException("node link unavailable; Redis still reachable")));
+        using var router = CreateRouter(membership, nodeLink, directory,
+            new ClusterTopologyOptions { LocalNodeId = Local, CallTimeout = TimeSpan.FromMilliseconds(100) });
+        using var cleanup = new CancellationTokenSource();
+        var call = router.SendAsync(PulseAddress.Actor("RoomHub", key), 0x1234, ReadOnlyMemory<byte>.Empty,
+            DeliveryMode.AtLeastOnce, cleanup.Token).AsTask();
+        try
+        {
+            var finished = await Task.WhenAny(call, Task.Delay(TimeSpan.FromSeconds(2)));
+            finished.Should().BeSameAs(call, "the total deadline must bound lease handoff even while the owner renews");
+            await ((Func<Task>)(() => call)).Should().ThrowAsync<TimeoutException>();
+        }
+        finally
+        {
+            cleanup.Cancel();
+            try { await call; } catch (Exception) { }
+        }
+    }
+
+    [Fact]
+    public async Task AskAsync_WhenDirectoryIgnoresCancellation_UsesTotalDeadlineWithoutLaterSending()
+    {
+        using var membership = CreateMembership(failureThreshold: 1);
+        var key = FindKeyForFailover(A, B);
+        var placement = new TaskCompletionSource<ActorPlacement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var directory = Substitute.For<IActorDirectory>();
+        directory.ActivateAsync("RoomHub", key, Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(_ => new ValueTask<ActorPlacement>(placement.Task));
+        var nodeLink = Substitute.For<INodeLink>();
+        using var router = CreateRouter(membership, nodeLink, directory,
+            new ClusterTopologyOptions { LocalNodeId = Local, CallTimeout = TimeSpan.FromMilliseconds(50) });
+        using var cleanup = new CancellationTokenSource();
+        var call = router.AskAsync(PulseAddress.Actor("RoomHub", key), 0x1234, ReadOnlyMemory<byte>.Empty, cleanup.Token).AsTask();
+        try
+        {
+            var finished = await Task.WhenAny(call, Task.Delay(TimeSpan.FromSeconds(2)));
+            finished.Should().BeSameAs(call);
+            await ((Func<Task>)(() => call)).Should().ThrowAsync<TimeoutException>();
+        }
+        finally
+        {
+            cleanup.Cancel();
+            placement.TrySetResult(new ActorPlacement(A, "lease-a", DateTime.UtcNow.AddMinutes(1).Ticks));
+            try { await call; } catch (Exception) { }
+        }
+        await Task.Delay(25);
+        nodeLink.ReceivedCalls().Should().BeEmpty("expired calls must not send after a late directory response");
+    }
+
+    [Fact]
+    public async Task SendAsync_AtMostOnce_WhenExecutionSucceededButAckIsLost_DoesNotReplay()
+    {
+        using var membership = CreateMembership(failureThreshold: 1);
+        var nodeLink = Substitute.For<INodeLink>();
+        var executions = 0;
+        nodeLink.SendActorAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ushort>(),
+                Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>(),
+                Arg.Any<Guid>(), Arg.Any<string>())
+            .Returns(call =>
+            {
+                executions++;
+                return call.ArgAt<string>(0) == A
+                    ? ValueTask.FromException(new System.IO.IOException("ACK lost after execution"))
+                    : ValueTask.CompletedTask;
+            });
+        using var router = CreateRouter(membership, nodeLink);
+        var key = FindKeyForFailover(A, B);
+
+        var action = async () => await router.SendAsync(PulseAddress.Actor("RoomHub", key), 0x1234,
+            ReadOnlyMemory<byte>.Empty, DeliveryMode.AtMostOnce);
+
+        await action.Should().ThrowAsync<System.IO.IOException>();
+        executions.Should().Be(1);
+        membership.LiveNodeIds.Should().NotContain(A);
+    }
+
+    [Fact]
+    public async Task AskAsync_WhenExecutionSucceededButResponseIsLost_DoesNotReplay()
+    {
+        using var membership = CreateMembership(failureThreshold: 1);
+        var nodeLink = Substitute.For<INodeLink>();
+        var executions = 0;
+        nodeLink.AskActorAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<ushort>(),
+                Arg.Any<ReadOnlyMemory<byte>>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>(),
+                Arg.Any<string>())
+            .Returns(call =>
+            {
+                executions++;
+                return call.ArgAt<string>(0) == A
+                    ? ValueTask.FromException<ReadOnlyMemory<byte>>(new TimeoutException("response lost after execution"))
+                    : ValueTask.FromResult<ReadOnlyMemory<byte>>(ReadOnlyMemory<byte>.Empty);
+            });
+        using var router = CreateRouter(membership, nodeLink);
+        var key = FindKeyForFailover(A, B);
+
+        var action = async () => await router.AskAsync(PulseAddress.Actor("RoomHub", key), 0x1234,
+            ReadOnlyMemory<byte>.Empty);
+
+        await action.Should().ThrowAsync<TimeoutException>();
+        executions.Should().Be(1);
+        membership.LiveNodeIds.Should().NotContain(A);
     }
 
     [Fact]

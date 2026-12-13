@@ -53,7 +53,14 @@ public sealed record class PulseContextData : IPulseContext
     public ActivityContext TraceContext { get; init; }
 
     /// <inheritdoc/>
-    public ClaimsPrincipal? User { get; init; }
+    public ClaimsPrincipal? User { get => _user ?? Identity?.User; init => _user = value; }
+    private ClaimsPrincipal? _user;
+
+    /// <summary>
+    /// 跨请求共享的身份来源：按连接模板或按一次节点转发创建一次，`with` 复制出的请求上下文共享它，
+    /// 未显式设置的身份属性在首次访问时才物化。
+    /// </summary>
+    internal IDeferredIdentity? Identity { get; init; }
 
     /// <inheritdoc/>
     public bool IsCancelled => CancellationToken.IsCancellationRequested;
@@ -72,19 +79,23 @@ public sealed record class PulseContextData : IPulseContext
     public string? UserId { get; init; }
 
     /// <inheritdoc/>
-    public string SessionId { get; init; } = Guid.NewGuid().ToString("N");
+    public string SessionId { get => _sessionId ??= Guid.NewGuid().ToString("N"); init => _sessionId = value; }
+    private string? _sessionId;
 
     /// <inheritdoc/>
     public string? Token { get; init; }
 
     /// <inheritdoc/>
-    public IReadOnlySet<string> Permissions { get; init; } = EmptySet;
+    public IReadOnlySet<string> Permissions { get => _permissions ?? Identity?.Permissions ?? EmptySet; init => _permissions = value; }
+    private IReadOnlySet<string>? _permissions;
 
     /// <inheritdoc/>
-    public IReadOnlySet<string> Roles { get; init; } = EmptySet;
+    public IReadOnlySet<string> Roles { get => _roles ?? Identity?.Roles ?? EmptySet; init => _roles = value; }
+    private IReadOnlySet<string>? _roles;
 
     /// <inheritdoc/>
-    public IReadOnlyDictionary<string, string> Claims { get; init; } = EmptyMetadata;
+    public IReadOnlyDictionary<string, string> Claims { get => _claims ?? Identity?.Claims ?? EmptyMetadata; init => _claims = value; }
+    private IReadOnlyDictionary<string, string>? _claims;
 
     /// <inheritdoc/>
     public string? IpAddress { get; init; }
@@ -96,7 +107,8 @@ public sealed record class PulseContextData : IPulseContext
     public DateTime? ExpiresAt { get; init; }
 
     /// <inheritdoc/>
-    public IAuthenticationContext? AuthenticationContext { get; init; }
+    public IAuthenticationContext? AuthenticationContext { get => _authenticationContext ?? Identity?.AuthenticationContext; init => _authenticationContext = value; }
+    private IAuthenticationContext? _authenticationContext;
 
     /// <inheritdoc/>
     public bool IsExpired => ExpiresAt.HasValue && DateTime.UtcNow > ExpiresAt.Value;
@@ -117,8 +129,10 @@ public sealed record class PulseContextData : IPulseContext
 
     /// <summary>
     /// Custom properties dictionary for storing additional context data.
+    /// 按需创建；从模板 `with` 复制出的请求上下文在首次写入前不会共享同一个字典。
     /// </summary>
-    public IDictionary<string, object?> Properties { get; } = new Dictionary<string, object?>();
+    public IDictionary<string, object?> Properties => _properties ??= new Dictionary<string, object?>();
+    private Dictionary<string, object?>? _properties;
 
     // ═══════════════════════════════════════════════════════════════════════════
     // Constructor

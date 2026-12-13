@@ -434,20 +434,20 @@ public class ProtocolIdConsistencyTests
         var commandGeneratedText = RunClientGenerator(CreateCompilation(commandSource));
 
         clientGeneratedText.Should().Contain(
-            "_connection as PulseRPC.Client.IHubAddressedClientChannel",
-            "生成 Stub 必须要求通道显式支持 canonical Hub 寻址");
+            "PulseRPC.Client.ClientRpc.InvokeAsync<",
+            "生成 Stub 必须把强类型调用交给运行时 helper");
         clientGeneratedText.Should().Contain(
-            "InvokeHubRawAsync(\"SampleHub\"",
+            "_connection, \"SampleHub\", protocolId:",
             "请求/响应调用应使用与 Gateway Actor 寻址一致的 canonical Hub 名");
         commandGeneratedText.Should().Contain(
-            "SendHubCommandAsync(\"CommandHub\"",
+            "_connection, \"CommandHub\", protocolId:",
             "单向调用也必须携带同一个 canonical Hub 名");
         clientGeneratedText.Should().NotContain(
             "_connection.InvokeRawAsync(",
             "严格 Hub 路由不能静默回退为空 Hub 调用");
         clientGeneratedText.Should().Contain(
-            "IHubAddressedClientChannel",
-            "旧通道应获得明确的迁移异常，而不是编译成功后由服务端拒绝空 Hub");
+            "PulseRPC.Client.ClientRpc.InvokeAsync<",
+            "运行时 helper 应保留旧通道的显式 Hub 寻址兼容检查");
     }
 
 

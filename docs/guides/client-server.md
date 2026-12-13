@@ -11,7 +11,7 @@
 - 单节点默认注册 `IPulseRouter` + `InProcessBackplane`；调用 `AddPulseClustering()` 后升级为集群路由。
 - 集群成员可以使用静态 `Members`，也可以在 `AddPulseClustering()` 后接入 Consul、etcd 或 Kubernetes 动态发现。
 - 节点互信默认使用共享密钥，也可以用 `UseCertificateNodeAuthentication()` 切换为证书鉴权。
-- L3 Actor 状态迁移已提供 `IActorStateSnapshot` 与 `ActorMigrationCoordinator`；业务需要实现快照并注册 `IActorStateTransport` 后主动触发迁移。
+- L3 Actor 状态迁移使用 `IActorStateSnapshot`、`ActorMigrationCoordinator`、支持迁移 CAS 的共享租约存储和 `IActorMigrationTransport`；恢复实例通过正常服务管理器发布。
 
 ## 目录
 
@@ -668,15 +668,15 @@ public sealed class RoomService : PulseServiceBase, IActorStateSnapshot
 }
 ```
 
-迁移协调器使用方式：
+迁移协调器接线示意（`MyActorMigrationTransport` 由应用实现 `PulseRPC.Abstractions.Clustering.IActorMigrationTransport`，节点两端都需注册服务工厂）：
 
 ```csharp
 services.AddSingleton<ActorMigrationCoordinator>();
-services.AddSingleton<IActorStateTransport, MyActorStateTransport>();
+services.AddSingleton<IActorStateTransport, MyActorMigrationTransport>();
 
-var actor = await roomAccessor.GetAsync("room-42");
+var actor = await serviceManager.GetOrCreateServiceAsync("Room", "room-42");
 await migrationCoordinator.MigrateOutAsync(
-    hub: nameof(IRoomHub),
+    hub: "Room",
     key: "room-42",
     targetNodeId: "game-b",
     localActor: actor,
@@ -685,9 +685,12 @@ await migrationCoordinator.MigrateOutAsync(
 
 边界说明：
 
-- `MigrateOutAsync` 会先 `StopAsync` 静默 Actor，等待队列在途消息排空，再捕获快照。
+- `MigrateOutAsync` 先预留源地址及共享租约，再 `StopAsync` 排空并捕获快照；目标准备成功、源实例彻底释放后才原子转移租约。
 - 只有实现 `IActorStateSnapshot` 的 Actor 会迁移状态；未实现时迁入后等价于 L2 空状态重新激活。
-- `IActorStateTransport` 是快照搬运抽象，当前需要业务或基础设施层注册具体实现。
+- 传输的 Prepare / Complete / Abort 分别调用目标协调器的 `PrepareMigrationInAsync` / `CompleteMigrationInAsync` / `AbortMigrationInAsync`，必须经过已认证的内部节点 RPC。只实现旧 `SendSnapshotAsync` 不足以安全迁移，会在源实例停止前明确拒绝。
+- 共享目录及存储须实现 `IActorLeaseMigration`；内置内存存储适合单进程测试，多进程使用 Redis 或提供等价的原子实现。协调器必须注入 `PulseServiceManager`，恢复后的同一实例供正常路由使用。
+- 迁移预留期间普通路由明确拒绝；不会静默重投扣费、发奖等调用。确认丢失时只允许对同一迁移幂等确认，确认目标停止后才回滚源实例。无法确认时保留预留并报错，可用同一协调器和源引用重试；进程崩溃后的状态恢复需结合业务持久化人工处置，不能删除预留后直接激活空实例。
+- 每个协调器最多保留 16 个迁出和 16 个迁入任务，每份快照最多 4 MiB。旧 `MigrateInAsync` 保留签名但拒绝绕过管理器的直接导入。
 - 迁移应由运维、再均衡或业务管理流程主动触发，不是 `AddPulseClustering()` 后自动对所有 Actor 迁移。
 - Gateway/虚拟连接相关类型已存在，使用时应结合当前样例和集成测试验证实际链路。
 
@@ -828,9 +831,9 @@ public static class HubClientGeneration
 检查：
 
 - Actor 是否实现 `IActorStateSnapshot`。
-- 是否注册了 `IActorStateTransport` 和 `ActorMigrationCoordinator`。
+- 是否注册了支持 Prepare / Complete / Abort 的 `IActorMigrationTransport` 实现、共享迁移租约存储及带服务管理器的 `ActorMigrationCoordinator`。
 - `MigrateOutAsync` 是否实际执行成功并把快照发送到目标节点。
-- `MigrateInAsync` 是否在目标节点激活前调用了 `RestoreStateAsync`。
+- 目标 `CompleteMigrationInAsync` 是否确认成功，且正常路由取得的实例就是已恢复的实例。
 
 ---
 

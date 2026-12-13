@@ -157,6 +157,21 @@ public static class AotPreservationGenerator
             sb.AppendLine($"        private static {hubType} PreserveHub{i}(global::PulseRPC.Client.IClientChannel channel)");
             sb.AppendLine("        {");
             sb.AppendLine($"            _ = typeof({stubType});");
+            foreach (var method in GetAllInterfaceMethods(orderedHubTypes[i]))
+            {
+                if (method.ReturnType is not INamedTypeSymbol returnType ||
+                    returnType.ConstructedFrom.Name is not ("Task" or "ValueTask"))
+                    continue;
+                var parameters = method.Parameters.Where(parameter => !IsCancellationToken(parameter.Type)).ToArray();
+                var requestType = parameters.Length == 0 ? "global::PulseRPC.EmptyResponse"
+                    : parameters.Length == 1 ? parameters[0].Type.ToDisplayString(TypeDisplayFormat)
+                    : "(" + string.Join(", ", parameters.Select(parameter => parameter.Type.ToDisplayString(TypeDisplayFormat))) + ")";
+                var helper = returnType.IsGenericType
+                    ? $"InvokeAsync<{requestType}, {returnType.TypeArguments[0].ToDisplayString(TypeDisplayFormat)}>"
+                    : $"SendAsync<{requestType}>";
+                var hubName = orderedHubTypes[i].Name.TrimStart('I');
+                sb.AppendLine($"            _ = global::PulseRPC.Client.ClientRpc.{helper}(channel, \"{hubName}\", default, default({requestType})!, default);");
+            }
             sb.AppendLine($"            return global::PulseRPC.Client.ClientChannelGenericExtensions.GetHub<{hubType}>(channel);");
             sb.AppendLine("        }");
             sb.AppendLine();

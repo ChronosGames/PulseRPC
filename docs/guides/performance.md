@@ -19,12 +19,28 @@ dotnet run -c Release --project PulseRPC.Benchmark -- client latency --port 1234
 dotnet run -c Release --project PulseRPC.Benchmark -- client throughput --port 12345
 ```
 
+## 持续并发与故障恢复验证
+
+使用 BenchmarkApp 的 `rpc-soak client` 和 `rpc-soak cluster` 分别运行客户端及集群负载。它们区分正常连接与故障目标，采集每 10 秒的吞吐、成功/失败尾延迟、内存、GC 和队列趋势，并在排空后检查存活内存。命令、参数和故障范围见 [BenchmarkApp 使用说明](../../perf/BenchmarkApp/README.md#5-rpc-持续并发与故障恢复)。
+
+两轮应在同一台空闲机器上顺序运行。先用 10 分钟发现可重复故障，再延长已稳定的相同 workload；不要用单次 Working Set 增长或故障目标的预期超时直接判定泄漏或整体性能回退。该工具采用固定并发的闭环请求，不代表生产到达率压力；三节点场景也不等同于多机进程崩溃和共享存储故障验证。
+
 ## 实现建议
 
 - 保持消息 DTO 简单，避免无意义的大对象图。
 - 避免在热路径新增反射、LINQ 大量分配或同步阻塞。
 - 网络缓冲优先使用现有池化组件。
 - 对大包、压缩、批处理等能力先确认协议和验证成本。
+
+## Workstation GC 与 gen0 预算
+
+游戏节点默认 Workstation GC。同机 32 并发集群探针上，每次 gen0 晋升约 400 KiB，超过 Workstation 的 256 KiB gen1 下限，因此默认会 gen0/gen1 交替，暂停约占墙钟 14–17%。这不是泄漏，把 GC 设置写进代码也解决不了。
+
+按部署规格用环境变量选择，先在目标机器上用同一 workload 复测工作集和尾延迟：
+
+- 客户端或单进程游戏节点（Workstation）：`DOTNET_GCgen0size=0x2000000`（32 MiB）。同机探针暂停占比约 6%，GC 次数约降到默认的三分之一，gen1 交替基本消失。
+- `DOTNET_GCgen0size=0x4000000`（64 MiB）可把暂停再压到约 3%，但本轮出现更多 gen1、工作集更大；不要默认拉到 64 MiB。
+- 专用服务器进程：`DOTNET_gcServer=1` 与 `DOTNET_GCHeapCount=4`。暂停约 3%；是否关闭 DATAS（`DOTNET_GCDynamicAdaptationMode=0`）以工作集和 p99 为准。
 
 ## 服务端 worker shard
 

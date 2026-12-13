@@ -1,15 +1,21 @@
 ﻿using System.Collections.Concurrent;
+using System.Buffers;
 using PulseRPC.Authentication;
 using PulseRPC.Channels;
 using PulseRPC.Shared;
+using PulseRPC.Shared.Buffers;
 using Microsoft.Extensions.Logging;
 using System.Net;
 using PulseRPC.Messaging;
+using PulseRPC.Server.Clustering;
+using PulseRPC.Server.Contexts;
 using PulseRPC.Server.Security;
 using MessageProcessedEventArgs = PulseRPC.Server.Processing.Engine.MessageProcessedEventArgs;
 using ConnectionState = PulseRPC.Shared.ConnectionState;
 
 namespace PulseRPC.Server.Transport;
+
+internal delegate void OwnedMessageReceiver(IServerChannel channel, ref MessagePacketHolder? holder);
 
 /// <summary>
 /// 消息解析完成事件参数
@@ -184,6 +190,16 @@ public sealed class ServerTransportChannel : TransportChannelBase, IServerChanne
         return _transport.SendAsync(data, cancellationToken);
     }
 
+    internal bool CanSendSerialized => _transport.GetType() == typeof(TcpServerTransport);
+
+    internal Task<bool> SendSerializedAsync(Action<BoundedBufferWriter> serializer, int maxPacketSize,
+        CancellationToken cancellationToken, TimeSpan? timeout = null)
+    {
+        if (_disposed) return Task.FromResult(false);
+        LastActiveTime = DateTime.UtcNow;
+        return ((TcpServerTransport)_transport).SendSerializedAsync(serializer, maxPacketSize, cancellationToken, timeout);
+    }
+
     // === IServerChannel 显式实现（处理非空要求）===
 
     EndPoint IServerChannel.RemoteEndPoint => RemoteEndPoint!;
@@ -214,7 +230,15 @@ public sealed class ServerTransportChannel : TransportChannelBase, IServerChanne
         try
         {
             _transport.StateChanged += OnTransportStateChanged;
-            _transport.DataReceived += OnTransportDataReceived;
+            if (_transport.GetType() == typeof(TcpServerTransport))
+            {
+                var tcp = (TcpServerTransport)_transport;
+                if (tcp.OwnedDataReceived is not null)
+                    throw new InvalidOperationException("TCP transport already has a receive owner.");
+                tcp.OwnedDataReceived = OnOwnedTransportDataReceived;
+            }
+            else
+                _transport.DataReceived += OnTransportDataReceived;
         }
         catch
         {
@@ -228,7 +252,7 @@ public sealed class ServerTransportChannel : TransportChannelBase, IServerChanne
 
             try
             {
-                _transport.DataReceived -= OnTransportDataReceived;
+                UnsubscribeDataReceived();
             }
             catch
             {
@@ -368,6 +392,31 @@ public sealed class ServerTransportChannel : TransportChannelBase, IServerChanne
         }
     }
 
+    private sealed record RequestContextTemplate(IAuthenticationContext? Authentication, int Version, PulseContextData Context);
+    private RequestContextTemplate? _requestContextTemplate;
+
+    /// <summary>
+    /// 当前连接的请求上下文模板：身份集合与主体按认证状态构建一次，每个请求只做一次记录复制。
+    /// 认证对象被替换或就地修改（版本号变化）时重建；无法观察版本的自定义认证实现不缓存。
+    /// </summary>
+    internal PulseContextData GetRequestContextTemplate()
+    {
+        var authentication = AuthenticationContext;
+        var versioned = authentication as Security.AuthenticationContext;
+        var cacheable = authentication is null || versioned is not null;
+        var version = versioned?.Version ?? 0;
+        var cached = Volatile.Read(ref _requestContextTemplate);
+        if (cached is not null && cacheable && ReferenceEquals(cached.Authentication, authentication) && cached.Version == version)
+            return cached.Context;
+
+        var template = authentication is { IsAuthenticated: true }
+            ? PulseContextData.FromAuthenticationContext(authentication, _transport) with { Identity = CallerIdentity.Local() }
+            : PulseContextData.CreateAnonymousClientContext(ConnectionId, _transport, default);
+        if (cacheable)
+            Volatile.Write(ref _requestContextTemplate, new RequestContextTemplate(authentication, version, template));
+        return template;
+    }
+
     /// <inheritdoc />
     public async Task CloseAsync(CancellationToken cancellationToken = default)
     {
@@ -383,6 +432,9 @@ public sealed class ServerTransportChannel : TransportChannelBase, IServerChanne
     /// 消息解析完成事件
     /// </summary>
     public event EventHandler<MessageParsedEventArgs>? MessageParsed;
+
+    internal event EventHandler<MessageParsedEventArgs>? RuntimeMessageParsed;
+    internal Func<OwnedMessageReceiver?>? OwnedMessageReceiverProvider { get; set; }
 
     /// <summary>
     /// 消息处理完成事件
@@ -414,6 +466,7 @@ public sealed class ServerTransportChannel : TransportChannelBase, IServerChanne
     /// </summary>
     private void OnTransportDataReceived(object? sender, TransportDataEventArgs e)
     {
+        if (_disposed) return;
         LastActiveTime = DateTime.UtcNow;
 
         if (sender is IServerTransport connection)
@@ -430,6 +483,29 @@ public sealed class ServerTransportChannel : TransportChannelBase, IServerChanne
 
         // 继续转发原始数据事件，保持向后兼容性
         DataReceived?.Invoke(this, e);
+    }
+
+    private void OnOwnedTransportDataReceived(ReadOnlyMemory<byte> data, ref IMemoryOwner<byte>? owner)
+    {
+        if (_disposed) return;
+        LastActiveTime = DateTime.UtcNow;
+        var handler = DataReceived;
+        // A synchronous internal receiver can release/reuse its buffer before observers run.
+        var snapshot = handler is null ? null : new TransportDataEventArgs(data);
+        ProcessReceivedData(data, ref owner);
+        if (snapshot is not null) handler!(this, snapshot);
+    }
+
+    private void UnsubscribeDataReceived()
+    {
+        if (_transport.GetType() == typeof(TcpServerTransport))
+        {
+            var tcp = (TcpServerTransport)_transport;
+            if (tcp.OwnedDataReceived == OnOwnedTransportDataReceived)
+                tcp.OwnedDataReceived = null;
+        }
+        else
+            _transport.DataReceived -= OnTransportDataReceived;
     }
 
     /// <summary>
@@ -582,6 +658,12 @@ public sealed class ServerTransportChannel : TransportChannelBase, IServerChanne
     /// </summary>
     private void ProcessReceivedData(ReadOnlyMemory<byte> data)
     {
+        IMemoryOwner<byte>? owner = null;
+        ProcessReceivedData(data, ref owner);
+    }
+
+    private void ProcessReceivedData(ReadOnlyMemory<byte> data, ref IMemoryOwner<byte>? owner)
+    {
         try
         {
             // 尝试解析消息包
@@ -614,30 +696,23 @@ public sealed class ServerTransportChannel : TransportChannelBase, IServerChanne
                     return;
                 }
 
-                // 创建消息包持有者：此处将载荷复制进池化缓冲（P1-8），持有者所有权在同步触发事件后
-                // 移交给消息处理管道（最终由 MessageEngine worker shard 在终结点归还）。
-                var messagePacketHolder = new MessagePacketHolder(messagePacket);
-
                 var handler = MessageParsed;
-                if (handler is null)
+                var receiver = owner is not null && handler is null
+                    ? OwnedMessageReceiverProvider?.Invoke() : null;
+                if (receiver is not null)
                 {
-                    // 无订阅者：无人接管所有权，就地归还池化缓冲，避免泄漏。
-                    messagePacketHolder.Dispose();
+                    MessagePacketHolder? holder = new(messagePacket.Header, owner!,
+                        data.Length - messagePacket.Payload.Length, messagePacket.Payload.Length, ConnectionId);
+                    owner = null;
+                    try { receiver(this, ref holder); }
+                    finally { holder?.Dispose(); }
                     return;
                 }
 
-                // 触发消息解析完成事件（仅处理业务消息）
-                var parsedEventArgs = new MessageParsedEventArgs(
-                    ConnectionId,
-                    messagePacketHolder,
-                    DateTime.UtcNow,
-                    0 // ProcessorId 暂时设为0，可以后续优化
-                );
-
-                handler.Invoke(this, parsedEventArgs);
-
-                _logger?.LogTrace("[消息解析] {ConnectionId} 消息解析事件已触发，订阅者数量: {SubscriberCount}",
-                    ConnectionId, handler.GetInvocationList()?.Length ?? 0);
+                // Public event ownership stays independent of asynchronous runtime consumption.
+                var runtimeHandler = RuntimeMessageParsed;
+                if (runtimeHandler is not null) PublishParsedCopy(runtimeHandler, messagePacket);
+                if (handler is not null) PublishParsedCopy(handler, messagePacket);
             }
             else
             {
@@ -649,6 +724,20 @@ public sealed class ServerTransportChannel : TransportChannelBase, IServerChanne
         {
             _logger?.LogError(ex, "[消息解析] {ConnectionId} 处理接收数据时发生异常: Size={Size} bytes",
                 ConnectionId, data.Length);
+        }
+    }
+
+    private void PublishParsedCopy(EventHandler<MessageParsedEventArgs> handler, MessagePacket packet)
+    {
+        var holder = new MessagePacketHolder(packet, ConnectionId);
+        try
+        {
+            handler(this, new MessageParsedEventArgs(ConnectionId, holder, DateTime.UtcNow, 0));
+        }
+        catch
+        {
+            holder.Dispose();
+            throw;
         }
     }
 
@@ -744,7 +833,7 @@ public sealed class ServerTransportChannel : TransportChannelBase, IServerChanne
             }
 
             _transport.StateChanged -= OnTransportStateChanged;
-            _transport.DataReceived -= OnTransportDataReceived;
+            UnsubscribeDataReceived();
 
             FailAllPendingReverseCalls("连接已释放，反向调用（Reverse Ask）被中止。");
             ClearAuthentication();

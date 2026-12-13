@@ -26,6 +26,9 @@ public sealed class ClusterNodeEndpoint
 /// </remarks>
 public sealed class ClusterTopologyOptions
 {
+    /// <summary>一次路由调用的总期限，包含目录查询、节点调用、退避和租约交接等待。默认 30 秒。</summary>
+    public System.TimeSpan CallTimeout { get; set; } = System.TimeSpan.FromSeconds(30);
+
     /// <summary>本节点标识（必须与 <see cref="Members"/> 中某一项的 <see cref="ClusterNodeEndpoint.NodeId"/> 一致）。</summary>
     public string LocalNodeId { get; set; } = string.Empty;
 
