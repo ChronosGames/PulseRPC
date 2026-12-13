@@ -24,7 +24,6 @@ public sealed class MessageAdmissionTests
         {
             entered.TrySetResult();
             await release.Task;
-            return ProcessingResult.SuccessResult(null);
         }, _ => { }, NullLogger.Instance, maxPendingBytes: 12, maxPendingBytesPerConnection: 8);
         try
         {
@@ -49,7 +48,6 @@ public sealed class MessageAdmissionTests
         {
             entered.TrySetResult();
             await release.Task;
-            return ProcessingResult.SuccessResult(null);
         }, _ => { }, NullLogger.Instance, maxQueuedPerConnection: 1);
         try
         {
@@ -70,7 +68,7 @@ public sealed class MessageAdmissionTests
         await using var shard = new MessageWorkerShard("deadline", 16, (_, _) =>
         {
             Interlocked.Increment(ref calls);
-            return ValueTask.FromResult(ProcessingResult.SuccessResult(null));
+            return ValueTask.CompletedTask;
         }, _ => { }, NullLogger.Instance, rejectionHandler: (_, ex) => rejected.TrySetResult(ex));
         var slot = Slot("client", 1);
         slot.Header.TimeoutMs = 1;
@@ -132,10 +130,12 @@ public sealed class MessageAdmissionTests
             Options.Create(new PulseServerOptions { MessageWorkerShardCount = 1, MaxRequestTimeoutMs = 1000 }),
             NullLogger<MessageEngine>.Instance, Substitute.For<IServerChannelManager>(), Substitute.For<IResponseProcessor>());
         await engine.StartAsync();
-        engine.RegisterConnection("deadline");
+        var channel = Substitute.For<IServerChannel>();
+        channel.ConnectionId.Returns("deadline");
+        engine.RegisterConnection(channel);
         var slot = Slot("deadline", 0);
         slot.Header.TimeoutMs = clientTimeout;
-        Assert.True(engine.TryEnqueueMessage("deadline", new MessagePacketHolder(slot.Header, [], "deadline")));
+        Assert.True(engine.TryEnqueueMessage(channel, new MessagePacketHolder(slot.Header, [], "deadline")));
         Assert.Equal(expected, await observed.Task.WaitAsync(TimeSpan.FromSeconds(5)));
     }
 

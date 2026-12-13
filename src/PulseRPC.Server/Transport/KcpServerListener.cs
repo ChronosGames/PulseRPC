@@ -177,7 +177,7 @@ public class KcpServerTransport : IServerTransport
             if (result == 0)
             {
                 uint currentTime = GetCurrentTimeMs();
-                _kcp.Update(currentTime);
+                _kcp.FlushPendingSend(currentTime);
                 _lastActivityAt = DateTime.UtcNow; // 更新活动时间
                 _logger.LogDebug("KCP连接 {ConnectionId} 数据已发送到KCP协议栈并更新", _id);
             }

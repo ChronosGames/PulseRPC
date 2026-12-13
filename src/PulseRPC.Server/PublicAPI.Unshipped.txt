@@ -78,9 +78,6 @@ PulseRPC.Server.Processing.Engine.EngineStatistics.P50LatencyMs.get -> double
 PulseRPC.Server.Processing.Engine.EngineStatistics.P50LatencyMs.set -> void
 PulseRPC.Server.Processing.Engine.EngineStatistics.P95LatencyMs.get -> double
 PulseRPC.Server.Processing.Engine.EngineStatistics.P95LatencyMs.set -> void
-PulseRPC.Server.Processing.Engine.ITieredMessageEngine.RegisterConnection(PulseRPC.Server.Transport.IServerChannel! channel) -> void
-PulseRPC.Server.Processing.Engine.ITieredMessageEngine.TryEnqueueMessage(PulseRPC.Server.Transport.IServerChannel! sourceChannel, PulseRPC.Messaging.MessagePacketHolder! message, PulseRPC.MessagePriority priority) -> bool
-PulseRPC.Server.Processing.Engine.ITieredMessageEngine.UnregisterConnection(PulseRPC.Server.Transport.IServerChannel! channel) -> void
 override PulseRPC.Server.Transport.TcpServerTransport.Dispose() -> void
 PulseRPC.Server.Services.Management.PulseServiceManager.RemoveServiceIfSameAsync(PulseRPC.Server.Services.IPulseService! expected) -> System.Threading.Tasks.ValueTask
 PulseRPC.Server.Clustering.TcpNodeTransportOptions.RecvBufferSize.get -> int
@@ -99,7 +96,6 @@ PulseRPC.Server.Clustering.InMemoryActorLeaseStore.ReserveMigrationAsync(string!
 PulseRPC.Server.Clustering.InMemoryActorLeaseStore.TransferMigrationAsync(string! hub, string! key, string! migrationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<PulseRPC.Clustering.ActorPlacement?>
 PulseRPC.Server.Clustering.InMemoryActorLeaseStore.CompleteMigrationAsync(string! hub, string! key, string! migrationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<PulseRPC.Clustering.ActorPlacement?>
 PulseRPC.Server.Clustering.InMemoryActorLeaseStore.RollbackMigrationAsync(string! hub, string! key, string! migrationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<PulseRPC.Clustering.ActorPlacement?>
-PulseRPC.Server.Clustering.ActorMigrationCoordinator.ActorMigrationCoordinator(PulseRPC.Clustering.IActorDirectory! directory, PulseRPC.Clustering.IActorStateTransport! stateTransport, Microsoft.Extensions.Options.IOptions<PulseRPC.Server.Clustering.ClusterTopologyOptions!>! topologyOptions, PulseRPC.Server.Clustering.IActorLeaseHeartbeat? leaseHeartbeat, PulseRPC.Server.Services.Management.PulseServiceManager? serviceManager, Microsoft.Extensions.Logging.ILogger<PulseRPC.Server.Clustering.ActorMigrationCoordinator!>! logger) -> void
 PulseRPC.Server.Clustering.ActorMigrationCoordinator.PrepareMigrationInAsync(string! hub, string! key, string! migrationId, byte[]! snapshot, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 PulseRPC.Server.Clustering.ActorMigrationCoordinator.CompleteMigrationInAsync(string! hub, string! key, string! migrationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<PulseRPC.Clustering.ActorPlacement>
 PulseRPC.Server.Clustering.ActorMigrationCoordinator.AbortMigrationInAsync(string! hub, string! key, string! migrationId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
@@ -118,3 +114,20 @@ PulseRPC.Server.Clustering.TcpNodeTransportOptions.MaxBufferedReceiveBytes.get -
 PulseRPC.Server.Clustering.TcpNodeTransportOptions.MaxBufferedReceiveBytes.set -> void
 PulseRPC.Server.Clustering.TcpNodeTransportOptions.ReceiveBodyTimeout.get -> System.TimeSpan
 PulseRPC.Server.Clustering.TcpNodeTransportOptions.ReceiveBodyTimeout.set -> void
+PulseRPC.Server.Processing.Engine.IMessageEngine
+PulseRPC.Server.Processing.Engine.IMessageEngine.GetStatistics() -> PulseRPC.Server.Processing.Engine.EngineStatistics!
+PulseRPC.Server.Processing.Engine.IMessageEngine.RegisterConnection(PulseRPC.Server.Transport.IServerChannel! channel) -> void
+PulseRPC.Server.Processing.Engine.IMessageEngine.StartAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
+PulseRPC.Server.Processing.Engine.IMessageEngine.StopAsync() -> System.Threading.Tasks.Task!
+PulseRPC.Server.Processing.Engine.IMessageEngine.TryEnqueueMessage(PulseRPC.Server.Transport.IServerChannel! sourceChannel, PulseRPC.Messaging.MessagePacketHolder! message) -> bool
+PulseRPC.Server.Processing.Engine.IMessageEngine.UnregisterConnection(PulseRPC.Server.Transport.IServerChannel! channel) -> void
+PulseRPC.Server.PulseServer.PulseServer(PulseRPC.Server.Processing.Engine.IMessageEngine? messageEngine = null, PulseRPC.Server.Transport.IServerChannelManager? channelManager = null, PulseRPC.Server.Transport.ITransportIntegrationManager? transportIntegrationManager = null, Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null, Microsoft.Extensions.Options.IOptions<PulseRPC.Server.Configuration.PulseServerOptions!>? options = null) -> void
+PulseRPC.Server.Clustering.ActorMigrationCoordinator.ActorMigrationCoordinator(PulseRPC.Clustering.IActorDirectory! directory, PulseRPC.Abstractions.Clustering.IActorMigrationTransport! transport, Microsoft.Extensions.Options.IOptions<PulseRPC.Server.Clustering.ClusterTopologyOptions!>! topologyOptions, PulseRPC.Server.Services.Management.PulseServiceManager! serviceManager, PulseRPC.Server.Clustering.IActorLeaseHeartbeat? leaseHeartbeat = null) -> void
+PulseRPC.Server.Processing.Engine.EngineMetrics.RecordMessageProcessingTime(System.TimeSpan time) -> void
+PulseRPC.Server.Processing.Engine.EngineStatistics.BackpressureEvents.get -> long
+PulseRPC.Server.Processing.Engine.EngineStatistics.BackpressureEvents.set -> void
+PulseRPC.Server.Processing.Engine.EngineStatistics.QueueUtilization.get -> double
+PulseRPC.Server.Processing.Engine.EngineStatistics.QueueUtilization.set -> void
+PulseRPC.Server.Processing.Engine.EngineStatistics.MessagesEnqueued.get -> long
+PulseRPC.Server.Processing.Engine.EngineStatistics.MessagesEnqueued.set -> void
+readonly PulseRPC.Server.Processing.Engine.EngineMetrics.MessagesEnqueued -> PulseRPC.Server.Processing.Engine.Counter<long>!

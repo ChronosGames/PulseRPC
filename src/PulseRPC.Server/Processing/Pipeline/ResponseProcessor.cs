@@ -25,7 +25,7 @@ namespace PulseRPC.Server.Processing.Pipeline;
 public static class ResponseSerializerRegistry
 {
     private static readonly Lock _lock = new();
-    private static readonly List<IResponseSerializerRegistry> _registries = new();
+    private static IResponseSerializerRegistry[] _registries = Array.Empty<IResponseSerializerRegistry>();
     private static readonly IResponseSerializerRegistry _compositeRegistry = new CompositeResponseSerializerRegistry();
 
     public static IResponseSerializerRegistry? Instance;
@@ -36,7 +36,7 @@ public static class ResponseSerializerRegistry
 
         using (_lock.EnterScope())
         {
-            if (_registries.Contains(instance))
+            if (Array.IndexOf(_registries, instance) >= 0)
             {
                 return;
             }
@@ -51,7 +51,10 @@ public static class ResponseSerializerRegistry
                 }
             }
 
-            _registries.Add(instance);
+            var snapshot = new IResponseSerializerRegistry[_registries.Length + 1];
+            _registries.CopyTo(snapshot, 0);
+            snapshot[^1] = instance;
+            Volatile.Write(ref _registries, snapshot);
             Instance = _compositeRegistry;
         }
     }
@@ -60,7 +63,7 @@ public static class ResponseSerializerRegistry
     {
         using (_lock.EnterScope())
         {
-            _registries.Clear();
+            Volatile.Write(ref _registries, Array.Empty<IResponseSerializerRegistry>());
             Instance = null;
         }
     }
@@ -82,12 +85,7 @@ public static class ResponseSerializerRegistry
     }
 
     private static IResponseSerializerRegistry[] GetSnapshot()
-    {
-        using (_lock.EnterScope())
-        {
-            return _registries.ToArray();
-        }
-    }
+        => Volatile.Read(ref _registries);
 
     private sealed class CompositeResponseSerializerRegistry : IResponseSerializerRegistry
     {
@@ -429,6 +427,8 @@ internal sealed class ResponseProcessor : IResponseProcessor
      // 由调用方退回发送队列交给泵（或丢弃）。
      private bool TryDirectSend(ResponseTask task)
      {
+         // 串行连接让泵发送，及时释放消息 worker 处理下一条请求；多路复用连接才在 worker 直送。
+         if (_options.MaxConcurrentMessagesPerConnection == 1) return false;
          if ((task.ExpectedChannel ?? _sessionManager.GetChannel(task.ConnectionId))
              is not ServerTransportChannel { CanSendSerialized: true } channel)
              return false;
@@ -970,24 +970,4 @@ internal sealed class ResponseProcessorSettings
     /// 网关玩家连接保持 1（等价于单活跃发送者）；节点多路复用连接调大以允许响应流水。
     /// </summary>
     public int MaxConcurrentMessagesPerConnection { get; set; } = 1;
-}
-
-/// <summary>
-/// Legacy response options retained for source and binary compatibility.
-/// </summary>
-[Obsolete("This options model is not connected to AddPulseServer. Response processing is configured internally.", false)]
-public sealed class ResponseProcessorOptions
-{
-    public int ProcessorThreadCount { get; set; } = Math.Max(1, Environment.ProcessorCount / 2);
-    public int ChannelCapacity { get; set; } = 50000;
-    public bool IncludeStackTrace { get; set; }
-    /// <summary>
-    /// 序列化器缓存大小
-    /// </summary>
-    public int SerializerCacheSize { get; set; } = 1000;
-
-    /// <summary>
-    /// 响应超时时间
-    /// </summary>
-    public TimeSpan ResponseTimeout { get; set; } = TimeSpan.FromSeconds(30);
 }

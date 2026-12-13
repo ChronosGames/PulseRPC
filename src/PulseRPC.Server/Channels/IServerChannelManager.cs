@@ -71,7 +71,7 @@ public interface IServerChannelManager : IDisposable
     event EventHandler<ChannelAuthenticatedEventArgs>? ChannelAuthenticated;
 
     /// <summary>
-    ///
+    /// 通道解析消息后触发。事件的 sender 为产生该消息的 <see cref="IServerChannel"/> 实例。
     /// </summary>
     event EventHandler<PulseRPC.Server.Transport.MessageParsedEventArgs>? ChannelMessageParsed;
 

@@ -26,24 +26,3 @@ public interface IActorStateSnapshot
     /// <summary>从快照恢复 Actor 状态（在迁入节点激活后、开始处理消息前调用）。</summary>
     ValueTask RestoreStateAsync(byte[] state, CancellationToken cancellationToken = default);
 }
-
-/// <summary>
-/// 兼容旧版本的 Actor 快照搬运契约。安全迁移实现还须支持
-/// <see cref="PulseRPC.Abstractions.Clustering.IActorMigrationTransport"/> 的准备、确认与中止操作。
-/// </summary>
-/// <remarks>
-/// 单次发送无法证明共享租约已经交接及目标实例已经发布，因此协调器不再使用本方法编排迁移。
-/// 生产实现必须通过经过节点认证的内部 RPC 调用目标协调器。
-/// </remarks>
-public interface IActorStateTransport
-{
-    /// <summary>
-    /// 把 <paramref name="snapshot"/> 发送给 <paramref name="targetNodeId"/>，由其恢复 <c>(hub, key)</c> 实例并激活。
-    /// </summary>
-    ValueTask SendSnapshotAsync(
-        string targetNodeId,
-        string hub,
-        string key,
-        byte[] snapshot,
-        CancellationToken cancellationToken = default);
-}

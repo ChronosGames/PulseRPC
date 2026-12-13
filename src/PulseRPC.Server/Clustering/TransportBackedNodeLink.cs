@@ -49,29 +49,18 @@ public sealed class TransportBackedNodeLink : INodeLink
         CancellationToken cancellationToken = default,
         string leaseId = "")
     {
-        var session = await GetSessionAsync(targetNodeId, cancellationToken).ConfigureAwait(false);
-        EnsureCallerContextCanBeForwarded(targetNodeId, session);
-        if (CanUseVersionedActorProtocol(session))
-        {
-            var invocationId = Guid.NewGuid();
-            var header = CreateHeader(MessageType.Request, NodeWireProtocol.ClusterInternalHubName,
-                NodeWireProtocol.AskActorV2ProtocolId, MessageFlags.RequireResponse);
-            var versionedResponse = await AskSerializedAsync(targetNodeId, header,
-                (writer, budget) => WriteVersionedActorBody(writer, budget, hub, key, protocolId, body,
-                    sourceNodeId, replyTo, invocationId, leaseId, session!), cancellationToken).ConfigureAwait(false);
-            return UnwrapByteArrayResponse(versionedResponse);
-        }
-
-        var request = (hub, key, protocolId, body, sourceNodeId, replyTo);
-        var legacyHeader = CreateHeader(MessageType.Request, NodeWireProtocol.ClusterInternalHubName,
-            NodeWireProtocol.AskActorProtocolId, MessageFlags.RequireResponse);
-        var response = await AskSerializedAsync(targetNodeId, legacyHeader,
-            (writer, _) => MemoryPackSerializer.Serialize(writer, request), cancellationToken).ConfigureAwait(false);
+        await RequireActorSessionAsync(targetNodeId, cancellationToken).ConfigureAwait(false);
+        var invocationId = Guid.NewGuid();
+        var header = CreateHeader(MessageType.Request, NodeWireProtocol.ClusterInternalHubName,
+            NodeWireProtocol.AskActorV2ProtocolId, MessageFlags.RequireResponse);
+        var response = await AskSerializedAsync(targetNodeId, header,
+            (writer, budget) => WriteVersionedActorBody(writer, budget, hub, key, protocolId, body,
+                sourceNodeId, replyTo, invocationId, leaseId), cancellationToken).ConfigureAwait(false);
         return UnwrapByteArrayResponse(response);
     }
 
     /// <inheritdoc/>
-    public ValueTask SendActorAsync(
+    public async ValueTask SendActorAsync(
         string targetNodeId,
         string hub,
         string key,
@@ -82,42 +71,15 @@ public sealed class TransportBackedNodeLink : INodeLink
         CancellationToken cancellationToken = default,
         Guid messageId = default,
         string leaseId = "")
-        => SendActorCoreAsync(
-            targetNodeId, hub, key, protocolId, body,
-            sourceNodeId, replyTo, cancellationToken, messageId, leaseId);
-
-    private async ValueTask SendActorCoreAsync(
-        string targetNodeId,
-        string hub,
-        string key,
-        ushort protocolId,
-        ReadOnlyMemory<byte> body,
-        string sourceNodeId,
-        string replyTo,
-        CancellationToken cancellationToken,
-        Guid messageId,
-        string leaseId)
     {
-        var session = await GetSessionAsync(targetNodeId, cancellationToken).ConfigureAwait(false);
-        EnsureCallerContextCanBeForwarded(targetNodeId, session);
-        if (CanUseVersionedActorProtocol(session))
-        {
-            var header = CreateHeader(MessageType.Request, NodeWireProtocol.ClusterInternalHubName,
-                NodeWireProtocol.SendActorV2ProtocolId, MessageFlags.RequireResponse);
+        await RequireActorSessionAsync(targetNodeId, cancellationToken).ConfigureAwait(false);
+        var header = CreateHeader(MessageType.Request, NodeWireProtocol.ClusterInternalHubName,
+            NodeWireProtocol.SendActorV2ProtocolId, MessageFlags.RequireResponse);
 
-            // V2 Send 必须等待执行端 ACK。仅等待 socket write 不能支撑 AtLeastOnce/ExactlyOnce：
-            // 对端可能在内核收包后、业务执行前崩溃。稳定 MessageId 让调用方安全重试，接收端去重。
-            _ = await AskSerializedAsync(targetNodeId, header,
-                (writer, budget) => WriteVersionedActorBody(writer, budget, hub, key, protocolId, body,
-                    sourceNodeId, replyTo, messageId, leaseId, session!), cancellationToken).ConfigureAwait(false);
-            return;
-        }
-
-        var command = (hub, key, protocolId, body, sourceNodeId, replyTo, messageId);
-        var legacyHeader = CreateHeader(MessageType.OneWay, NodeWireProtocol.ClusterInternalHubName,
-            NodeWireProtocol.SendActorProtocolId, MessageFlags.None);
-        await SendSerializedAsync(targetNodeId, legacyHeader,
-            (writer, _) => MemoryPackSerializer.Serialize(writer, command), cancellationToken).ConfigureAwait(false);
+        // 等待执行端 ACK；稳定 MessageId 让接收端可以对重试去重。
+        _ = await AskSerializedAsync(targetNodeId, header,
+            (writer, budget) => WriteVersionedActorBody(writer, budget, hub, key, protocolId, body,
+                sourceNodeId, replyTo, messageId, leaseId), cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>
@@ -160,13 +122,11 @@ public sealed class TransportBackedNodeLink : INodeLink
         return UnwrapByteArrayResponse(response);
     }
 
-    private async ValueTask<NodeTransportSession?> GetSessionAsync(
-        string targetNodeId,
-        CancellationToken cancellationToken)
+    private async ValueTask RequireActorSessionAsync(string targetNodeId, CancellationToken cancellationToken)
     {
         if (_transport is not IVersionedNodeTransport versionedTransport)
         {
-            return null;
+            throw new NotSupportedException("Actor calls require a node transport that negotiates wire v2.");
         }
 
         var session = await versionedTransport.GetSessionAsync(targetNodeId, cancellationToken).ConfigureAwait(false);
@@ -176,28 +136,15 @@ public sealed class TransportBackedNodeLink : INodeLink
                 $"节点传输为目标 '{targetNodeId}' 返回了不匹配的已认证节点会话 '{session.NodeId}'。");
         }
 
-        return session;
-    }
-
-    private static bool CanUseVersionedActorProtocol(NodeTransportSession? session)
-        => session is not null
-           && session.WireVersion == NodeWireProtocol.CurrentWireVersion
-           && session.Supports(VersionedActorRequirements);
-
-    private static void EnsureCallerContextCanBeForwarded(
-        string targetNodeId,
-        NodeTransportSession? session)
-    {
-        if (PulseContext.Current?.SourceType != CallSourceType.ExternalUser)
+        if (session.WireVersion != NodeWireProtocol.CurrentWireVersion || !session.Supports(VersionedActorRequirements))
         {
-            return;
+            throw new NotSupportedException($"目标节点 '{targetNodeId}' 未协商 wire v2 Actor 调用所需的能力。");
         }
 
-        if (!CanUseVersionedActorProtocol(session) ||
-            !session!.Supports(NodeTransportCapabilities.ClaimsPrincipal))
+        if (PulseContext.Current?.SourceType == CallSourceType.ExternalUser &&
+            !session.Supports(NodeTransportCapabilities.ClaimsPrincipal))
         {
-            throw new InvalidOperationException(
-                $"目标节点 '{targetNodeId}' 未协商 ClaimsPrincipal 版本化转发能力；拒绝把外部用户调用静默降级为匿名 legacy 调用。");
+            throw new InvalidOperationException($"目标节点 '{targetNodeId}' 未协商 ClaimsPrincipal 版本化转发能力，拒绝外部用户调用。");
         }
     }
 
@@ -209,8 +156,7 @@ public sealed class TransportBackedNodeLink : INodeLink
         string sourceNodeId,
         string replyTo,
         Guid messageId,
-        string leaseId,
-        NodeTransportSession session)
+        string leaseId)
     {
         var context = PulseContext.Current;
         return new NodeActorInvocationEnvelope
@@ -224,8 +170,7 @@ public sealed class TransportBackedNodeLink : INodeLink
             ReplyTo = replyTo ?? string.Empty,
             MessageId = messageId,
             LeaseId = leaseId ?? string.Empty,
-            Caller = context?.SourceType == CallSourceType.ExternalUser &&
-                     session.Supports(NodeTransportCapabilities.ClaimsPrincipal)
+            Caller = context?.SourceType == CallSourceType.ExternalUser
                 ? ForwardCaller(context)
                 : null,
         };
@@ -319,7 +264,7 @@ public sealed class TransportBackedNodeLink : INodeLink
 
     private void WriteVersionedActorBody(BoundedBufferWriter writer, BufferBudget budget,
         string hub, string key, ushort protocolId, ReadOnlyMemory<byte> body, string sourceNodeId,
-        string replyTo, Guid messageId, string leaseId, NodeTransportSession session)
+        string replyTo, Guid messageId, string leaseId)
     {
         if (_transport is TcpNodeTransport tcp && body.Length > tcp.MaxSendPacketSize)
             throw new BufferLimitExceededException();
@@ -339,7 +284,7 @@ public sealed class TransportBackedNodeLink : INodeLink
                 array = temporaryBody.Array;
             }
             var envelope = CreateActorEnvelope(hub, key, protocolId, array, sourceNodeId, replyTo,
-                messageId, leaseId, session);
+                messageId, leaseId);
             var prefix = writer.WrittenCount;
             writer.GetSpan(sizeof(int));
             writer.Advance(sizeof(int));

@@ -165,12 +165,6 @@ public abstract class PulseServiceBase : IPulseService, IPulseServiceLifecycle, 
     /// </remarks>
     protected ServiceExecutionOptions ExecutionOptions { get; }
 
-    /// <summary>
-    /// 服务配置（已废弃，使用 ExecutionOptions）
-    /// </summary>
-    [Obsolete("使用 ExecutionOptions 替代。此属性将在未来版本中移除。")]
-    protected ServiceExecutionOptions Configuration => ExecutionOptions;
-
     // ════════════════════════════════════════════════════════════════════════
     // 访问时间跟踪（用于实例清理）
     // ════════════════════════════════════════════════════════════════════════
@@ -1018,76 +1012,5 @@ public abstract class PulseServiceBase : IPulseService, IPulseServiceLifecycle, 
         }
 
         public void Reject(Exception exception) => _reject(exception);
-    }
-}
-
-/// <summary>
-/// 服务配置（已废弃）
-/// </summary>
-/// <remarks>
-/// <para>
-/// <strong>此类已废弃</strong>，请使用 <see cref="ServiceExecutionOptions"/> 替代。
-/// </para>
-/// <para>
-/// 迁移指南：
-/// </para>
-/// <list type="bullet">
-/// <item><description>使用 <see cref="ServiceExecutionOptions.FromScenario"/> 从场景创建配置</description></item>
-/// <item><description>使用 <see cref="ServiceExecutionOptions.FromAttribute"/> 从 Attribute 创建配置</description></item>
-/// <item><description>使用预定义配置如 <see cref="ServiceExecutionOptions.Actor"/>、<see cref="ServiceExecutionOptions.StatefulIO"/> 等</description></item>
-/// </list>
-/// </remarks>
-[Obsolete("使用 ServiceExecutionOptions 替代。此类将在未来版本中移除。")]
-public sealed class ServiceConfiguration
-{
-    /// <summary>
-    /// 调度模式
-    /// </summary>
-    public ServiceSchedulingMode SchedulingMode { get; init; } = ServiceSchedulingMode.DedicatedQueue;
-
-    /// <summary>
-    /// 队列容量
-    /// </summary>
-    public int QueueCapacity { get; init; } = 1000;
-
-    /// <summary>
-    /// 背压模式
-    /// </summary>
-    public ServiceBackpressureMode BackpressureMode { get; init; } = ServiceBackpressureMode.Block;
-
-    /// <summary>
-    /// 默认配置
-    /// </summary>
-    public static ServiceConfiguration Default { get; } = new();
-
-    /// <summary>
-    /// 从 Attribute 创建配置
-    /// </summary>
-    [Obsolete("使用 ServiceExecutionOptions.FromAttribute 替代")]
-    public static ServiceConfiguration FromAttribute(PulseServiceAttribute? attribute)
-    {
-        if (attribute == null) return Default;
-
-        return new ServiceConfiguration
-        {
-            SchedulingMode = attribute.SchedulingMode,
-            QueueCapacity = attribute.QueueCapacity,
-            BackpressureMode = attribute.BackpressureMode
-        };
-    }
-
-    /// <summary>
-    /// 转换为 ServiceExecutionOptions
-    /// </summary>
-    public ServiceExecutionOptions ToExecutionOptions()
-    {
-        return new ServiceExecutionOptions
-        {
-            SchedulingMode = SchedulingMode,
-            QueueCapacity = QueueCapacity,
-            BackpressureMode = BackpressureMode,
-            MaxConcurrency = 1,
-            EnableYielding = false
-        };
     }
 }

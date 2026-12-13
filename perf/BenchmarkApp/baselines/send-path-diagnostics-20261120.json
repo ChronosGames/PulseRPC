@@ -1,0 +1,3670 @@
+{
+  "schemaVersion": 1,
+  "id": "send-path-diagnostics-20261120",
+  "diagnosticOnly": true,
+  "acceptedAsNewP1Result": false,
+  "generatedUtc": "2026-11-20T15:15:54.7701384+00:00",
+  "source": {
+    "head": "d2272085dcac9c3b629ff4df4c5ffd862b90e435",
+    "runtimeSourceChanged": false,
+    "acceptedSourceFilesVerified": 32,
+    "acceptedSourceMismatches": 0,
+    "frozenInputsUnchanged": true
+  },
+  "p1": {
+    "protocol": "p1-original-v1",
+    "protocolChanged": false,
+    "protocolSha256": "9EC1A76C9B235F68010F7D7F9C5E23F791F08743DF63D4A23CC4A1AE6673F8F5",
+    "acceptanceRecord": "perf/BenchmarkApp/baselines/p1-opt40-20261105.json",
+    "acceptanceUnchanged": true,
+    "historicalRuntime": ".NET 10.0.14",
+    "currentRuntime": ".NET 10.0.15"
+  },
+  "validation": {
+    "releaseBuildWarnings": 0,
+    "releaseBuildErrors": 0,
+    "serverTestsPassed": 1159,
+    "clientTestsPassed": 161,
+    "infrastructureTestsPassed": 18,
+    "totalTestsPassed": 1338,
+    "contractGroups": 18,
+    "mappedTestMethods": [
+      "ActiveSends_MustConsumeGlobalResponseCapacity",
+      "AlreadyQueuedSmallFrames_MustShareOneWriteAndPreserveFrameOrder",
+      "AskFrameAsync_DeadlineMustNotWaitForAnActiveWriteToFinish",
+      "AskFrameAsync_QueuedWrite_UsesEarlierDeadlineWithoutLeakingPermit",
+      "CallerCancellation_DoesNotReleaseSerializedFrameBeforeActualWriteEnds",
+      "CancelledBeforeWrite_MustSkipFrameWithoutRetiringConnection",
+      "CancelledQueuedEncryptedFrame_MustStillReachTheWireToAvoidSequenceGaps",
+      "CancelledWriteIgnoringToken_MustKeepCapacityUntilTheActualWriteEnds",
+      "CoalescedWrite_MustKeepAllOwnersUntilActualCompletion",
+      "CoalescedWrite_MustUseTheEarlierFrameDeadline",
+      "CoalescingWithoutSpareMemory_MustFallBackToIndividualWrites",
+      "ConcurrentEncryptedSends_MustReachTheWireInSequenceOrder",
+      "DirectSend_NonTcpChannel_MustFallBackToThePump",
+      "DirectSend_StopMustDrainInFlightSends",
+      "Dispose_ActiveWrite_MustRetainLifetimeResourcesUntilWriteExits",
+      "Dispose_WhileQueuedWriteIsCancelled_MustPreserveCallerCancellation",
+      "Dispose_WhileWriteIsCompleting_MustPreserveOriginalWriteFailure",
+      "EncryptedSend_MustNotHoldTheOrderingSectionWhileAFrameIsBeingWritten",
+      "FullQueueCancellationAndDispose_MustReturnEveryRentedBufferExactlyOnce",
+      "HalfFrameWriteFailure_MustAbortAndCompleteQueuedFramesFalse",
+      "LocalAdmissionRejection_PreservesPeerAndAnUnrelatedPendingRpc",
+      "PendingWrite_MustKeepCapacityUntilIoCompletesAndReleaseAfterSuccessOrFailure",
+      "PoolReturnFailure_MustCompleteAcceptedSendsAndReleaseCapacityAndAdmission",
+      "QueuedFrame_ExpiredBehindPendingIoMustNotBeWritten",
+      "QueuedResponse_MustNotBeBypassedByDirectSend",
+      "RejectedNodeCall_DoesNotReadOrCopyPayloadBeforeAdmission",
+      "RetiredExecutedRequest_MustNotReplayOrInvalidateReplacement_AndNextRequestMustRecover",
+      "SendAsync_CallerCancelsActiveWrite_MustFinishFrameWithoutClosingConnection",
+      "SendAsync_CompletedWrite_MustNotWaitForTheNextWriter",
+      "SendAsync_MustCompleteOnlyAfterUnderlyingWriteFinishes",
+      "SendAsync_NewMessage_MustNotWaitForTheNextPeriodicUpdate",
+      "SendAsync_PendingWriteDeadline_MustAbortAndObserveWriteBeforeReturning",
+      "SendAsync_WithUnacknowledgedMessages_RespectsConfiguredCapacity",
+      "SendCompletion_BlockedCallerContinuationMustNotBlockTheSender",
+      "SendFlush_BetweenTicks_MustPreservePeriodicDeadlineAndUnexpiredSegments",
+      "SendFlush_DuringOutput_MustRetainRequestWithoutOverlappingCallbacks",
+      "SendOverBudget_MustReturnTheRentedArrayAndRejectWithoutClosingConnection",
+      "SerializeCallback_MustRunWhileAnotherWriteStillHoldsTheConnectionWriteLock",
+      "SerializedSend_AfterAdmissionWaitMustSerializeOnTheCallingContext",
+      "SerializedSend_MustWaitForAdmissionBeforeCallingSerializer",
+      "SlowLaneQuota_MustLeaveGlobalCapacityForHealthyLane",
+      "TcpResponse_OnlyMultiplexedConnectionsMustBypassThePump"
+    ],
+    "mappedMethodsPassed": 42,
+    "diagnosticRuns": 7,
+    "failedDiagnosticRuns": 0,
+    "soakCleanupVerified": 4,
+    "offlineReaderBuildWarnings": 0,
+    "offlineReaderBuildErrors": 0,
+    "contentionStartsMatched": 88655,
+    "unmatchedContentionEvents": 0
+  },
+  "method": {
+    "sdk": "10.0.115",
+    "runtime": ".NET 10.0.15",
+    "os": "Microsoft Windows 10.0.19045",
+    "architecture": "X64",
+    "logicalProcessors": 16,
+    "load": "User explicitly reported background load and authorized diagnostic runs with interference marked. No applications/services were paused or stopped.",
+    "sequence": [
+      {
+        "kind": "fixed",
+        "seconds": 30,
+        "profile": false,
+        "name": "fixed-before"
+      },
+      {
+        "kind": "fixed",
+        "seconds": 30,
+        "profile": true,
+        "name": "fixed-profile"
+      },
+      {
+        "kind": "fixed",
+        "seconds": 30,
+        "profile": false,
+        "name": "fixed-after"
+      },
+      {
+        "kind": "client",
+        "seconds": 60,
+        "profile": false,
+        "name": "client-before"
+      },
+      {
+        "kind": "client",
+        "seconds": 60,
+        "profile": true,
+        "name": "client-profile"
+      },
+      {
+        "kind": "client",
+        "seconds": 60,
+        "profile": false,
+        "name": "client-after"
+      },
+      {
+        "kind": "cluster",
+        "seconds": 60,
+        "profile": false,
+        "name": "cluster-observation"
+      }
+    ],
+    "concurrency": 32,
+    "connectionsPerProtocol": 8,
+    "payloadBytes": 1024,
+    "providers": "dotnet-sampled-thread-time; Microsoft-Windows-DotNETRuntime:0x4001:5",
+    "profileScope": "Whole profiled process after the first 3 seconds; not isolated to an active phase. Managed thread samples include waits and GC polling; not exact CPU time.",
+    "acceptanceLimits": [
+      "One before/profile/after observation per workload, no old/new implementation pair.",
+      "Runtime patch differs from accepted P1.",
+      "Fixed and client durations/arguments match individual P1 short runs, but round count/order are diagnostic only.",
+      "Cluster observation is 60 seconds, not the P1 600-second long test.",
+      "No changes to runtime, business semantics, P1 thresholds or accounting; no new acceptance claim."
+    ]
+  },
+  "findings": [
+    {
+      "id": "F1",
+      "finding": "同一冻结程序的两次无 profiler 固定探针吞吐和尾延迟明显波动。",
+      "fixedUnprofiledThroughputChangePercent": -21.531779494052984,
+      "beforeP99Milliseconds": 4.6634782479634085,
+      "afterP99Milliseconds": 9.12805619534555,
+      "conclusion": "不能据此判断代码增益或回退，也不能将差异单独归因于 profiler 或某个后台进程。"
+    },
+    {
+      "id": "F2",
+      "finding": "客户端带 profiler 的 KCP normal p99 在三个主阶段约为 12.63–12.91 ms；前后无 profiler 约为 24.20–32.06 ms。",
+      "conclusion": "采样条件明显影响观测；成因未隔离，带采样延迟不作优化收益或验收证据。"
+    },
+    {
+      "id": "F3",
+      "finding": "固定探针中节点 AcquireWriteLockAsync 的状态机占 AllocationTick 估算字节约 5.69%；String 和 Byte[] 合计约 51.63%。客户端 TCP SendCoreAsync 状态机约 6.71%。",
+      "conclusion": "存在可进一步定位的分配，但这些字节并非合并发送核心后可消除的上限或收益预测。"
+    },
+    {
+      "id": "F4",
+      "finding": "客户端已配对 Monitor 竞争共 85,905 次、跨线程累计约 13,530.56 ms。响应事件分发和响应完成两个 owner 合计约 72.59%；TCP SendCoreAsync 约 4.34%。",
+      "conclusion": "响应调度值得优先定位；该分布仅覆盖 Monitor 等待，不覆盖异步许可等待，不是 CPU 或端到端延迟占比。"
+    },
+    {
+      "id": "F5",
+      "finding": "所有 7 次诊断退出码为 0；3 次固定探针无失败或不一致，4 次 soak 无意外失败且最终队列与注册归零。集群操作记账闭合，保留 191 次预期故障结果。",
+      "conclusion": "本轮诊断正确性检查通过；不替代正式长测。"
+    }
+  ],
+  "observationGaps": [
+    {
+      "question": "锁竞争次数是否代表显著等待？",
+      "action": "已完成最小离线补充：按 process/thread 配对已有 Contention/Start 与 Stop，提取 DurationNs，按实际 PulseRPC 声明帧分组，保留全部 owner。",
+      "runtimeInstrumentationAdded": false,
+      "source": "artifacts/diagnostics/send-contracts-20261120/contention-reader/Program.cs",
+      "status": "resolved-for-recorded-monitor-events"
+    },
+    {
+      "question": "节点写许可、普通 TCP 发送槽及编码顺序等待各耗时多少？",
+      "action": "现有队列统计和 Monitor 事件均不能回答。仅在后续针对某一阶段验证优化假设时补该阶段等待计时，并验证关闭/开启开销；本轮不增加热路径计时或队列。",
+      "status": "not-measured"
+    },
+    {
+      "question": "RPC 已结束但底层写入尚未结束时，实际滞留多久、占多少容量？",
+      "action": "生命周期行为已有确定性测试；当前正常流量采样不能给出生产滞留分布。需要受控延迟写入实验或后续目标观测，不从当前队列零值推断。",
+      "status": "semantics-tested-duration-not-measured"
+    },
+    {
+      "question": "合并两种 TCP 核心能带来多少收益？",
+      "action": "当前数据不提供可归因的收益估计。保留独立准入、取消、期限及完成契约，继续暂缓合并；下一次实现变更仍需完整回归和原口径新旧配对。",
+      "status": "insufficient-evidence-to-merge"
+    },
+    {
+      "question": "其他配置和负载能否外推？",
+      "action": "P1 client 的服务端每连接并发为 1；不代表多路复用直送效果。当前常规发送测量不代表加密、压缩、大帧、握手或生产网络。",
+      "status": "outside-measured-workload"
+    }
+  ],
+  "decision": {
+    "tcpSendCoreMerged": false,
+    "businessSemanticsChanged": false,
+    "runtimeInstrumentationAdded": false,
+    "minimalObservation": "Offline extraction from already captured events only",
+    "nextPriority": "先以无 profiler 复现窗口验证候选瓶颈，再针对节点许可分配或响应调度制定单独优化；合并核心仍需额外证据。"
+  },
+  "runs": [
+    {
+      "name": "fixed-before",
+      "scenario": "fixed",
+      "requestedSeconds": 30,
+      "profiled": false,
+      "exitCode": 0,
+      "timedOut": false,
+      "startedUtc": "2026-11-20T15:03:06.1459505+00:00",
+      "finishedUtc": "2026-11-20T15:03:44.5434092+00:00",
+      "host": {
+        "samples": 6,
+        "seconds": 30.945699100000002,
+        "weightedMeanHostCpuPercent": 68.11365690251887,
+        "maximumHostCpuPercent": 79.19096209912536,
+        "benchmarkKnownSeconds": 24.8069797,
+        "weightedMeanBenchmarkCores": 6.621732991347263,
+        "maximumSamplerReadMilliseconds": 325.0971,
+        "backgroundTopSeen": [
+          {
+            "name": "WmiPrvSE",
+            "weightedCoresWhileInTopList": 0.5260346891023526,
+            "maxSingleProcessCores": 0.5367056914195623
+          },
+          {
+            "name": "System",
+            "weightedCoresWhileInTopList": 0.5130684303859055,
+            "maxSingleProcessCores": 0.5432261632593417
+          },
+          {
+            "name": "AlibabaProtect",
+            "weightedCoresWhileInTopList": 0.41560837849641485,
+            "maxSingleProcessCores": 0.4506031740795255
+          },
+          {
+            "name": "svchost",
+            "weightedCoresWhileInTopList": 0.26098051483607154,
+            "maxSingleProcessCores": 0.30712134548632974
+          },
+          {
+            "name": "pwsh",
+            "weightedCoresWhileInTopList": 0.1772623600317557,
+            "maxSingleProcessCores": 0.25220334201371236
+          },
+          {
+            "name": "ChatGPT",
+            "weightedCoresWhileInTopList": 0.11870952855897053,
+            "maxSingleProcessCores": 0.2703287197231834
+          }
+        ],
+        "interpretation": "Whole process lifecycle, including startup/cleanup. Background list includes profiler, sampler and system work; top-list contributions are incomplete process accounting. Missing/exited process samples and unattributed CPU remain in raw data. No causal attribution to a named application."
+      },
+      "result": {
+        "scenario": "production A>B>C, no faults, c=32, connectionLimit=32, payload=1024",
+        "elapsed": 30.0011143,
+        "successes": 500811,
+        "failures": 0,
+        "mismatches": 0,
+        "successPerSecond": 16693.07996336656,
+        "allocatedBytesPerSuccess": 57074.64189085304,
+        "cpuMicrosecondsPerSuccess": 416.13752493455615,
+        "p50Milliseconds": 1.5112699734420474,
+        "p99Milliseconds": 4.6634782479634085,
+        "serverModuleId": "3afa4c81-c4f3-4270-a15c-5c27b5feacb2"
+      }
+    },
+    {
+      "name": "fixed-profile",
+      "scenario": "fixed",
+      "requestedSeconds": 30,
+      "profiled": true,
+      "exitCode": 0,
+      "timedOut": false,
+      "startedUtc": "2026-11-20T15:03:44.5573314+00:00",
+      "finishedUtc": "2026-11-20T15:04:23.5661039+00:00",
+      "host": {
+        "samples": 7,
+        "seconds": 38.7779434,
+        "weightedMeanHostCpuPercent": 63.29479911788655,
+        "maximumHostCpuPercent": 78.82766272189349,
+        "benchmarkKnownSeconds": 26.0631317,
+        "weightedMeanBenchmarkCores": 7.512151659195841,
+        "maximumSamplerReadMilliseconds": 281.1533,
+        "backgroundTopSeen": [
+          {
+            "name": "System",
+            "weightedCoresWhileInTopList": 0.8712196904302761,
+            "maxSingleProcessCores": 1.2012151888544866
+          },
+          {
+            "name": "WmiPrvSE",
+            "weightedCoresWhileInTopList": 0.515384697712349,
+            "maxSingleProcessCores": 0.625827009154124
+          },
+          {
+            "name": "AlibabaProtect",
+            "weightedCoresWhileInTopList": 0.39555745008832094,
+            "maxSingleProcessCores": 0.5810389127887214
+          },
+          {
+            "name": "svchost",
+            "weightedCoresWhileInTopList": 0.2646509415265345,
+            "maxSingleProcessCores": 0.3114976063663061
+          },
+          {
+            "name": "Unity",
+            "weightedCoresWhileInTopList": 0.1863037085256855,
+            "maxSingleProcessCores": 0.6743291826089945
+          },
+          {
+            "name": "codex",
+            "weightedCoresWhileInTopList": 0.07350824890303645,
+            "maxSingleProcessCores": 0.20248325748697868
+          }
+        ],
+        "interpretation": "Whole process lifecycle, including startup/cleanup. Background list includes profiler, sampler and system work; top-list contributions are incomplete process accounting. Missing/exited process samples and unattributed CPU remain in raw data. No causal attribution to a named application."
+      },
+      "result": {
+        "scenario": "production A>B>C, no faults, c=32, connectionLimit=32, payload=1024",
+        "elapsed": 30.0011344,
+        "successes": 535531,
+        "failures": 0,
+        "mismatches": 0,
+        "successPerSecond": 17850.358351782856,
+        "allocatedBytesPerSuccess": 57341.73621321641,
+        "cpuMicrosecondsPerSuccess": 429.71368604245134,
+        "p50Milliseconds": 1.3857576800633782,
+        "p99Milliseconds": 4.6634782479634085,
+        "serverModuleId": "3afa4c81-c4f3-4270-a15c-5c27b5feacb2"
+      }
+    },
+    {
+      "name": "fixed-after",
+      "scenario": "fixed",
+      "requestedSeconds": 30,
+      "profiled": false,
+      "exitCode": 0,
+      "timedOut": false,
+      "startedUtc": "2026-11-20T15:04:23.5914398+00:00",
+      "finishedUtc": "2026-11-20T15:04:54.7804610+00:00",
+      "host": {
+        "samples": 6,
+        "seconds": 30.964297800000004,
+        "weightedMeanHostCpuPercent": 71.7153803953986,
+        "maximumHostCpuPercent": 89.26470588235294,
+        "benchmarkKnownSeconds": 23.423613599999996,
+        "weightedMeanBenchmarkCores": 4.384894037127993,
+        "maximumSamplerReadMilliseconds": 309.762,
+        "backgroundTopSeen": [
+          {
+            "name": "dotnet",
+            "weightedCoresWhileInTopList": 2.1147351314088536,
+            "maxSingleProcessCores": 8.194413750342486
+          },
+          {
+            "name": "System",
+            "weightedCoresWhileInTopList": 0.812279150326124,
+            "maxSingleProcessCores": 0.9481601019975934
+          },
+          {
+            "name": "WmiPrvSE",
+            "weightedCoresWhileInTopList": 0.49044156156372704,
+            "maxSingleProcessCores": 0.610581867269833
+          },
+          {
+            "name": "AlibabaProtect",
+            "weightedCoresWhileInTopList": 0.3664427690986421,
+            "maxSingleProcessCores": 0.5375861014441183
+          },
+          {
+            "name": "svchost",
+            "weightedCoresWhileInTopList": 0.24441142732479196,
+            "maxSingleProcessCores": 0.27233379423370363
+          },
+          {
+            "name": "ChatGPT",
+            "weightedCoresWhileInTopList": 0.15248095633268194,
+            "maxSingleProcessCores": 0.377161078764415
+          }
+        ],
+        "interpretation": "Whole process lifecycle, including startup/cleanup. Background list includes profiler, sampler and system work; top-list contributions are incomplete process accounting. Missing/exited process samples and unattributed CPU remain in raw data. No causal attribution to a named application."
+      },
+      "result": {
+        "scenario": "production A>B>C, no faults, c=32, connectionLimit=32, payload=1024",
+        "elapsed": 30.0013067,
+        "successes": 392980,
+        "failures": 0,
+        "mismatches": 0,
+        "successPerSecond": 13098.762794888531,
+        "allocatedBytesPerSuccess": 57538.97191714591,
+        "cpuMicrosecondsPerSuccess": 371.9177820754237,
+        "p50Milliseconds": 1.8770242804831667,
+        "p99Milliseconds": 9.12805619534555,
+        "serverModuleId": "3afa4c81-c4f3-4270-a15c-5c27b5feacb2"
+      }
+    },
+    {
+      "name": "client-before",
+      "scenario": "client",
+      "requestedSeconds": 60,
+      "profiled": false,
+      "exitCode": 0,
+      "timedOut": false,
+      "startedUtc": "2026-11-20T15:04:54.7822882+00:00",
+      "finishedUtc": "2026-11-20T15:05:56.0349550+00:00",
+      "host": {
+        "samples": 12,
+        "seconds": 61.054295700000004,
+        "weightedMeanHostCpuPercent": 87.55388984598478,
+        "maximumHostCpuPercent": 94.87645348837209,
+        "benchmarkKnownSeconds": 53.31405060000001,
+        "weightedMeanBenchmarkCores": 7.223559206230859,
+        "maximumSamplerReadMilliseconds": 360.7517,
+        "backgroundTopSeen": [
+          {
+            "name": "System",
+            "weightedCoresWhileInTopList": 1.995371225737895,
+            "maxSingleProcessCores": 2.208663412821657
+          },
+          {
+            "name": "AlibabaProtect",
+            "weightedCoresWhileInTopList": 0.8588352040651552,
+            "maxSingleProcessCores": 0.9296496894040388
+          },
+          {
+            "name": "WmiPrvSE",
+            "weightedCoresWhileInTopList": 0.5355471191200025,
+            "maxSingleProcessCores": 0.5849630685204587
+          },
+          {
+            "name": "Unity",
+            "weightedCoresWhileInTopList": 0.46959658356513984,
+            "maxSingleProcessCores": 1.019709503065055
+          },
+          {
+            "name": "svchost",
+            "weightedCoresWhileInTopList": 0.28285209756301616,
+            "maxSingleProcessCores": 0.3044631483480669
+          },
+          {
+            "name": "dotnet",
+            "weightedCoresWhileInTopList": 0.21810330255721458,
+            "maxSingleProcessCores": 1.9872056876167983
+          }
+        ],
+        "interpretation": "Whole process lifecycle, including startup/cleanup. Background list includes profiler, sampler and system work; top-list contributions are incomplete process accounting. Missing/exited process samples and unattributed CPU remain in raw data. No causal attribution to a named application."
+      },
+      "result": {
+        "successCount": 3320979,
+        "successPerSecond": 55328.91724034656,
+        "activeSeconds": 60.022483099999995,
+        "expectedFailures": 1156.0,
+        "hasFailures": false,
+        "unexpectedFailures": 0,
+        "dataMismatches": 0,
+        "invariantFailures": 0,
+        "releasedQueueRegistrations": 0,
+        "releasedQueues": 0,
+        "clusterOperationAccounting": null,
+        "latency": [
+          {
+            "traffic": "kcp.loss",
+            "phase": "baseline",
+            "count": 2583,
+            "p50Milliseconds": 15.688372150965431,
+            "p99Milliseconds": 30.047388487730668,
+            "maxMilliseconds": 50.851
+          },
+          {
+            "traffic": "kcp.loss",
+            "phase": "fault",
+            "count": 1399,
+            "p50Milliseconds": 16.383,
+            "p99Milliseconds": 96.78427830029104,
+            "maxMilliseconds": 233.427
+          },
+          {
+            "traffic": "kcp.loss",
+            "phase": "recovery",
+            "count": 2502,
+            "p50Milliseconds": 16.03192466524488,
+            "p99Milliseconds": 32.06484933048976,
+            "maxMilliseconds": 63.452
+          },
+          {
+            "traffic": "kcp.loss",
+            "phase": "transition",
+            "count": 4,
+            "p50Milliseconds": 15.352181258631576,
+            "p99Milliseconds": 47.35468468302386,
+            "maxMilliseconds": 46.485
+          },
+          {
+            "traffic": "kcp.loss.connect",
+            "phase": "recovery",
+            "count": 1,
+            "p50Milliseconds": 1.8770242804831667,
+            "p99Milliseconds": 1.8770242804831667,
+            "maxMilliseconds": 1.86
+          },
+          {
+            "traffic": "kcp.normal",
+            "phase": "baseline",
+            "count": 20861,
+            "p50Milliseconds": 15.688372150965431,
+            "p99Milliseconds": 30.705362517263154,
+            "maxMilliseconds": 50.931
+          },
+          {
+            "traffic": "kcp.normal",
+            "phase": "fault",
+            "count": 20402,
+            "p50Milliseconds": 15.688372150965431,
+            "p99Milliseconds": 32.06484933048976,
+            "maxMilliseconds": 121.693
+          },
+          {
+            "traffic": "kcp.normal",
+            "phase": "recovery",
+            "count": 20253,
+            "p50Milliseconds": 16.03192466524488,
+            "p99Milliseconds": 32.06484933048976,
+            "maxMilliseconds": 64.05
+          },
+          {
+            "traffic": "kcp.normal",
+            "phase": "transition",
+            "count": 46,
+            "p50Milliseconds": 15.352181258631576,
+            "p99Milliseconds": 17.865878691987582,
+            "maxMilliseconds": 17.672
+          },
+          {
+            "traffic": "tcp.callback",
+            "phase": "baseline",
+            "count": 654,
+            "p50Milliseconds": 0,
+            "p99Milliseconds": 0,
+            "maxMilliseconds": 0.014
+          },
+          {
+            "traffic": "tcp.callback",
+            "phase": "fault",
+            "count": 76,
+            "p50Milliseconds": 256.52579464391806,
+            "p99Milliseconds": 273.74910642065197,
+            "maxMilliseconds": 269.494
+          },
+          {
+            "traffic": "tcp.callback",
+            "phase": "recovery",
+            "count": 631,
+            "p50Milliseconds": 0,
+            "p99Milliseconds": 0,
+            "maxMilliseconds": 0
+          },
+          {
+            "traffic": "tcp.callback",
+            "phase": "transition",
+            "count": 1,
+            "p50Milliseconds": 267.88320613678474,
+            "p99Milliseconds": 267.88320613678474,
+            "maxMilliseconds": 262.706
+          },
+          {
+            "traffic": "tcp.normal",
+            "phase": "baseline",
+            "count": 1057132,
+            "p50Milliseconds": 0.2142694823049509,
+            "p99Milliseconds": 1.8367820928031817,
+            "maxMilliseconds": 48.812
+          },
+          {
+            "traffic": "tcp.normal",
+            "phase": "fault",
+            "count": 1034282,
+            "p50Milliseconds": 0.2142694823049509,
+            "p99Milliseconds": 1.7974022122222586,
+            "maxMilliseconds": 192.861
+          },
+          {
+            "traffic": "tcp.normal",
+            "phase": "recovery",
+            "count": 1155390,
+            "p50Milliseconds": 0.19640298565221642,
+            "p99Milliseconds": 1.5112699734420474,
+            "maxMilliseconds": 49.158
+          },
+          {
+            "traffic": "tcp.normal",
+            "phase": "transition",
+            "count": 2451,
+            "p50Milliseconds": 0.19640298565221642,
+            "p99Milliseconds": 1.6481420999160363,
+            "maxMilliseconds": 16.097
+          },
+          {
+            "traffic": "tcp.slowcallback",
+            "phase": "baseline",
+            "count": 653,
+            "p50Milliseconds": 0.569566012209097,
+            "p99Milliseconds": 15.352181258631576,
+            "maxMilliseconds": 32.765
+          },
+          {
+            "traffic": "tcp.slowcallback",
+            "phase": "fault",
+            "count": 647,
+            "p50Milliseconds": 0.557339959124612,
+            "p99Milliseconds": 16.03192466524488,
+            "maxMilliseconds": 19.056
+          },
+          {
+            "traffic": "tcp.slowcallback",
+            "phase": "recovery",
+            "count": 631,
+            "p50Milliseconds": 0.7551349867210236,
+            "p99Milliseconds": 16.383,
+            "maxMilliseconds": 48.475
+          },
+          {
+            "traffic": "tcp.slowcallback",
+            "phase": "transition",
+            "count": 2,
+            "p50Milliseconds": 0.7551349867210236,
+            "p99Milliseconds": 0.9795857594353394,
+            "maxMilliseconds": 0.959
+          },
+          {
+            "traffic": "tcp.slowcallback.connect",
+            "phase": "recovery",
+            "count": 1,
+            "p50Milliseconds": 1.3560423225955751,
+            "p99Milliseconds": 1.3560423225955751,
+            "maxMilliseconds": 1.356
+          },
+          {
+            "traffic": "tcp.slowread",
+            "phase": "baseline",
+            "count": 185,
+            "p50Milliseconds": 0.8416268048148301,
+            "p99Milliseconds": 5.918460585377983,
+            "maxMilliseconds": 32.914
+          },
+          {
+            "traffic": "tcp.slowread",
+            "phase": "recovery",
+            "count": 181,
+            "p50Milliseconds": 0.7886119426088657,
+            "p99Milliseconds": 16.383,
+            "maxMilliseconds": 16.482
+          },
+          {
+            "traffic": "tcp.slowread",
+            "phase": "transition",
+            "count": 1,
+            "p50Milliseconds": 0.8789330806387087,
+            "p99Milliseconds": 0.8789330806387087,
+            "maxMilliseconds": 0.864
+          },
+          {
+            "traffic": "tcp.slowread.connect",
+            "phase": "fault",
+            "count": 9,
+            "p50Milliseconds": 3.8372953146578945,
+            "p99Milliseconds": 5.791618751480198,
+            "maxMilliseconds": 5.715
+          },
+          {
+            "traffic": "tcp.slowread.connect",
+            "phase": "recovery",
+            "count": 1,
+            "p50Milliseconds": 3.0235399468840947,
+            "p99Milliseconds": 3.0235399468840947,
+            "maxMilliseconds": 3.004
+          }
+        ],
+        "latencyInterpretation": "Every successful traffic/phase distribution retained, including transition and reconnect groups. No averaged or pooled quantile.",
+        "checkpoints": [
+          {
+            "name": "warmup",
+            "queueRegistrations": 44,
+            "queueGroups": 4,
+            "cpuSeconds": 0.515625,
+            "totalAllocatedBytes": 5970928,
+            "totalGcPauseSeconds": 0.007377,
+            "managedBytes": 4858608,
+            "threadPoolThreads": 10,
+            "pendingThreadPoolWork": 0
+          },
+          {
+            "name": "drained",
+            "queueRegistrations": 44,
+            "queueGroups": 4,
+            "cpuSeconds": 448.609375,
+            "totalAllocatedBytes": 35510470304,
+            "totalGcPauseSeconds": 5.719536,
+            "managedBytes": 23887352,
+            "threadPoolThreads": 24,
+            "pendingThreadPoolWork": 0
+          },
+          {
+            "name": "cleanup",
+            "queueRegistrations": 0,
+            "queueGroups": 0,
+            "cpuSeconds": 448.65625,
+            "totalAllocatedBytes": 35510803792,
+            "totalGcPauseSeconds": 5.72444,
+            "managedBytes": 22282016,
+            "threadPoolThreads": 24,
+            "pendingThreadPoolWork": 0
+          },
+          {
+            "name": "released",
+            "queueRegistrations": 0,
+            "queueGroups": 0,
+            "cpuSeconds": 448.671875,
+            "totalAllocatedBytes": 35510818832,
+            "totalGcPauseSeconds": 5.729496,
+            "managedBytes": 22282696,
+            "threadPoolThreads": 24,
+            "pendingThreadPoolWork": 0
+          }
+        ],
+        "observedQueues": [
+          {
+            "name": "client.channel.receive",
+            "maxObservedDepth": 290.0,
+            "maxObservedSumHighWatermark": 290.0,
+            "maxObservedCapacity": 19000.0,
+            "maxObservedEnqueueWaitCount": 0.0,
+            "maxObservedEnqueueWaitMilliseconds": 0.0,
+            "maxObservedRejected": 0.0
+          },
+          {
+            "name": "message-engine.shard",
+            "maxObservedDepth": 2.0,
+            "maxObservedSumHighWatermark": 139.0,
+            "maxObservedCapacity": 4096.0,
+            "maxObservedEnqueueWaitCount": 0.0,
+            "maxObservedEnqueueWaitMilliseconds": 0.0,
+            "maxObservedRejected": 0.0
+          },
+          {
+            "name": "pipeline.response",
+            "maxObservedDepth": 74.0,
+            "maxObservedSumHighWatermark": 92.0,
+            "maxObservedCapacity": 50000.0,
+            "maxObservedEnqueueWaitCount": 2.0,
+            "maxObservedEnqueueWaitMilliseconds": 48.8345,
+            "maxObservedRejected": 0.0
+          },
+          {
+            "name": "transport.tcp.send",
+            "maxObservedDepth": 1.0,
+            "maxObservedSumHighWatermark": 80.0,
+            "maxObservedCapacity": 11520.0,
+            "maxObservedEnqueueWaitCount": 0.0,
+            "maxObservedEnqueueWaitMilliseconds": 0.0,
+            "maxObservedRejected": 0.0
+          }
+        ],
+        "queueInterpretation": "Maxima over sample/checkpoint snapshots of currently registered instances, not lifetime totals across retired generations. Send-slot and node write-permit waits are not instrumented by these queues.",
+        "environment": {
+          "runtime": ".NET 10.0.15",
+          "serverGc": false,
+          "gcLatencyMode": "Interactive",
+          "options": {
+            "duration": "00:01:00",
+            "sampleInterval": "00:00:10",
+            "concurrency": 32,
+            "connections": 8,
+            "concurrencyPerConnection": 2,
+            "payloadBytes": 1024,
+            "responseBytes": 0,
+            "requestTimeout": "00:00:02",
+            "seed": 20261011,
+            "outputDirectory": "artifacts/diagnostics/send-contracts-20261120/client-before"
+          },
+          "build": [
+            {
+              "name": "PulseRPC.Benchmark",
+              "version": "1.1.21+d2272085dcac9c3b629ff4df4c5ffd862b90e435",
+              "moduleId": "b9fbb90d-8d11-444a-a816-6ee9451a3b5f"
+            },
+            {
+              "name": "PulseRPC.Server",
+              "version": "1.1.21+d2272085dcac9c3b629ff4df4c5ffd862b90e435",
+              "moduleId": "3afa4c81-c4f3-4270-a15c-5c27b5feacb2"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "client-profile",
+      "scenario": "client",
+      "requestedSeconds": 60,
+      "profiled": true,
+      "exitCode": 0,
+      "timedOut": false,
+      "startedUtc": "2026-11-20T15:05:56.0874658+00:00",
+      "finishedUtc": "2026-11-20T15:06:57.6438319+00:00",
+      "host": {
+        "samples": 12,
+        "seconds": 61.3424253,
+        "weightedMeanHostCpuPercent": 91.16286375137832,
+        "maximumHostCpuPercent": 94.02492668621701,
+        "benchmarkKnownSeconds": 53.404456200000006,
+        "weightedMeanBenchmarkCores": 8.525270957627608,
+        "maximumSamplerReadMilliseconds": 429.2679,
+        "backgroundTopSeen": [
+          {
+            "name": "System",
+            "weightedCoresWhileInTopList": 1.9588011219500996,
+            "maxSingleProcessCores": 2.160649096178555
+          },
+          {
+            "name": "AlibabaProtect",
+            "weightedCoresWhileInTopList": 0.8808708643472823,
+            "maxSingleProcessCores": 0.951607686432185
+          },
+          {
+            "name": "WmiPrvSE",
+            "weightedCoresWhileInTopList": 0.5610232802161238,
+            "maxSingleProcessCores": 0.5984644928191432
+          },
+          {
+            "name": "Unity",
+            "weightedCoresWhileInTopList": 0.44397722357082,
+            "maxSingleProcessCores": 0.9823790207252969
+          },
+          {
+            "name": "svchost",
+            "weightedCoresWhileInTopList": 0.2805585913148184,
+            "maxSingleProcessCores": 0.31686088216226943
+          },
+          {
+            "name": "chrome",
+            "weightedCoresWhileInTopList": 0.14093996384473034,
+            "maxSingleProcessCores": 0.17405291378501908
+          }
+        ],
+        "interpretation": "Whole process lifecycle, including startup/cleanup. Background list includes profiler, sampler and system work; top-list contributions are incomplete process accounting. Missing/exited process samples and unattributed CPU remain in raw data. No causal attribution to a named application."
+      },
+      "result": {
+        "successCount": 3266335,
+        "successPerSecond": 54418.342089192345,
+        "activeSeconds": 60.0226849,
+        "expectedFailures": 806.0,
+        "hasFailures": false,
+        "unexpectedFailures": 0,
+        "dataMismatches": 0,
+        "invariantFailures": 0,
+        "releasedQueueRegistrations": 0,
+        "releasedQueues": 0,
+        "clusterOperationAccounting": null,
+        "latency": [
+          {
+            "traffic": "kcp.loss",
+            "phase": "baseline",
+            "count": 3985,
+            "p50Milliseconds": 10.17229919650598,
+            "p99Milliseconds": 13.19213679932829,
+            "maxMilliseconds": 32.655
+          },
+          {
+            "traffic": "kcp.loss",
+            "phase": "fault",
+            "count": 1825,
+            "p50Milliseconds": 10.62270963170107,
+            "p99Milliseconds": 88.75149152405619,
+            "maxMilliseconds": 118.765
+          },
+          {
+            "traffic": "kcp.loss",
+            "phase": "recovery",
+            "count": 3977,
+            "p50Milliseconds": 10.17229919650598,
+            "p99Milliseconds": 12.63279108174185,
+            "maxMilliseconds": 19.629
+          },
+          {
+            "traffic": "kcp.loss",
+            "phase": "transition",
+            "count": 4,
+            "p50Milliseconds": 8.553690825645374,
+            "p99Milliseconds": 9.954306372960001,
+            "maxMilliseconds": 9.852
+          },
+          {
+            "traffic": "kcp.loss.connect",
+            "phase": "recovery",
+            "count": 1,
+            "p50Milliseconds": 4.6634782479634085,
+            "p99Milliseconds": 4.6634782479634085,
+            "maxMilliseconds": 4.63
+          },
+          {
+            "traffic": "kcp.normal",
+            "phase": "baseline",
+            "count": 31884,
+            "p50Milliseconds": 10.17229919650598,
+            "p99Milliseconds": 12.909435083123807,
+            "maxMilliseconds": 53.991
+          },
+          {
+            "traffic": "kcp.normal",
+            "phase": "fault",
+            "count": 31936,
+            "p50Milliseconds": 10.17229919650598,
+            "p99Milliseconds": 12.909435083123807,
+            "maxMilliseconds": 37.559
+          },
+          {
+            "traffic": "kcp.normal",
+            "phase": "recovery",
+            "count": 31980,
+            "p50Milliseconds": 10.17229919650598,
+            "p99Milliseconds": 12.63279108174185,
+            "maxMilliseconds": 21.079
+          },
+          {
+            "traffic": "kcp.normal",
+            "phase": "transition",
+            "count": 48,
+            "p50Milliseconds": 10.17229919650598,
+            "p99Milliseconds": 11.584237502960395,
+            "maxMilliseconds": 11.369
+          },
+          {
+            "traffic": "tcp.callback",
+            "phase": "baseline",
+            "count": 972,
+            "p50Milliseconds": 0,
+            "p99Milliseconds": 0,
+            "maxMilliseconds": 0.004
+          },
+          {
+            "traffic": "tcp.callback",
+            "phase": "fault",
+            "count": 79,
+            "p50Milliseconds": 251.0289544154469,
+            "p99Milliseconds": 256.52579464391806,
+            "maxMilliseconds": 252.422
+          },
+          {
+            "traffic": "tcp.callback",
+            "phase": "recovery",
+            "count": 973,
+            "p50Milliseconds": 0,
+            "p99Milliseconds": 0,
+            "maxMilliseconds": 0.005
+          },
+          {
+            "traffic": "tcp.callback",
+            "phase": "transition",
+            "count": 1,
+            "p50Milliseconds": 0,
+            "p99Milliseconds": 0,
+            "maxMilliseconds": 0
+          },
+          {
+            "traffic": "tcp.normal",
+            "phase": "baseline",
+            "count": 1013133,
+            "p50Milliseconds": 0.255,
+            "p99Milliseconds": 1.7588661612774175,
+            "maxMilliseconds": 54.137
+          },
+          {
+            "traffic": "tcp.normal",
+            "phase": "fault",
+            "count": 1055361,
+            "p50Milliseconds": 0.24951444789445124,
+            "p99Milliseconds": 1.6128043853904759,
+            "maxMilliseconds": 49.27
+          },
+          {
+            "traffic": "tcp.normal",
+            "phase": "recovery",
+            "count": 1085093,
+            "p50Milliseconds": 0.24414643985883486,
+            "p99Milliseconds": 1.5782238852177313,
+            "maxMilliseconds": 11.999
+          },
+          {
+            "traffic": "tcp.normal",
+            "phase": "transition",
+            "count": 1752,
+            "p50Milliseconds": 0.23375303506039583,
+            "p99Milliseconds": 1.3560423225955751,
+            "maxMilliseconds": 2.082
+          },
+          {
+            "traffic": "tcp.slowcallback",
+            "phase": "baseline",
+            "count": 972,
+            "p50Milliseconds": 0.3770674933605118,
+            "p99Milliseconds": 2.2812640488363876,
+            "maxMilliseconds": 25.112
+          },
+          {
+            "traffic": "tcp.slowcallback",
+            "phase": "fault",
+            "count": 976,
+            "p50Milliseconds": 0.3382605806488938,
+            "p99Milliseconds": 2.184503540586135,
+            "maxMilliseconds": 6.771
+          },
+          {
+            "traffic": "tcp.slowcallback",
+            "phase": "recovery",
+            "count": 973,
+            "p50Milliseconds": 0.3456894200158445,
+            "p99Milliseconds": 2.00311558315561,
+            "maxMilliseconds": 5.147
+          },
+          {
+            "traffic": "tcp.slowcallback",
+            "phase": "transition",
+            "count": 2,
+            "p50Milliseconds": 0.21898327015967717,
+            "p99Milliseconds": 0.39380597130443284,
+            "maxMilliseconds": 0.39
+          },
+          {
+            "traffic": "tcp.slowcallback.connect",
+            "phase": "recovery",
+            "count": 1,
+            "p50Milliseconds": 1.8770242804831667,
+            "p99Milliseconds": 1.8770242804831667,
+            "maxMilliseconds": 1.877
+          },
+          {
+            "traffic": "tcp.slowread",
+            "phase": "baseline",
+            "count": 199,
+            "p50Milliseconds": 0.4486005530555647,
+            "p99Milliseconds": 2.833247438261928,
+            "maxMilliseconds": 2.836
+          },
+          {
+            "traffic": "tcp.slowread",
+            "phase": "recovery",
+            "count": 198,
+            "p50Milliseconds": 0.5453758851465337,
+            "p99Milliseconds": 2.0918453604436307,
+            "maxMilliseconds": 5.797
+          },
+          {
+            "traffic": "tcp.slowread.connect",
+            "phase": "fault",
+            "count": 9,
+            "p50Milliseconds": 3.4433117168792147,
+            "p99Milliseconds": 7.1926088488890345,
+            "maxMilliseconds": 7.049
+          },
+          {
+            "traffic": "tcp.slowread.connect",
+            "phase": "recovery",
+            "count": 1,
+            "p50Milliseconds": 2.7725153601267563,
+            "p99Milliseconds": 2.7725153601267563,
+            "maxMilliseconds": 2.718
+          }
+        ],
+        "latencyInterpretation": "Every successful traffic/phase distribution retained, including transition and reconnect groups. No averaged or pooled quantile.",
+        "checkpoints": [
+          {
+            "name": "warmup",
+            "queueRegistrations": 44,
+            "queueGroups": 4,
+            "cpuSeconds": 0.625,
+            "totalAllocatedBytes": 6713688,
+            "totalGcPauseSeconds": 0.0077,
+            "managedBytes": 4765560,
+            "threadPoolThreads": 10,
+            "pendingThreadPoolWork": 0
+          },
+          {
+            "name": "drained",
+            "queueRegistrations": 42,
+            "queueGroups": 4,
+            "cpuSeconds": 516.140625,
+            "totalAllocatedBytes": 35643512208,
+            "totalGcPauseSeconds": 5.440308,
+            "managedBytes": 18635304,
+            "threadPoolThreads": 24,
+            "pendingThreadPoolWork": 0
+          },
+          {
+            "name": "cleanup",
+            "queueRegistrations": 0,
+            "queueGroups": 0,
+            "cpuSeconds": 516.21875,
+            "totalAllocatedBytes": 35643881800,
+            "totalGcPauseSeconds": 5.446493,
+            "managedBytes": 20386136,
+            "threadPoolThreads": 24,
+            "pendingThreadPoolWork": 0
+          },
+          {
+            "name": "released",
+            "queueRegistrations": 0,
+            "queueGroups": 0,
+            "cpuSeconds": 516.21875,
+            "totalAllocatedBytes": 35643897272,
+            "totalGcPauseSeconds": 5.450976,
+            "managedBytes": 20386816,
+            "threadPoolThreads": 24,
+            "pendingThreadPoolWork": 0
+          }
+        ],
+        "observedQueues": [
+          {
+            "name": "client.channel.receive",
+            "maxObservedDepth": 452.0,
+            "maxObservedSumHighWatermark": 452.0,
+            "maxObservedCapacity": 19000.0,
+            "maxObservedEnqueueWaitCount": 0.0,
+            "maxObservedEnqueueWaitMilliseconds": 0.0,
+            "maxObservedRejected": 0.0
+          },
+          {
+            "name": "message-engine.shard",
+            "maxObservedDepth": 2.0,
+            "maxObservedSumHighWatermark": 49.0,
+            "maxObservedCapacity": 4096.0,
+            "maxObservedEnqueueWaitCount": 0.0,
+            "maxObservedEnqueueWaitMilliseconds": 0.0,
+            "maxObservedRejected": 0.0
+          },
+          {
+            "name": "pipeline.response",
+            "maxObservedDepth": 68.0,
+            "maxObservedSumHighWatermark": 87.0,
+            "maxObservedCapacity": 50000.0,
+            "maxObservedEnqueueWaitCount": 3.0,
+            "maxObservedEnqueueWaitMilliseconds": 17.3381,
+            "maxObservedRejected": 0.0
+          },
+          {
+            "name": "transport.tcp.send",
+            "maxObservedDepth": 1.0,
+            "maxObservedSumHighWatermark": 70.0,
+            "maxObservedCapacity": 11520.0,
+            "maxObservedEnqueueWaitCount": 0.0,
+            "maxObservedEnqueueWaitMilliseconds": 0.0,
+            "maxObservedRejected": 0.0
+          }
+        ],
+        "queueInterpretation": "Maxima over sample/checkpoint snapshots of currently registered instances, not lifetime totals across retired generations. Send-slot and node write-permit waits are not instrumented by these queues.",
+        "environment": {
+          "runtime": ".NET 10.0.15",
+          "serverGc": false,
+          "gcLatencyMode": "Interactive",
+          "options": {
+            "duration": "00:01:00",
+            "sampleInterval": "00:00:10",
+            "concurrency": 32,
+            "connections": 8,
+            "concurrencyPerConnection": 2,
+            "payloadBytes": 1024,
+            "responseBytes": 0,
+            "requestTimeout": "00:00:02",
+            "seed": 20261011,
+            "outputDirectory": "artifacts/diagnostics/send-contracts-20261120/client-profile"
+          },
+          "build": [
+            {
+              "name": "PulseRPC.Benchmark",
+              "version": "1.1.21+d2272085dcac9c3b629ff4df4c5ffd862b90e435",
+              "moduleId": "b9fbb90d-8d11-444a-a816-6ee9451a3b5f"
+            },
+            {
+              "name": "PulseRPC.Server",
+              "version": "1.1.21+d2272085dcac9c3b629ff4df4c5ffd862b90e435",
+              "moduleId": "3afa4c81-c4f3-4270-a15c-5c27b5feacb2"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "client-after",
+      "scenario": "client",
+      "requestedSeconds": 60,
+      "profiled": false,
+      "exitCode": 0,
+      "timedOut": false,
+      "startedUtc": "2026-11-20T15:06:57.6645828+00:00",
+      "finishedUtc": "2026-11-20T15:07:58.9365294+00:00",
+      "host": {
+        "samples": 12,
+        "seconds": 61.049176,
+        "weightedMeanHostCpuPercent": 86.96057667219677,
+        "maximumHostCpuPercent": 91.5358040201005,
+        "benchmarkKnownSeconds": 53.9725768,
+        "weightedMeanBenchmarkCores": 8.361916414399628,
+        "maximumSamplerReadMilliseconds": 379.4922,
+        "backgroundTopSeen": [
+          {
+            "name": "System",
+            "weightedCoresWhileInTopList": 1.949233551829485,
+            "maxSingleProcessCores": 2.134048217474621
+          },
+          {
+            "name": "AlibabaProtect",
+            "weightedCoresWhileInTopList": 0.8897091496755821,
+            "maxSingleProcessCores": 0.9830967165377401
+          },
+          {
+            "name": "WmiPrvSE",
+            "weightedCoresWhileInTopList": 0.546872710296302,
+            "maxSingleProcessCores": 0.6462553380690924
+          },
+          {
+            "name": "svchost",
+            "weightedCoresWhileInTopList": 0.27230972040426155,
+            "maxSingleProcessCores": 0.39493381770888986
+          },
+          {
+            "name": "chrome",
+            "weightedCoresWhileInTopList": 0.1925889124754448,
+            "maxSingleProcessCores": 0.23657291168621544
+          },
+          {
+            "name": "ChatGPT",
+            "weightedCoresWhileInTopList": 0.10729915437160874,
+            "maxSingleProcessCores": 0.5009732310280136
+          }
+        ],
+        "interpretation": "Whole process lifecycle, including startup/cleanup. Background list includes profiler, sampler and system work; top-list contributions are incomplete process accounting. Missing/exited process samples and unattributed CPU remain in raw data. No causal attribution to a named application."
+      },
+      "result": {
+        "successCount": 3361382,
+        "successPerSecond": 55995.749497716824,
+        "activeSeconds": 60.0292349,
+        "expectedFailures": 1191.0,
+        "hasFailures": false,
+        "unexpectedFailures": 0,
+        "dataMismatches": 0,
+        "invariantFailures": 0,
+        "releasedQueueRegistrations": 0,
+        "releasedQueues": 0,
+        "clusterOperationAccounting": null,
+        "latency": [
+          {
+            "traffic": "kcp.loss",
+            "phase": "baseline",
+            "count": 2586,
+            "p50Milliseconds": 15.688372150965431,
+            "p99Milliseconds": 30.705362517263154,
+            "maxMilliseconds": 49.376
+          },
+          {
+            "traffic": "kcp.loss",
+            "phase": "fault",
+            "count": 1436,
+            "p50Milliseconds": 16.383,
+            "p99Milliseconds": 94.71036936604773,
+            "maxMilliseconds": 137.538
+          },
+          {
+            "traffic": "kcp.loss",
+            "phase": "recovery",
+            "count": 2559,
+            "p50Milliseconds": 15.688372150965431,
+            "p99Milliseconds": 30.705362517263154,
+            "maxMilliseconds": 46.709
+          },
+          {
+            "traffic": "kcp.loss",
+            "phase": "transition",
+            "count": 4,
+            "p50Milliseconds": 15.352181258631576,
+            "p99Milliseconds": 48.391639150145515,
+            "maxMilliseconds": 47.526
+          },
+          {
+            "traffic": "kcp.loss.connect",
+            "phase": "recovery",
+            "count": 1,
+            "p50Milliseconds": 1.4788651463444957,
+            "p99Milliseconds": 1.4788651463444957,
+            "maxMilliseconds": 1.458
+          },
+          {
+            "traffic": "kcp.normal",
+            "phase": "baseline",
+            "count": 20831,
+            "p50Milliseconds": 15.688372150965431,
+            "p99Milliseconds": 30.705362517263154,
+            "maxMilliseconds": 62.44
+          },
+          {
+            "traffic": "kcp.normal",
+            "phase": "fault",
+            "count": 20399,
+            "p50Milliseconds": 15.688372150965431,
+            "p99Milliseconds": 31.377744301930864,
+            "maxMilliseconds": 61.046
+          },
+          {
+            "traffic": "kcp.normal",
+            "phase": "recovery",
+            "count": 20541,
+            "p50Milliseconds": 15.688372150965431,
+            "p99Milliseconds": 24.19531957507276,
+            "maxMilliseconds": 61.148
+          },
+          {
+            "traffic": "kcp.normal",
+            "phase": "transition",
+            "count": 40,
+            "p50Milliseconds": 16.03192466524488,
+            "p99Milliseconds": 19.482969372204582,
+            "maxMilliseconds": 19.223
+          },
+          {
+            "traffic": "tcp.callback",
+            "phase": "baseline",
+            "count": 652,
+            "p50Milliseconds": 0,
+            "p99Milliseconds": 0,
+            "maxMilliseconds": 0.375
+          },
+          {
+            "traffic": "tcp.callback",
+            "phase": "fault",
+            "count": 77,
+            "p50Milliseconds": 256.52579464391806,
+            "p99Milliseconds": 285.8690590718013,
+            "maxMilliseconds": 280.923
+          },
+          {
+            "traffic": "tcp.callback",
+            "phase": "recovery",
+            "count": 643,
+            "p50Milliseconds": 0,
+            "p99Milliseconds": 0,
+            "maxMilliseconds": 0
+          },
+          {
+            "traffic": "tcp.callback",
+            "phase": "transition",
+            "count": 1,
+            "p50Milliseconds": 251.0289544154469,
+            "p99Milliseconds": 251.0289544154469,
+            "maxMilliseconds": 250.632
+          },
+          {
+            "traffic": "tcp.normal",
+            "phase": "baseline",
+            "count": 1043683,
+            "p50Milliseconds": 0.22872276160039773,
+            "p99Milliseconds": 1.7211558584396074,
+            "maxMilliseconds": 43.336
+          },
+          {
+            "traffic": "tcp.normal",
+            "phase": "fault",
+            "count": 1103339,
+            "p50Milliseconds": 0.21898327015967717,
+            "p99Milliseconds": 1.5112699734420474,
+            "maxMilliseconds": 44.62
+          },
+          {
+            "traffic": "tcp.normal",
+            "phase": "recovery",
+            "count": 1140182,
+            "p50Milliseconds": 0.21898327015967717,
+            "p99Milliseconds": 1.416123719130964,
+            "maxMilliseconds": 43.781
+          },
+          {
+            "traffic": "tcp.normal",
+            "phase": "transition",
+            "count": 2090,
+            "p50Milliseconds": 0.23375303506039583,
+            "p99Milliseconds": 3.7550485609663333,
+            "maxMilliseconds": 6.276
+          },
+          {
+            "traffic": "tcp.slowcallback",
+            "phase": "baseline",
+            "count": 652,
+            "p50Milliseconds": 0.511,
+            "p99Milliseconds": 15.688372150965431,
+            "maxMilliseconds": 33.551
+          },
+          {
+            "traffic": "tcp.slowcallback",
+            "phase": "fault",
+            "count": 640,
+            "p50Milliseconds": 0.4295389646099018,
+            "p99Milliseconds": 16.383,
+            "maxMilliseconds": 32.68
+          },
+          {
+            "traffic": "tcp.slowcallback",
+            "phase": "recovery",
+            "count": 643,
+            "p50Milliseconds": 0.5000288957889024,
+            "p99Milliseconds": 2.7725153601267563,
+            "maxMilliseconds": 31.593
+          },
+          {
+            "traffic": "tcp.slowcallback",
+            "phase": "transition",
+            "count": 1,
+            "p50Milliseconds": 3.8372953146578945,
+            "p99Milliseconds": 3.8372953146578945,
+            "maxMilliseconds": 3.805
+          },
+          {
+            "traffic": "tcp.slowcallback.connect",
+            "phase": "recovery",
+            "count": 1,
+            "p50Milliseconds": 1.0454226802218154,
+            "p99Milliseconds": 1.0454226802218154,
+            "maxMilliseconds": 1.035
+          },
+          {
+            "traffic": "tcp.slowread",
+            "phase": "baseline",
+            "count": 184,
+            "p50Milliseconds": 0.6775211612977876,
+            "p99Milliseconds": 16.383,
+            "maxMilliseconds": 18.074
+          },
+          {
+            "traffic": "tcp.slowread",
+            "phase": "recovery",
+            "count": 182,
+            "p50Milliseconds": 0.569566012209097,
+            "p99Milliseconds": 5.791618751480198,
+            "maxMilliseconds": 15.533
+          },
+          {
+            "traffic": "tcp.slowread",
+            "phase": "transition",
+            "count": 5,
+            "p50Milliseconds": 844.3597551570107,
+            "p99Milliseconds": 862.8488481303859,
+            "maxMilliseconds": 845.539
+          },
+          {
+            "traffic": "tcp.slowread.connect",
+            "phase": "fault",
+            "count": 9,
+            "p50Milliseconds": 3.518732322554835,
+            "p99Milliseconds": 5.546030720253512,
+            "maxMilliseconds": 5.472
+          },
+          {
+            "traffic": "tcp.slowread.connect",
+            "phase": "recovery",
+            "count": 1,
+            "p50Milliseconds": 2.5980163603286694,
+            "p99Milliseconds": 2.5980163603286694,
+            "maxMilliseconds": 2.557
+          }
+        ],
+        "latencyInterpretation": "Every successful traffic/phase distribution retained, including transition and reconnect groups. No averaged or pooled quantile.",
+        "checkpoints": [
+          {
+            "name": "warmup",
+            "queueRegistrations": 44,
+            "queueGroups": 4,
+            "cpuSeconds": 0.5625,
+            "totalAllocatedBytes": 6495824,
+            "totalGcPauseSeconds": 0.00733,
+            "managedBytes": 5394336,
+            "threadPoolThreads": 10,
+            "pendingThreadPoolWork": 0
+          },
+          {
+            "name": "drained",
+            "queueRegistrations": 44,
+            "queueGroups": 4,
+            "cpuSeconds": 504.890625,
+            "totalAllocatedBytes": 35987315480,
+            "totalGcPauseSeconds": 5.259285,
+            "managedBytes": 23814864,
+            "threadPoolThreads": 25,
+            "pendingThreadPoolWork": 0
+          },
+          {
+            "name": "cleanup",
+            "queueRegistrations": 0,
+            "queueGroups": 0,
+            "cpuSeconds": 504.953125,
+            "totalAllocatedBytes": 35987747160,
+            "totalGcPauseSeconds": 5.264028,
+            "managedBytes": 22310760,
+            "threadPoolThreads": 25,
+            "pendingThreadPoolWork": 0
+          },
+          {
+            "name": "released",
+            "queueRegistrations": 0,
+            "queueGroups": 0,
+            "cpuSeconds": 504.96875,
+            "totalAllocatedBytes": 35987762496,
+            "totalGcPauseSeconds": 5.268439,
+            "managedBytes": 22311200,
+            "threadPoolThreads": 25,
+            "pendingThreadPoolWork": 0
+          }
+        ],
+        "observedQueues": [
+          {
+            "name": "client.channel.receive",
+            "maxObservedDepth": 282.0,
+            "maxObservedSumHighWatermark": 282.0,
+            "maxObservedCapacity": 19000.0,
+            "maxObservedEnqueueWaitCount": 0.0,
+            "maxObservedEnqueueWaitMilliseconds": 0.0,
+            "maxObservedRejected": 0.0
+          },
+          {
+            "name": "message-engine.shard",
+            "maxObservedDepth": 1.0,
+            "maxObservedSumHighWatermark": 85.0,
+            "maxObservedCapacity": 4096.0,
+            "maxObservedEnqueueWaitCount": 0.0,
+            "maxObservedEnqueueWaitMilliseconds": 0.0,
+            "maxObservedRejected": 0.0
+          },
+          {
+            "name": "pipeline.response",
+            "maxObservedDepth": 70.0,
+            "maxObservedSumHighWatermark": 91.0,
+            "maxObservedCapacity": 50000.0,
+            "maxObservedEnqueueWaitCount": 1.0,
+            "maxObservedEnqueueWaitMilliseconds": 10.5318,
+            "maxObservedRejected": 0.0
+          },
+          {
+            "name": "transport.tcp.send",
+            "maxObservedDepth": 0.0,
+            "maxObservedSumHighWatermark": 69.0,
+            "maxObservedCapacity": 11520.0,
+            "maxObservedEnqueueWaitCount": 0.0,
+            "maxObservedEnqueueWaitMilliseconds": 0.0,
+            "maxObservedRejected": 0.0
+          }
+        ],
+        "queueInterpretation": "Maxima over sample/checkpoint snapshots of currently registered instances, not lifetime totals across retired generations. Send-slot and node write-permit waits are not instrumented by these queues.",
+        "environment": {
+          "runtime": ".NET 10.0.15",
+          "serverGc": false,
+          "gcLatencyMode": "Interactive",
+          "options": {
+            "duration": "00:01:00",
+            "sampleInterval": "00:00:10",
+            "concurrency": 32,
+            "connections": 8,
+            "concurrencyPerConnection": 2,
+            "payloadBytes": 1024,
+            "responseBytes": 0,
+            "requestTimeout": "00:00:02",
+            "seed": 20261011,
+            "outputDirectory": "artifacts/diagnostics/send-contracts-20261120/client-after"
+          },
+          "build": [
+            {
+              "name": "PulseRPC.Benchmark",
+              "version": "1.1.21+d2272085dcac9c3b629ff4df4c5ffd862b90e435",
+              "moduleId": "b9fbb90d-8d11-444a-a816-6ee9451a3b5f"
+            },
+            {
+              "name": "PulseRPC.Server",
+              "version": "1.1.21+d2272085dcac9c3b629ff4df4c5ffd862b90e435",
+              "moduleId": "3afa4c81-c4f3-4270-a15c-5c27b5feacb2"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "cluster-observation",
+      "scenario": "cluster",
+      "requestedSeconds": 60,
+      "profiled": false,
+      "exitCode": 0,
+      "timedOut": false,
+      "startedUtc": "2026-11-20T15:07:58.9536944+00:00",
+      "finishedUtc": "2026-11-20T15:09:00.1670252+00:00",
+      "host": {
+        "samples": 12,
+        "seconds": 61.0049347,
+        "weightedMeanHostCpuPercent": 64.76136343939991,
+        "maximumHostCpuPercent": 76.46516771102101,
+        "benchmarkKnownSeconds": 52.843749900000006,
+        "weightedMeanBenchmarkCores": 6.2753370675415745,
+        "maximumSamplerReadMilliseconds": 304.6676,
+        "backgroundTopSeen": [
+          {
+            "name": "System",
+            "weightedCoresWhileInTopList": 0.8222297095445765,
+            "maxSingleProcessCores": 1.0175437992026204
+          },
+          {
+            "name": "WmiPrvSE",
+            "weightedCoresWhileInTopList": 0.5269163666624245,
+            "maxSingleProcessCores": 0.6372825027735008
+          },
+          {
+            "name": "AlibabaProtect",
+            "weightedCoresWhileInTopList": 0.4917725595847715,
+            "maxSingleProcessCores": 0.5880572728587826
+          },
+          {
+            "name": "python3.10",
+            "weightedCoresWhileInTopList": 0.3395241501203654,
+            "maxSingleProcessCores": 0.9980048218301794
+          },
+          {
+            "name": "svchost",
+            "weightedCoresWhileInTopList": 0.2596679340506371,
+            "maxSingleProcessCores": 0.33423984271857166
+          },
+          {
+            "name": "rg",
+            "weightedCoresWhileInTopList": 0.0895422689711973,
+            "maxSingleProcessCores": 0.26530358323500197
+          }
+        ],
+        "interpretation": "Whole process lifecycle, including startup/cleanup. Background list includes profiler, sampler and system work; top-list contributions are incomplete process accounting. Missing/exited process samples and unattributed CPU remain in raw data. No causal attribution to a named application."
+      },
+      "result": {
+        "successCount": 1265500,
+        "successPerSecond": 21078.22146640952,
+        "activeSeconds": 60.0382723,
+        "expectedFailures": 191.0,
+        "hasFailures": false,
+        "unexpectedFailures": 0,
+        "dataMismatches": 0,
+        "invariantFailures": 0,
+        "releasedQueueRegistrations": 0,
+        "releasedQueues": 0,
+        "clusterOperationAccounting": {
+          "issued": 1265726,
+          "warmupOperations": 32,
+          "recordedOutcomes": 1265691,
+          "shutdownObserved": 3,
+          "accounted": 1265726,
+          "unaccounted": 0,
+          "valid": true,
+          "interpretation": "Recorded outcomes include recovery probes. Shutdown observations are separate; pending is not a completed terminal and fails the run. This equation accounts issued operations, not business-effect exactly-once semantics."
+        },
+        "latency": [
+          {
+            "traffic": "fault-target",
+            "phase": "baseline",
+            "count": 217738,
+            "p50Milliseconds": 1.6128043853904759,
+            "p99Milliseconds": 4.5635280976727755,
+            "maxMilliseconds": 42.691
+          },
+          {
+            "traffic": "fault-target",
+            "phase": "fault",
+            "count": 53329,
+            "p50Milliseconds": 1.7211558584396074,
+            "p99Milliseconds": 10.395065441314678,
+            "maxMilliseconds": 403.337
+          },
+          {
+            "traffic": "fault-target",
+            "phase": "recovery",
+            "count": 217030,
+            "p50Milliseconds": 1.5782238852177313,
+            "p99Milliseconds": 3.4433117168792147,
+            "maxMilliseconds": 25.093
+          },
+          {
+            "traffic": "fault-target",
+            "phase": "transition",
+            "count": 140,
+            "p50Milliseconds": 2.4344961715255726,
+            "p99Milliseconds": 347.4018345844672,
+            "maxMilliseconds": 371.627
+          },
+          {
+            "traffic": "healthy",
+            "phase": "baseline",
+            "count": 152958,
+            "p50Milliseconds": 1.2167480857627864,
+            "p99Milliseconds": 3.6745641856063633,
+            "maxMilliseconds": 25.01
+          },
+          {
+            "traffic": "healthy",
+            "phase": "fault",
+            "count": 447244,
+            "p50Milliseconds": 0.353280929782741,
+            "p99Milliseconds": 2.4878265932400003,
+            "maxMilliseconds": 45.117
+          },
+          {
+            "traffic": "healthy",
+            "phase": "recovery",
+            "count": 176906,
+            "p50Milliseconds": 1.165119561990852,
+            "p99Milliseconds": 2.9587302926889913,
+            "maxMilliseconds": 24.57
+          },
+          {
+            "traffic": "healthy",
+            "phase": "transition",
+            "count": 121,
+            "p50Milliseconds": 1.2985081801643348,
+            "p99Milliseconds": 7.511097121932667,
+            "maxMilliseconds": 7.481
+          },
+          {
+            "traffic": "recovery-probe",
+            "phase": "recovery",
+            "count": 34,
+            "p50Milliseconds": 1.68425360962966,
+            "p99Milliseconds": 5.08564959825299,
+            "maxMilliseconds": 4.985
+          }
+        ],
+        "latencyInterpretation": "Every successful traffic/phase distribution retained, including transition and reconnect groups. No averaged or pooled quantile.",
+        "checkpoints": [
+          {
+            "name": "baseline",
+            "queueRegistrations": 55,
+            "queueGroups": 3,
+            "cpuSeconds": 0.6875,
+            "totalAllocatedBytes": 16830336,
+            "totalGcPauseSeconds": 0.007557,
+            "managedBytes": 14292184,
+            "threadPoolThreads": 10,
+            "pendingThreadPoolWork": 0
+          },
+          {
+            "name": "drained",
+            "queueRegistrations": 54,
+            "queueGroups": 3,
+            "cpuSeconds": 391.90625,
+            "totalAllocatedBytes": 58086762064,
+            "totalGcPauseSeconds": 9.030487,
+            "managedBytes": 29532064,
+            "threadPoolThreads": 20,
+            "pendingThreadPoolWork": 0
+          },
+          {
+            "name": "cleanup",
+            "queueRegistrations": 0,
+            "queueGroups": 0,
+            "cpuSeconds": 391.921875,
+            "totalAllocatedBytes": 58086969296,
+            "totalGcPauseSeconds": 9.035147,
+            "managedBytes": 28657696,
+            "threadPoolThreads": 20,
+            "pendingThreadPoolWork": 0
+          },
+          {
+            "name": "released",
+            "queueRegistrations": 0,
+            "queueGroups": 0,
+            "cpuSeconds": 391.9375,
+            "totalAllocatedBytes": 58086983912,
+            "totalGcPauseSeconds": 9.038676,
+            "managedBytes": 28608408,
+            "threadPoolThreads": 20,
+            "pendingThreadPoolWork": 0
+          }
+        ],
+        "observedQueues": [
+          {
+            "name": "message-engine.shard",
+            "maxObservedDepth": 0.0,
+            "maxObservedSumHighWatermark": 9.0,
+            "maxObservedCapacity": 12288.0,
+            "maxObservedEnqueueWaitCount": 0.0,
+            "maxObservedEnqueueWaitMilliseconds": 0.0,
+            "maxObservedRejected": 0.0
+          },
+          {
+            "name": "pipeline.response",
+            "maxObservedDepth": 4.0,
+            "maxObservedSumHighWatermark": 4.0,
+            "maxObservedCapacity": 150000.0,
+            "maxObservedEnqueueWaitCount": 0.0,
+            "maxObservedEnqueueWaitMilliseconds": 0.0,
+            "maxObservedRejected": 0.0
+          },
+          {
+            "name": "transport.tcp.send",
+            "maxObservedDepth": 2.0,
+            "maxObservedSumHighWatermark": 50.0,
+            "maxObservedCapacity": 10240.0,
+            "maxObservedEnqueueWaitCount": 0.0,
+            "maxObservedEnqueueWaitMilliseconds": 0.0,
+            "maxObservedRejected": 0.0
+          }
+        ],
+        "queueInterpretation": "Maxima over sample/checkpoint snapshots of currently registered instances, not lifetime totals across retired generations. Send-slot and node write-permit waits are not instrumented by these queues.",
+        "environment": {
+          "runtime": ".NET 10.0.15",
+          "serverGc": false,
+          "gcLatencyMode": "Interactive",
+          "options": {
+            "duration": "00:01:00",
+            "sampleInterval": "00:00:10",
+            "concurrency": 32,
+            "connections": 8,
+            "concurrencyPerConnection": 2,
+            "payloadBytes": 1024,
+            "responseBytes": 0,
+            "requestTimeout": "00:00:02",
+            "seed": 20261011,
+            "outputDirectory": "artifacts/diagnostics/send-contracts-20261120/cluster-observation"
+          },
+          "build": [
+            {
+              "name": "PulseRPC.Benchmark",
+              "version": "1.1.21+d2272085dcac9c3b629ff4df4c5ffd862b90e435",
+              "moduleId": "b9fbb90d-8d11-444a-a816-6ee9451a3b5f"
+            },
+            {
+              "name": "PulseRPC.Server",
+              "version": "1.1.21+d2272085dcac9c3b629ff4df4c5ffd862b90e435",
+              "moduleId": "3afa4c81-c4f3-4270-a15c-5c27b5feacb2"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "profiles": [
+    {
+      "run": "fixed-profile",
+      "samples": 134303,
+      "noStack": 0,
+      "allocationTicks": 286024,
+      "estimatedAllocationBytes": 30479843296,
+      "interpretation": "Diagnostics only. Managed thread samples exclude external/native/idle samples and are not exact CPU time. Allocation ticks estimate bytes rather than counting every object. First 3 seconds excluded; inclusive entries overlap. Profiling throughput is not acceptance evidence.",
+      "leafTop12": [
+        {
+          "name": "System.Threading.Thread.<PollGC>g__PollGCWorker|70_0()",
+          "value": 44826,
+          "percent": 33.376767458656914
+        },
+        {
+          "name": "System.Net.Sockets.SocketAsyncEventArgs.DoOperationSendSingleBuffer(class System.Net.Sockets.SafeSocketHandle,value class System.Threading.CancellationToken)",
+          "value": 20101,
+          "percent": 14.966903196503429
+        },
+        {
+          "name": "System.Threading.PortableThreadPool+IOCompletionPoller.Poll()",
+          "value": 19729,
+          "percent": 14.689917574439885
+        },
+        {
+          "name": "System.Threading.LowLevelLifoSemaphore.Wait(int32,bool)",
+          "value": 14867,
+          "percent": 11.069745277469602
+        },
+        {
+          "name": "System.Threading.Monitor.Enter_Slowpath(class System.Object)",
+          "value": 9188,
+          "percent": 6.84124703096729
+        },
+        {
+          "name": "System.Net.Sockets.SocketAsyncEventArgs.DoOperationReceiveSingleBuffer(class System.Net.Sockets.SafeSocketHandle,value class System.Threading.CancellationToken)",
+          "value": 6414,
+          "percent": 4.775768225579474
+        },
+        {
+          "name": "System.Threading.PortableThreadPool+WorkerThread.WorkerThreadStart()",
+          "value": 6371,
+          "percent": 4.743751070340945
+        },
+        {
+          "name": "System.Threading.LowLevelLifoSemaphore.WaitForSignal(int32)",
+          "value": 4526,
+          "percent": 3.3699917351064386
+        },
+        {
+          "name": "System.Threading.LowLevelSpinWaiter.Wait(int32,int32,bool)",
+          "value": 1556,
+          "percent": 1.1585742686313782
+        },
+        {
+          "name": "System.Buffer.MemmoveInternal(unsigned int8&,unsigned int8&,unsigned int)",
+          "value": 1468,
+          "percent": 1.0930507881432283
+        },
+        {
+          "name": "System.Threading.LowLevelLifoSemaphore.ReleaseCore(int32)",
+          "value": 1425,
+          "percent": 1.0610336329047005
+        },
+        {
+          "name": "PulseRPC.Server.Clustering.TransportBackedNodeLink+<AskActorAsync>d__3.MoveNext()",
+          "value": 791,
+          "percent": 0.5889667393878022
+        }
+      ],
+      "callerHeuristicTop12": [
+        {
+          "name": "<no PulseRPC frame>",
+          "value": 66402,
+          "percent": 49.441933538342404
+        },
+        {
+          "name": "PulseRPC.Server.Clustering.TcpNodeClient+<SendCoreAsync>d__22.MoveNext()",
+          "value": 13708,
+          "percent": 10.206771256040446
+        },
+        {
+          "name": "PulseRPC.Shared.Tcp.TcpTransport+<ReceiveLoopAsync>d__88.MoveNext()",
+          "value": 9193,
+          "percent": 6.844969955995026
+        },
+        {
+          "name": "PulseRPC.Shared.Tcp.TcpTransport+<WriteQueuedBufferAsync>d__85.MoveNext()",
+          "value": 8567,
+          "percent": 6.378859742522505
+        },
+        {
+          "name": "PulseRPC.Server.Clustering.ClusterInternalHub.ValidateCallerSnapshot(class PulseRPC.Clustering.NodeCallerContextSnapshot)",
+          "value": 2845,
+          "percent": 2.1183443407816656
+        },
+        {
+          "name": "PulseRPC.Clustering.NodeCallerContextSnapshot.MemoryPack.IMemoryPackable<PulseRPC.Clustering.NodeCallerContextSnapshot>.Serialize(value class MemoryPack.MemoryPackWriter`1<!!0>&,class PulseRPC.Clustering.NodeCallerContextSnapshot&)",
+          "value": 2002,
+          "percent": 1.4906591811054108
+        },
+        {
+          "name": "PulseRPC.Benchmark.Clustering.ThreeNodeTcpTopology+<InvokeCoreAsync>d__30.MoveNext()",
+          "value": 1993,
+          "percent": 1.4839579160554865
+        },
+        {
+          "name": "PulseRPC.Server.Clustering.TcpNodeTransportConnection+<AskCoreAsync>d__14.MoveNext()",
+          "value": 1758,
+          "percent": 1.3089804397519043
+        },
+        {
+          "name": "PulseRPC.Clustering.NodeClaimsIdentitySnapshot.MemoryPack.IMemoryPackable<PulseRPC.Clustering.NodeClaimsIdentitySnapshot>.Serialize(value class MemoryPack.MemoryPackWriter`1<!!0>&,class PulseRPC.Clustering.NodeClaimsIdentitySnapshot&)",
+          "value": 1682,
+          "percent": 1.2523919793303202
+        },
+        {
+          "name": "PulseRPC.Server.Processing.Engine.MessageEngine.TryEnqueueMessageCore(class System.String,class PulseRPC.Messaging.MessagePacketHolder,value class PulseRPC.MessagePriority,class PulseRPC.Server.Transport.IServerChannel,bool)",
+          "value": 1378,
+          "percent": 1.0260381376439842
+        },
+        {
+          "name": "PulseRPC.Server.Processing.Engine.MessageEngine+<ProcessSingleMessage>d__52.MoveNext()",
+          "value": 1314,
+          "percent": 0.978384697288966
+        },
+        {
+          "name": "PulseRPC.Server.Clustering.TcpNodeClient+<AcquireWriteLockAsync>d__26.MoveNext()",
+          "value": 1014,
+          "percent": 0.7550091956248185
+        }
+      ],
+      "callerHeuristic": "Original reader selects the first frame containing PulseRPC, including framework generic arguments. Individual actual PulseRPC methods shown here are identifiable; this heuristic is not a strict declaring-owner classification or causal CPU attribution.",
+      "selectedSendInclusive": [
+        {
+          "name": "PulseRPC.Server.Clustering.TcpNodeClient+<SendCoreAsync>d__22.MoveNext()",
+          "value": 20297,
+          "percent": 15.112841857590672
+        },
+        {
+          "name": "PulseRPC.Server.Clustering.TcpNodeClient+<AcquireWriteLockAsync>d__26.MoveNext()",
+          "value": 14347,
+          "percent": 10.68256107458508
+        },
+        {
+          "name": "PulseRPC.Shared.Tcp.TcpTransport+<ReceiveLoopAsync>d__88.MoveNext()",
+          "value": 11252,
+          "percent": 8.378070482416625
+        },
+        {
+          "name": "PulseRPC.Shared.Tcp.TcpTransport+<SendLoopAsync>d__80.MoveNext()",
+          "value": 10047,
+          "percent": 7.480845550732299
+        },
+        {
+          "name": "PulseRPC.Shared.Tcp.TcpTransport+<WriteQueuedBufferAsync>d__85.MoveNext()",
+          "value": 8585,
+          "percent": 6.392262272622354
+        },
+        {
+          "name": "PulseRPC.Shared.Tcp.TcpTransport+<SendFrameInternalAsync>d__87.MoveNext()",
+          "value": 6781,
+          "percent": 5.04903092261528
+        },
+        {
+          "name": "PulseRPC.Server.Clustering.TcpNodeClient.Serialize(class System.Action`2<class PulseRPC.Shared.Buffers.BoundedBufferWriter,class PulseRPC.Shared.Buffers.BufferBudget>,int32)",
+          "value": 4421,
+          "percent": 3.291810309523987
+        }
+      ],
+      "selectedInclusiveInterpretation": "Selected entries from the original top-70 inclusive list; overlaps must not be added and absent methods are not zero-cost.",
+      "allocationTypesTop12": [
+        {
+          "name": "System.String",
+          "value": 9860840872,
+          "percent": 32.35200645960696
+        },
+        {
+          "name": "System.Byte[]",
+          "value": 5875333512,
+          "percent": 19.276127685246482
+        },
+        {
+          "name": "AsyncStateMachineBox`1[System.Boolean,PulseRPC.Server.Clustering.TcpNodeClient+<AcquireWriteLockAsync>d__26]",
+          "value": 1735209856,
+          "percent": 5.6929749905496365
+        },
+        {
+          "name": "ListSelectIterator`2[System.Security.Claims.Claim,PulseRPC.Clustering.NodeClaimSnapshot]",
+          "value": 1213406456,
+          "percent": 3.9810127769234316
+        },
+        {
+          "name": "PulseRPC.Server.Contexts.PulseContextData",
+          "value": 1086742792,
+          "percent": 3.565447438316121
+        },
+        {
+          "name": "CallbackNode",
+          "value": 767239616,
+          "percent": 2.5172032826713653
+        },
+        {
+          "name": "System.Action`2[PulseRPC.Shared.Buffers.BoundedBufferWriter,PulseRPC.Shared.Buffers.BufferBudget]",
+          "value": 689527656,
+          "percent": 2.2622414731721725
+        },
+        {
+          "name": "System.Collections.Generic.Dictionary`2[System.String,System.String]",
+          "value": 581624960,
+          "percent": 1.9082281833001717
+        },
+        {
+          "name": "PulseRPC.Shared.Buffers.OwnedBuffer",
+          "value": 400833240,
+          "percent": 1.3150764461200595
+        },
+        {
+          "name": "PulseRPC.Server.Clustering.CallerIdentity",
+          "value": 386499784,
+          "percent": 1.2680504300713449
+        },
+        {
+          "name": "PulseRPC.Messaging.MessageHeader",
+          "value": 379831584,
+          "percent": 1.2461730210071222
+        },
+        {
+          "name": "<>c__DisplayClass32_0",
+          "value": 317686600,
+          "percent": 1.0422842299904191
+        }
+      ],
+      "allocationCallersTop12": [
+        {
+          "name": "PulseRPC.Clustering.NodeActorInvocationEnvelope.MemoryPack.IMemoryPackable<PulseRPC.Clustering.NodeActorInvocationEnvelope>.Deserialize(value class MemoryPack.MemoryPackReader&,class PulseRPC.Clustering.NodeActorInvocationEnvelope&)",
+          "value": 3829024568,
+          "percent": 12.562481148000192
+        },
+        {
+          "name": "PulseRPC.Benchmark.Clustering.ThreeHopRoutingTable.RouteTerminalAsync(value class System.ReadOnlyMemory`1<unsigned int8>)",
+          "value": 2885417040,
+          "percent": 9.46664000854186
+        },
+        {
+          "name": "PulseRPC.Benchmark.Clustering.ThreeNodeTcpTopology+<InvokeCoreAsync>d__30.MoveNext()",
+          "value": 2728915192,
+          "percent": 8.953179862175103
+        },
+        {
+          "name": "PulseRPC.Clustering.NodeClaimSnapshot.MemoryPack.IMemoryPackable<PulseRPC.Clustering.NodeClaimSnapshot>.Deserialize(value class MemoryPack.MemoryPackReader&,class PulseRPC.Clustering.NodeClaimSnapshot&)",
+          "value": 1811824080,
+          "percent": 5.944335285469704
+        },
+        {
+          "name": "PulseRPC.Server.Clustering.TcpNodeClient+<AcquireWriteLockAsync>d__26.MoveNext()",
+          "value": 1740965312,
+          "percent": 5.711857817288957
+        },
+        {
+          "name": "PulseRPC.Server.Processing.Engine.MessageEngine+<ProcessSingleMessage>d__52.MoveNext()",
+          "value": 1350302176,
+          "percent": 4.430148025653419
+        },
+        {
+          "name": "PulseRPC.Shared.Tcp.TcpTransport+<ReceiveLoopAsync>d__88.MoveNext()",
+          "value": 1295831648,
+          "percent": 4.251438025503424
+        },
+        {
+          "name": "PulseRPC.Benchmark.Clustering.ThreeHopRoutingTable+<RouteEntryAsync>d__18.MoveNext()",
+          "value": 1266296584,
+          "percent": 4.154537711045849
+        },
+        {
+          "name": "PulseRPC.Server.Clustering.TransportBackedNodeLink+<>c.<CaptureCaller>b__13_0(class System.Security.Claims.ClaimsIdentity)",
+          "value": 1223859520,
+          "percent": 4.0153077826374926
+        },
+        {
+          "name": "PulseRPC.Server.Clustering.ClusterInternalHub.SerializeResponse(class System.Object,class PulseRPC.Serialization.IResponseSerializer)",
+          "value": 1090996688,
+          "percent": 3.579403861775025
+        },
+        {
+          "name": "PulseRPC.Benchmark.Clustering.ThreeHopRoutingTable+<RouteAskActorV2Async>d__15.MoveNext()",
+          "value": 1013766392,
+          "percent": 3.3260223228675225
+        },
+        {
+          "name": "PulseRPC.Server.Clustering.TransportBackedNodeLink+<AskActorAsync>d__3.MoveNext()",
+          "value": 847146440,
+          "percent": 2.779366126567897
+        }
+      ],
+      "contention": {
+        "starts": 2750,
+        "stops": 2750,
+        "matched": 2750,
+        "replacedStarts": 0,
+        "unmatchedStops": 0,
+        "missingDurations": 0,
+        "unmatchedStarts": 0,
+        "stopPayloadNames": [
+          "ContentionFlags",
+          "ClrInstanceID",
+          "DurationNs"
+        ],
+        "totalMilliseconds": 400.26689999999985,
+        "owners": [
+          {
+            "name": "PulseRPC.Shared.Tcp.TcpTransport+<SendCoreAsync>d__75.MoveNext()",
+            "count": 759,
+            "totalMilliseconds": 244.24470000000005,
+            "percentOfMatchedDuration": 61.02045909866645,
+            "p50Milliseconds": 0.0434,
+            "p99Milliseconds": 1.9711,
+            "maxMilliseconds": 3.6696
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Engine.MessageWorkerShard+<ProcessSlotAsync>d__54.MoveNext()",
+            "count": 484,
+            "totalMilliseconds": 26.4135,
+            "percentOfMatchedDuration": 6.598971836042403,
+            "p50Milliseconds": 0.0316,
+            "p99Milliseconds": 0.2514,
+            "maxMilliseconds": 1.9568
+          },
+          {
+            "name": "PulseRPC.Server.Clustering.ClusterInternalHub.TrackActivatedLease(class PulseRPC.Clustering.NodeActorInvocationEnvelope,value class PulseRPC.Clustering.ActorPlacement)",
+            "count": 324,
+            "totalMilliseconds": 24.091600000000003,
+            "percentOfMatchedDuration": 6.018883899717916,
+            "p50Milliseconds": 0.0307,
+            "p99Milliseconds": 0.6477,
+            "maxMilliseconds": 2.1544
+          },
+          {
+            "name": "PulseRPC.Server.Clustering.TcpNodeClient+<AcquireWriteLockAsync>d__26.MoveNext()",
+            "count": 205,
+            "totalMilliseconds": 22.164300000000008,
+            "percentOfMatchedDuration": 5.537380183072848,
+            "p50Milliseconds": 0.036,
+            "p99Milliseconds": 2,
+            "maxMilliseconds": 2.0059
+          },
+          {
+            "name": "PulseRPC.Server.Clustering.ActorLeaseHeartbeat.Track(class System.String,class System.String,value class PulseRPC.Clustering.ActorPlacement,bool)",
+            "count": 108,
+            "totalMilliseconds": 17.767100000000003,
+            "percentOfMatchedDuration": 4.4388132018910404,
+            "p50Milliseconds": 0.0312,
+            "p99Milliseconds": 2.4973,
+            "maxMilliseconds": 2.7743
+          },
+          {
+            "name": "PulseRPC.Server.Clustering.TcpNodeTransportConnection+<AskCoreAsync>d__14.MoveNext()",
+            "count": 78,
+            "totalMilliseconds": 11.4367,
+            "percentOfMatchedDuration": 2.857268487601649,
+            "p50Milliseconds": 0.0397,
+            "p99Milliseconds": 2.9762,
+            "maxMilliseconds": 2.9762
+          },
+          {
+            "name": "PulseRPC.Server.Clustering.TcpNodeClient+<SendCoreAsync>d__22.MoveNext()",
+            "count": 133,
+            "totalMilliseconds": 9.7392,
+            "percentOfMatchedDuration": 2.433176463005061,
+            "p50Milliseconds": 0.0245,
+            "p99Milliseconds": 1.1561,
+            "maxMilliseconds": 1.9935
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Engine.MessageEngine+<TriggerMessageProcessedEventAsync>d__57.MoveNext()",
+            "count": 144,
+            "totalMilliseconds": 9.498899999999999,
+            "percentOfMatchedDuration": 2.3731415213199,
+            "p50Milliseconds": 0.0288,
+            "p99Milliseconds": 1.0533,
+            "maxMilliseconds": 1.0734
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Pipeline.ResponseProcessor.CompleteActiveSend(class System.Object)",
+            "count": 55,
+            "totalMilliseconds": 8.357299999999999,
+            "percentOfMatchedDuration": 2.087931827488109,
+            "p50Milliseconds": 0.0327,
+            "p99Milliseconds": 1.0733,
+            "maxMilliseconds": 1.0733
+          },
+          {
+            "name": "PulseRPC.Server.Clustering.NodeConnectionGate.Require()",
+            "count": 29,
+            "totalMilliseconds": 5.0126,
+            "percentOfMatchedDuration": 1.2523143932211236,
+            "p50Milliseconds": 0.0242,
+            "p99Milliseconds": 2.1292,
+            "maxMilliseconds": 2.1292
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Engine.MessageWorkerShard.CompleteExecution(class ConnectionLane,int32)",
+            "count": 46,
+            "totalMilliseconds": 4.5297,
+            "percentOfMatchedDuration": 1.1316698932637204,
+            "p50Milliseconds": 0.0517,
+            "p99Milliseconds": 2.1989,
+            "maxMilliseconds": 2.1989
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Pipeline.ResponseQueue.TryBeginDirectSend(value class PulseRPC.Server.Processing.Pipeline.ResponseTask,class System.Object&)",
+            "count": 38,
+            "totalMilliseconds": 2.8641999999999994,
+            "percentOfMatchedDuration": 0.7155725342265375,
+            "p50Milliseconds": 0.0396,
+            "p99Milliseconds": 0.3646,
+            "maxMilliseconds": 0.3646
+          },
+          {
+            "name": "PulseRPC.Server.Clustering.TcpNodeClient.ExitOperation()",
+            "count": 27,
+            "totalMilliseconds": 2.6782,
+            "percentOfMatchedDuration": 0.6691035406624932,
+            "p50Milliseconds": 0.0485,
+            "p99Milliseconds": 0.9083,
+            "maxMilliseconds": 0.9083
+          },
+          {
+            "name": "PulseRPC.Server.Clustering.ClusterInternalHub.SerializeResponse(class System.Object,class PulseRPC.Serialization.IResponseSerializer)",
+            "count": 39,
+            "totalMilliseconds": 1.5651,
+            "percentOfMatchedDuration": 0.3910140958445478,
+            "p50Milliseconds": 0.0279,
+            "p99Milliseconds": 0.1243,
+            "maxMilliseconds": 0.1243
+          },
+          {
+            "name": "PulseRPC.Diagnostics.RuntimeQueueMetrics+Registration.ReadDepth()",
+            "count": 40,
+            "totalMilliseconds": 1.3952000000000002,
+            "percentOfMatchedDuration": 0.3485674183900794,
+            "p50Milliseconds": 0.0166,
+            "p99Milliseconds": 0.2009,
+            "maxMilliseconds": 0.2009
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Engine.MessageEngine.TryEnqueueMessageCore(class System.String,class PulseRPC.Messaging.MessagePacketHolder,value class PulseRPC.MessagePriority,class PulseRPC.Server.Transport.IServerChannel,bool)",
+            "count": 37,
+            "totalMilliseconds": 1.2777,
+            "percentOfMatchedDuration": 0.31921200578913733,
+            "p50Milliseconds": 0.0257,
+            "p99Milliseconds": 0.1567,
+            "maxMilliseconds": 0.1567
+          },
+          {
+            "name": "PulseRPC.Server.Clustering.ClusterPulseRouter+<AskCoreAsync>d__23.MoveNext()",
+            "count": 36,
+            "totalMilliseconds": 1.2459,
+            "percentOfMatchedDuration": 0.3112673068894781,
+            "p50Milliseconds": 0.0186,
+            "p99Milliseconds": 0.1489,
+            "maxMilliseconds": 0.1489
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Pipeline.ResponseQueue.CompleteSend(class System.Object)",
+            "count": 21,
+            "totalMilliseconds": 1.1944,
+            "percentOfMatchedDuration": 0.2984008920048099,
+            "p50Milliseconds": 0.0395,
+            "p99Milliseconds": 0.1677,
+            "maxMilliseconds": 0.1677
+          },
+          {
+            "name": "PulseRPC.Shared.Tcp.TcpTransport+<SendLoopAsync>d__80.MoveNext()",
+            "count": 38,
+            "totalMilliseconds": 1.1553000000000002,
+            "percentOfMatchedDuration": 0.28863241002441137,
+            "p50Milliseconds": 0.0168,
+            "p99Milliseconds": 0.1784,
+            "maxMilliseconds": 0.1784
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Engine.MessageWorkerShard.FinalizeSlot(value class PulseRPC.Server.Processing.Engine.MessageSlot)",
+            "count": 16,
+            "totalMilliseconds": 0.5967,
+            "percentOfMatchedDuration": 0.14907552935303925,
+            "p50Milliseconds": 0.0288,
+            "p99Milliseconds": 0.1291,
+            "maxMilliseconds": 0.1291
+          },
+          {
+            "name": "PulseRPC.Server.Processing.ServerChannelManager.GetOrRegisterVirtualChannel(class System.String,class System.Func`2<class System.String,class PulseRPC.Server.Transport.IServerChannel>)",
+            "count": 21,
+            "totalMilliseconds": 0.5909000000000001,
+            "percentOfMatchedDuration": 0.14762649622039703,
+            "p50Milliseconds": 0.0222,
+            "p99Milliseconds": 0.0987,
+            "maxMilliseconds": 0.0987
+          },
+          {
+            "name": "PulseRPC.Server.Security.AuthenticationContext.get_IsAuthenticated()",
+            "count": 9,
+            "totalMilliseconds": 0.4447,
+            "percentOfMatchedDuration": 0.11110086794586316,
+            "p50Milliseconds": 0.0303,
+            "p99Milliseconds": 0.1038,
+            "maxMilliseconds": 0.1038
+          },
+          {
+            "name": "PulseRPC.Server.Clustering.StaticClusterMembership.ReportNodeSuccess(class System.String)",
+            "count": 6,
+            "totalMilliseconds": 0.3528,
+            "percentOfMatchedDuration": 0.08814118779244552,
+            "p50Milliseconds": 0.026,
+            "p99Milliseconds": 0.1609,
+            "maxMilliseconds": 0.1609
+          },
+          {
+            "name": "PulseRPC.Clustering.NodeCallerContextSnapshot.MemoryPack.IMemoryPackable<PulseRPC.Clustering.NodeCallerContextSnapshot>.Serialize(value class MemoryPack.MemoryPackWriter`1<!!0>&,class PulseRPC.Clustering.NodeCallerContextSnapshot&)",
+            "count": 4,
+            "totalMilliseconds": 0.3034,
+            "percentOfMatchedDuration": 0.0757994228351133,
+            "p50Milliseconds": 0.0724,
+            "p99Milliseconds": 0.1292,
+            "maxMilliseconds": 0.1292
+          },
+          {
+            "name": "PulseRPC.Server.Clustering.TcpNodeClient.TryEnterOperation()",
+            "count": 5,
+            "totalMilliseconds": 0.22899999999999998,
+            "percentOfMatchedDuration": 0.05721182540949553,
+            "p50Milliseconds": 0.0443,
+            "p99Milliseconds": 0.0568,
+            "maxMilliseconds": 0.0568
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Engine.MessageConnectionLease.Release()",
+            "count": 1,
+            "totalMilliseconds": 0.193,
+            "percentOfMatchedDuration": 0.04821782665516436,
+            "p50Milliseconds": 0.193,
+            "p99Milliseconds": 0.193,
+            "maxMilliseconds": 0.193
+          },
+          {
+            "name": "PulseRPC.Shared.Buffers.OwnedBuffer.Rent(int32,class PulseRPC.Shared.Buffers.BufferBudget,class System.Buffers.ArrayPool`1<unsigned int8>)",
+            "count": 5,
+            "totalMilliseconds": 0.15339999999999998,
+            "percentOfMatchedDuration": 0.038324428025400065,
+            "p50Milliseconds": 0.0305,
+            "p99Milliseconds": 0.0472,
+            "maxMilliseconds": 0.0472
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Engine.MessageWorkerShard.TryEnqueue(value class PulseRPC.Server.Processing.Engine.MessageSlot)",
+            "count": 4,
+            "totalMilliseconds": 0.1368,
+            "percentOfMatchedDuration": 0.03417719526645847,
+            "p50Milliseconds": 0.0246,
+            "p99Milliseconds": 0.0519,
+            "maxMilliseconds": 0.0519
+          },
+          {
+            "name": "PulseRPC.Shared.Tcp.TcpTransport.<.ctor>b__70_0()",
+            "count": 6,
+            "totalMilliseconds": 0.12359999999999999,
+            "percentOfMatchedDuration": 0.030879395723203702,
+            "p50Milliseconds": 0.0202,
+            "p99Milliseconds": 0.03,
+            "maxMilliseconds": 0.03
+          },
+          {
+            "name": "PulseRPC.Server.Clustering.ClusterPulseRouter+<AskWithDeadlineAsync>d__22.MoveNext()",
+            "count": 11,
+            "totalMilliseconds": 0.1152,
+            "percentOfMatchedDuration": 0.02878079601385976,
+            "p50Milliseconds": 0.0036,
+            "p99Milliseconds": 0.0345,
+            "maxMilliseconds": 0.0345
+          },
+          {
+            "name": "<no PulseRPC declaring frame>",
+            "count": 3,
+            "totalMilliseconds": 0.07669999999999999,
+            "percentOfMatchedDuration": 0.019162214012700032,
+            "p50Milliseconds": 0.0275,
+            "p99Milliseconds": 0.0448,
+            "maxMilliseconds": 0.0448
+          },
+          {
+            "name": "PulseRPC.Server.Clustering.ClusterInternalHub.RequireVersionedActorSession()",
+            "count": 2,
+            "totalMilliseconds": 0.0696,
+            "percentOfMatchedDuration": 0.017388397591706937,
+            "p50Milliseconds": 0.0132,
+            "p99Milliseconds": 0.0564,
+            "maxMilliseconds": 0.0564
+          },
+          {
+            "name": "PulseRPC.Server.Transport.ServerTransportChannel.GetRequestContextTemplate()",
+            "count": 4,
+            "totalMilliseconds": 0.053000000000000005,
+            "percentOfMatchedDuration": 0.013241164832765344,
+            "p50Milliseconds": 0.0037,
+            "p99Milliseconds": 0.0381,
+            "maxMilliseconds": 0.0381
+          },
+          {
+            "name": "PulseRPC.Shared.Buffers.OwnedBuffer.Dispose()",
+            "count": 1,
+            "totalMilliseconds": 0.0477,
+            "percentOfMatchedDuration": 0.011917048349488807,
+            "p50Milliseconds": 0.0477,
+            "p99Milliseconds": 0.0477,
+            "maxMilliseconds": 0.0477
+          },
+          {
+            "name": "PulseRPC.Shared.Buffers.OwnedBuffer.TryDispose()",
+            "count": 2,
+            "totalMilliseconds": 0.0454,
+            "percentOfMatchedDuration": 0.011342431762406539,
+            "p50Milliseconds": 0.0216,
+            "p99Milliseconds": 0.0238,
+            "maxMilliseconds": 0.0238
+          },
+          {
+            "name": "PulseRPC.Clustering.NodeClaimsIdentitySnapshot.MemoryPack.IMemoryPackable<PulseRPC.Clustering.NodeClaimsIdentitySnapshot>.Serialize(value class MemoryPack.MemoryPackWriter`1<!!0>&,class PulseRPC.Clustering.NodeClaimsIdentitySnapshot&)",
+            "count": 1,
+            "totalMilliseconds": 0.0376,
+            "percentOfMatchedDuration": 0.009393732032301452,
+            "p50Milliseconds": 0.0376,
+            "p99Milliseconds": 0.0376,
+            "maxMilliseconds": 0.0376
+          },
+          {
+            "name": "PulseRPC.Server.Security.AuthenticationContext.get_Identity()",
+            "count": 1,
+            "totalMilliseconds": 0.0239,
+            "percentOfMatchedDuration": 0.0059710158396809754,
+            "p50Milliseconds": 0.0239,
+            "p99Milliseconds": 0.0239,
+            "maxMilliseconds": 0.0239
+          },
+          {
+            "name": "PulseRPC.Clustering.NodeActorInvocationEnvelope.MemoryPack.IMemoryPackable<PulseRPC.Clustering.NodeActorInvocationEnvelope>.Serialize(value class MemoryPack.MemoryPackWriter`1<!!0>&,class PulseRPC.Clustering.NodeActorInvocationEnvelope&)",
+            "count": 1,
+            "totalMilliseconds": 0.0235,
+            "percentOfMatchedDuration": 0.005871082520188407,
+            "p50Milliseconds": 0.0235,
+            "p99Milliseconds": 0.0235,
+            "maxMilliseconds": 0.0235
+          },
+          {
+            "name": "PulseRPC.Server.Clustering.TcpNodeClient+<WaitForWriteAsync>d__28.MoveNext()",
+            "count": 3,
+            "totalMilliseconds": 0.0104,
+            "percentOfMatchedDuration": 0.002598266306806784,
+            "p50Milliseconds": 0.0038,
+            "p99Milliseconds": 0.0038,
+            "maxMilliseconds": 0.0038
+          },
+          {
+            "name": "PulseRPC.Shared.Tcp.TcpTransport+<WriteQueuedBufferAsync>d__85.MoveNext()",
+            "count": 2,
+            "totalMilliseconds": 0.0056,
+            "percentOfMatchedDuration": 0.0013990664728959605,
+            "p50Milliseconds": 0.0023,
+            "p99Milliseconds": 0.0033,
+            "maxMilliseconds": 0.0033
+          },
+          {
+            "name": "PulseRPC.Shared.Tcp.TcpTransport+<ReceiveLoopAsync>d__88.MoveNext()",
+            "count": 1,
+            "totalMilliseconds": 0.0024,
+            "percentOfMatchedDuration": 0.0005995999169554117,
+            "p50Milliseconds": 0.0024,
+            "p99Milliseconds": 0.0024,
+            "maxMilliseconds": 0.0024
+          }
+        ],
+        "interpretation": "Offline addition only; reads existing trace. First 3 seconds excluded, same as original reader. Match Monitor contention by process/thread and attribute to first frame whose declaring name starts with PulseRPC. DurationNs is wall-clock contention duration; sums span concurrent threads, not CPU, elapsed time, or RPC latency. Does not measure suspended Channel/Semaphore awaits. No top-N truncation of owners. Unmatched events are explicitly retained."
+      }
+    },
+    {
+      "run": "client-profile",
+      "samples": 453840,
+      "noStack": 0,
+      "allocationTicks": 333497,
+      "estimatedAllocationBytes": 35552468880,
+      "interpretation": "Diagnostics only. Managed thread samples exclude external/native/idle samples and are not exact CPU time. Allocation ticks estimate bytes rather than counting every object. First 3 seconds excluded; inclusive entries overlap. Profiling throughput is not acceptance evidence.",
+      "leafTop12": [
+        {
+          "name": "System.Threading.LowLevelLifoSemaphore.Wait(int32,bool)",
+          "value": 102327,
+          "percent": 22.54693283976732
+        },
+        {
+          "name": "System.Threading.Thread.<PollGC>g__PollGCWorker|70_0()",
+          "value": 83671,
+          "percent": 18.436233033668252
+        },
+        {
+          "name": "System.Threading.PortableThreadPool+WorkerThread.WorkerThreadStart()",
+          "value": 83561,
+          "percent": 18.41199541688701
+        },
+        {
+          "name": "System.Net.Sockets.SocketAsyncEventArgs.DoOperationSendSingleBuffer(class System.Net.Sockets.SafeSocketHandle,value class System.Threading.CancellationToken)",
+          "value": 68627,
+          "percent": 15.121408425876961
+        },
+        {
+          "name": "System.Threading.PortableThreadPool+IOCompletionPoller.Poll()",
+          "value": 41940,
+          "percent": 9.241142252776308
+        },
+        {
+          "name": "System.Threading.Monitor.Enter_Slowpath(class System.Object)",
+          "value": 21441,
+          "percent": 4.724352194606029
+        },
+        {
+          "name": "System.Net.Sockets.SocketAsyncEventArgs.DoOperationReceiveSingleBuffer(class System.Net.Sockets.SafeSocketHandle,value class System.Threading.CancellationToken)",
+          "value": 17511,
+          "percent": 3.8584082496033845
+        },
+        {
+          "name": "System.Threading.LowLevelLifoSemaphore.WaitForSignal(int32)",
+          "value": 8393,
+          "percent": 1.8493301604089547
+        },
+        {
+          "name": "System.Threading.WaitHandle.WaitOneNoCheck(int32,bool,class System.Object,value class WaitHandleWaitSourceMap)",
+          "value": 4130,
+          "percent": 0.9100123391503614
+        },
+        {
+          "name": "PulseRPC.Shared.Kcp.KcpTransport.OnKcpOutput(unsigned int8[],int32)",
+          "value": 3186,
+          "percent": 0.7020095187731359
+        },
+        {
+          "name": "Interop+Kernel32.SetEvent(class Microsoft.Win32.SafeHandles.SafeWaitHandle)",
+          "value": 2720,
+          "percent": 0.5993301604089547
+        },
+        {
+          "name": "System.Threading.LowLevelSpinWaiter.Wait(int32,int32,bool)",
+          "value": 2225,
+          "percent": 0.4902608848933545
+        }
+      ],
+      "callerHeuristicTop12": [
+        {
+          "name": "<no PulseRPC frame>",
+          "value": 285960,
+          "percent": 63.00898995240613
+        },
+        {
+          "name": "PulseRPC.Shared.Tcp.TcpTransport+<WriteQueuedBufferAsync>d__85.MoveNext()",
+          "value": 70138,
+          "percent": 15.454345143662964
+        },
+        {
+          "name": "PulseRPC.Shared.Tcp.TcpTransport+<ReceiveLoopAsync>d__88.MoveNext()",
+          "value": 23766,
+          "percent": 5.236647276573241
+        },
+        {
+          "name": "PulseRPC.Benchmark.Soak.ClientRpcSoak+ConnectionLoad+<>c__DisplayClass34_1+<<RunAsync>g__WorkerAsync|2>d.MoveNext()",
+          "value": 7220,
+          "percent": 1.590869028732593
+        },
+        {
+          "name": "PulseRPC.Server.Processing.Engine.MessageEngine.TryEnqueueMessageCore(class System.String,class PulseRPC.Messaging.MessagePacketHolder,value class PulseRPC.MessagePriority,class PulseRPC.Server.Transport.IServerChannel,bool)",
+          "value": 5164,
+          "percent": 1.1378459368940597
+        },
+        {
+          "name": "System.Threading.Channels.BoundedChannel`1+BoundedChannelWriter[PulseRPC.Shared.Tcp.TcpSendItem].TryWrite(!0)",
+          "value": 4562,
+          "percent": 1.0052000705094306
+        },
+        {
+          "name": "PulseRPC.Shared.Buffers.OwnedBuffer.Rent(int32,class PulseRPC.Shared.Buffers.BufferBudget,class System.Buffers.ArrayPool`1<unsigned int8>)",
+          "value": 3405,
+          "percent": 0.7502644103648863
+        },
+        {
+          "name": "PulseRPC.Shared.Kcp.KcpTransport.OnKcpOutput(unsigned int8[],int32)",
+          "value": 3291,
+          "percent": 0.7251454257006875
+        },
+        {
+          "name": "PulseRPC.Client.Channels.TransportChannel+<InvokeTypedAsync>d__76`2[System.ValueTuple`2[System.__Canon,System.Boolean],System.__Canon].MoveNext()",
+          "value": 3268,
+          "percent": 0.7200775603737
+        },
+        {
+          "name": "PulseRPC.Server.Processing.Engine.MessageDispatcher+<DispatchAsync>d__16.MoveNext()",
+          "value": 3156,
+          "percent": 0.6953992596509783
+        },
+        {
+          "name": "PulseRPC.Shared.Tcp.TcpTransport+<SendCoreAsync>d__75.MoveNext()",
+          "value": 2882,
+          "percent": 0.6350255596686056
+        },
+        {
+          "name": "PulseRPC.Shared.Tcp.TcpTransport+<SendLoopAsync>d__80.MoveNext()",
+          "value": 2872,
+          "percent": 0.6328221399612198
+        }
+      ],
+      "callerHeuristic": "Original reader selects the first frame containing PulseRPC, including framework generic arguments. Individual actual PulseRPC methods shown here are identifiable; this heuristic is not a strict declaring-owner classification or causal CPU attribution.",
+      "selectedSendInclusive": [
+        {
+          "name": "PulseRPC.Shared.Tcp.TcpTransport+<SendLoopAsync>d__80.MoveNext()",
+          "value": 79203,
+          "percent": 17.45174510840825
+        },
+        {
+          "name": "PulseRPC.Shared.Tcp.TcpTransport+<WriteQueuedBufferAsync>d__85.MoveNext()",
+          "value": 70142,
+          "percent": 15.45522651154592
+        },
+        {
+          "name": "PulseRPC.Shared.Tcp.TcpTransport+<SendFrameInternalAsync>d__87.MoveNext()",
+          "value": 69839,
+          "percent": 15.388462894412127
+        },
+        {
+          "name": "PulseRPC.Shared.Tcp.TcpTransport+<ReceiveLoopAsync>d__88.MoveNext()",
+          "value": 34524,
+          "percent": 7.607086197778953
+        },
+        {
+          "name": "PulseRPC.Shared.Tcp.TcpTransport+<SendCoreAsync>d__75.MoveNext()",
+          "value": 13505,
+          "percent": 2.975718314824608
+        },
+        {
+          "name": "PulseRPC.Server.Processing.Pipeline.ResponseProcessor+<ProcessResponseTasksAsync>d__44.MoveNext()",
+          "value": 10138,
+          "percent": 2.233826899347788
+        },
+        {
+          "name": "PulseRPC.Server.Processing.Pipeline.ResponseProcessor+<SendPreparedResponseAsync>d__46.MoveNext()",
+          "value": 9027,
+          "percent": 1.9890269698572185
+        },
+        {
+          "name": "PulseRPC.Server.Processing.Pipeline.ResponseProcessor.PrepareAndSendResponse(value class PulseRPC.Server.Processing.Pipeline.ResponseTask,int32,class PulseRPC.Shared.Buffers.BoundedBufferWriter,class System.Object)",
+          "value": 8083,
+          "percent": 1.781024149479993
+        },
+        {
+          "name": "PulseRPC.Shared.Kcp.KcpCore.Update(unsigned int32,bool)",
+          "value": 4574,
+          "percent": 1.0078441741582937
+        },
+        {
+          "name": "PulseRPC.Shared.Kcp.KcpTransport+<KcpUpdateLoopAsync>d__44.MoveNext()",
+          "value": 4564,
+          "percent": 1.0056407544509078
+        },
+        {
+          "name": "PulseRPC.Shared.Buffers.OwnedBuffer.Rent(int32,class PulseRPC.Shared.Buffers.BufferBudget,class System.Buffers.ArrayPool`1<unsigned int8>)",
+          "value": 3405,
+          "percent": 0.7502644103648863
+        },
+        {
+          "name": "PulseRPC.Shared.Kcp.KcpTransport.OnKcpOutput(unsigned int8[],int32)",
+          "value": 3291,
+          "percent": 0.7251454257006875
+        }
+      ],
+      "selectedInclusiveInterpretation": "Selected entries from the original top-70 inclusive list; overlaps must not be added and absent methods are not zero-cost.",
+      "allocationTypesTop12": [
+        {
+          "name": "System.Byte[]",
+          "value": 8192677000,
+          "percent": 23.043904567226217
+        },
+        {
+          "name": "AsyncStateMachineBox`1[System.Boolean,PulseRPC.Shared.Tcp.TcpTransport+<SendCoreAsync>d__75]",
+          "value": 2385223472,
+          "percent": 6.709023443774969
+        },
+        {
+          "name": "CallbackNode",
+          "value": 1266804984,
+          "percent": 3.563198348547433
+        },
+        {
+          "name": "System.Threading.TimerQueueTimer",
+          "value": 1221026472,
+          "percent": 3.434435105256184
+        },
+        {
+          "name": "PulseRPC.Messaging.MessageHeader",
+          "value": 1181490608,
+          "percent": 3.3232308338075676
+        },
+        {
+          "name": "PulseRPC.Server.Processing.Engine.MessageSlot[]",
+          "value": 1105487648,
+          "percent": 3.1094539502484193
+        },
+        {
+          "name": "System.Object[]",
+          "value": 998113040,
+          "percent": 2.8074366462957157
+        },
+        {
+          "name": "PulseRPC.Shared.Buffers.OwnedBuffer",
+          "value": 954459560,
+          "percent": 2.6846505743991527
+        },
+        {
+          "name": "PulseRPC.Server.Contexts.PulseContextData",
+          "value": 923299768,
+          "percent": 2.597006050737031
+        },
+        {
+          "name": "System.Threading.Channels.BlockedReadAsyncOperation`1[PulseRPC.Shared.Tcp.TcpSendItem]",
+          "value": 909325832,
+          "percent": 2.5577009435525873
+        },
+        {
+          "name": "PulseRPC.Server.Processing.Pipeline.ResponseTask[]",
+          "value": 885052640,
+          "percent": 2.4894266639746228
+        },
+        {
+          "name": "AsyncStateMachineBox`1[System.ValueTuple`2[PulseRPC.Server.Processing.Pipeline.ResponseTask,System.Object],PulseRPC.Server.Processing.Pipeline.ResponseQueue+<ReadAsync>d__18]",
+          "value": 865580768,
+          "percent": 2.4346572692928548
+        }
+      ],
+      "allocationCallersTop12": [
+        {
+          "name": "PulseRPC.Client.Channels.TransportChannel+<InvokeTypedAsync>d__76`2[System.ValueTuple`2[System.__Canon,System.Boolean],System.__Canon].MoveNext()",
+          "value": 6399230472,
+          "percent": 17.99939827976301
+        },
+        {
+          "name": "PulseRPC.Shared.Tcp.TcpTransport+<SendCoreAsync>d__75.MoveNext()",
+          "value": 3972429352,
+          "percent": 11.173427548472409
+        },
+        {
+          "name": "PulseRPC.Server.Processing.Engine.MessageDispatcher+<DispatchAsync>d__16.MoveNext()",
+          "value": 3761176320,
+          "percent": 10.579226811772404
+        },
+        {
+          "name": "PulseRPC.Server.Processing.Engine.MessageEngine+<ProcessSingleMessage>d__52.MoveNext()",
+          "value": 3405480952,
+          "percent": 9.578746734845605
+        },
+        {
+          "name": "PulseRPC.Server.Processing.Engine.MessageEngine.TryEnqueueMessageCore(class System.String,class PulseRPC.Messaging.MessagePacketHolder,value class PulseRPC.MessagePriority,class PulseRPC.Server.Transport.IServerChannel,bool)",
+          "value": 2015606672,
+          "percent": 5.669385939984261
+        },
+        {
+          "name": "PulseRPC.Server.Processing.Engine.MessageEngine+<TriggerMessageProcessedEventAsync>d__57.MoveNext()",
+          "value": 1955368888,
+          "percent": 5.499952463498226
+        },
+        {
+          "name": "PulseRPC.Shared.Buffers.OwnedBuffer.Rent(int32,class PulseRPC.Shared.Buffers.BufferBudget,class System.Buffers.ArrayPool`1<unsigned int8>)",
+          "value": 1419356752,
+          "percent": 3.992287446452017
+        },
+        {
+          "name": "PulseRPC.Server.Processing.Pipeline.ResponseProcessor+<SendPreparedResponseAsync>d__46.MoveNext()",
+          "value": 1362924840,
+          "percent": 3.8335589142916366
+        },
+        {
+          "name": "PulseRPC.Benchmark.Soak.ClientRpcSoak+ConnectionLoad+<>c__DisplayClass34_1+<<RunAsync>g__WorkerAsync|2>d.MoveNext()",
+          "value": 1175695536,
+          "percent": 3.3069307787549636
+        },
+        {
+          "name": "System.Threading.Channels.BoundedChannel`1+BoundedChannelReader[PulseRPC.Shared.Tcp.TcpSendItem].ReadAsync(value class System.Threading.CancellationToken)",
+          "value": 909325832,
+          "percent": 2.5577009435525873
+        },
+        {
+          "name": "System.Runtime.CompilerServices.AsyncTaskMethodBuilder`1[System.ValueTuple`2[PulseRPC.Server.Processing.Pipeline.ResponseTask,System.__Canon]].GetStateMachineBox(!!0&,class System.Threading.Tasks.Task`1<!0>&)",
+          "value": 865580768,
+          "percent": 2.4346572692928548
+        },
+        {
+          "name": "PulseRPC.Client.Channels.TransportChannel+<SendTypedMessageAsync>d__78`1[System.ValueTuple`2[System.__Canon,System.Boolean]].MoveNext()",
+          "value": 827881760,
+          "percent": 2.328619603871516
+        }
+      ],
+      "contention": {
+        "starts": 85905,
+        "stops": 85905,
+        "matched": 85905,
+        "replacedStarts": 0,
+        "unmatchedStops": 0,
+        "missingDurations": 0,
+        "unmatchedStarts": 0,
+        "stopPayloadNames": [
+          "ContentionFlags",
+          "ClrInstanceID",
+          "DurationNs"
+        ],
+        "totalMilliseconds": 13530.564200000132,
+        "owners": [
+          {
+            "name": "PulseRPC.Server.Processing.Engine.MessageEngine+<TriggerMessageProcessedEventAsync>d__57.MoveNext()",
+            "count": 25742,
+            "totalMilliseconds": 6613.688199999997,
+            "percentOfMatchedDuration": 48.87961878189775,
+            "p50Milliseconds": 0.0412,
+            "p99Milliseconds": 2.0081,
+            "maxMilliseconds": 23.8305
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Pipeline.ResponseProcessor.CompleteActiveSend(class System.Object)",
+            "count": 21501,
+            "totalMilliseconds": 3208.717099999999,
+            "percentOfMatchedDuration": 23.714584643853712,
+            "p50Milliseconds": 0.0393,
+            "p99Milliseconds": 1.9023,
+            "maxMilliseconds": 32.175
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Pipeline.ResponseQueue+<ReadAsync>d__18.MoveNext()",
+            "count": 12290,
+            "totalMilliseconds": 999.5215999999976,
+            "percentOfMatchedDuration": 7.387139111316496,
+            "p50Milliseconds": 0.0201,
+            "p99Milliseconds": 1.6176,
+            "maxMilliseconds": 14.5901
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Engine.MessageEngine.TryEnqueueMessageCore(class System.String,class PulseRPC.Messaging.MessagePacketHolder,value class PulseRPC.MessagePriority,class PulseRPC.Server.Transport.IServerChannel,bool)",
+            "count": 8766,
+            "totalMilliseconds": 609.3175999999999,
+            "percentOfMatchedDuration": 4.503268237698425,
+            "p50Milliseconds": 0.0219,
+            "p99Milliseconds": 0.9465,
+            "maxMilliseconds": 7.1399
+          },
+          {
+            "name": "PulseRPC.Shared.Tcp.TcpTransport+<SendCoreAsync>d__75.MoveNext()",
+            "count": 3157,
+            "totalMilliseconds": 586.749,
+            "percentOfMatchedDuration": 4.336471054178172,
+            "p50Milliseconds": 0.0426,
+            "p99Milliseconds": 2.2207,
+            "maxMilliseconds": 34.3345
+          },
+          {
+            "name": "<no PulseRPC declaring frame>",
+            "count": 2322,
+            "totalMilliseconds": 316.7104,
+            "percentOfMatchedDuration": 2.3407035753911645,
+            "p50Milliseconds": 0.0416,
+            "p99Milliseconds": 1.5919,
+            "maxMilliseconds": 23.0985
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Engine.MessageWorkerShard+<ProcessSlotAsync>d__54.MoveNext()",
+            "count": 6228,
+            "totalMilliseconds": 312.5244999999995,
+            "percentOfMatchedDuration": 2.3097669497033717,
+            "p50Milliseconds": 0.017,
+            "p99Milliseconds": 0.5138,
+            "maxMilliseconds": 5.9865
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Pipeline.ResponseQueue.TryWrite(value class PulseRPC.Server.Processing.Pipeline.ResponseTask)",
+            "count": 641,
+            "totalMilliseconds": 148.7464,
+            "percentOfMatchedDuration": 1.0993362715798543,
+            "p50Milliseconds": 0.0576,
+            "p99Milliseconds": 3.3281,
+            "maxMilliseconds": 3.9303
+          },
+          {
+            "name": "PulseRPC.Client.Channels.TransportChannel+<InvokeTypedAsync>d__76`2[System.ValueTuple`2[System.__Canon,System.Boolean],System.__Canon].MoveNext()",
+            "count": 986,
+            "totalMilliseconds": 145.98180000000002,
+            "percentOfMatchedDuration": 1.0789040119997257,
+            "p50Milliseconds": 0.0403,
+            "p99Milliseconds": 2.2252,
+            "maxMilliseconds": 11.6476
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Pipeline.ResponseQueue.Schedule(class Lane)",
+            "count": 687,
+            "totalMilliseconds": 91.79570000000001,
+            "percentOfMatchedDuration": 0.6784321676696905,
+            "p50Milliseconds": 0.0262,
+            "p99Milliseconds": 1.8931,
+            "maxMilliseconds": 3.5277
+          },
+          {
+            "name": "PulseRPC.Benchmark.Soak.ClientRpcSoak+ConnectionLoad+<>c__DisplayClass34_1+<<RunAsync>g__WorkerAsync|2>d.MoveNext()",
+            "count": 862,
+            "totalMilliseconds": 87.94820000000001,
+            "percentOfMatchedDuration": 0.649996546337655,
+            "p50Milliseconds": 0.0195,
+            "p99Milliseconds": 1.5524,
+            "maxMilliseconds": 7.5737
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Pipeline.ResponseQueue.CompleteSend(class System.Object)",
+            "count": 455,
+            "totalMilliseconds": 77.0508,
+            "percentOfMatchedDuration": 0.5694574066615733,
+            "p50Milliseconds": 0.0476,
+            "p99Milliseconds": 1.945,
+            "maxMilliseconds": 3.5112
+          },
+          {
+            "name": "PulseRPC.Benchmark.Soak.SoakMetrics.Write(class System.Object)",
+            "count": 43,
+            "totalMilliseconds": 70.8228,
+            "percentOfMatchedDuration": 0.5234282839439859,
+            "p50Milliseconds": 1.9626,
+            "p99Milliseconds": 5.0156,
+            "maxMilliseconds": 5.0156
+          },
+          {
+            "name": "PulseRPC.Server.Transport.KcpServerTransport.ProcessReceivedData(unsigned int8[],int32)",
+            "count": 249,
+            "totalMilliseconds": 61.724999999999994,
+            "percentOfMatchedDuration": 0.45618940265624247,
+            "p50Milliseconds": 0.0227,
+            "p99Milliseconds": 2.6334,
+            "maxMilliseconds": 25.8038
+          },
+          {
+            "name": "PulseRPC.Server.Transport.KcpServerTransport+<KcpUpdateLoopAsync>d__51.MoveNext()",
+            "count": 305,
+            "totalMilliseconds": 32.093399999999995,
+            "percentOfMatchedDuration": 0.23719188295192956,
+            "p50Milliseconds": 0.0154,
+            "p99Milliseconds": 1.2253,
+            "maxMilliseconds": 11.3374
+          },
+          {
+            "name": "PulseRPC.Shared.Kcp.KcpTransport.ReceiveUdpDatagrams(unsigned int8[],class System.IAsyncResult)",
+            "count": 112,
+            "totalMilliseconds": 30.8661,
+            "percentOfMatchedDuration": 0.2281213077574378,
+            "p50Milliseconds": 0.0245,
+            "p99Milliseconds": 3.744,
+            "maxMilliseconds": 14.2986
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Engine.MessageWorkerShard.TryEnqueue(value class PulseRPC.Server.Processing.Engine.MessageSlot)",
+            "count": 178,
+            "totalMilliseconds": 21.053700000000006,
+            "percentOfMatchedDuration": 0.1556010502503643,
+            "p50Milliseconds": 0.0348,
+            "p99Milliseconds": 2.1137,
+            "maxMilliseconds": 2.1199
+          },
+          {
+            "name": "PulseRPC.Shared.Kcp.KcpTransport+<KcpUpdateLoopAsync>d__44.MoveNext()",
+            "count": 219,
+            "totalMilliseconds": 19.912,
+            "percentOfMatchedDuration": 0.1471631168196209,
+            "p50Milliseconds": 0.0146,
+            "p99Milliseconds": 1.142,
+            "maxMilliseconds": 3.1383
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Engine.MessageWorkerShard.CompleteExecution(class ConnectionLane,int32)",
+            "count": 193,
+            "totalMilliseconds": 19.226,
+            "percentOfMatchedDuration": 0.14209311389986096,
+            "p50Milliseconds": 0.0229,
+            "p99Milliseconds": 1.2051,
+            "maxMilliseconds": 3.7317
+          },
+          {
+            "name": "PulseRPC.Shared.Kcp.KcpCore.Update(unsigned int32,bool)",
+            "count": 20,
+            "totalMilliseconds": 18.6469,
+            "percentOfMatchedDuration": 0.1378131741173056,
+            "p50Milliseconds": 0.0328,
+            "p99Milliseconds": 17.8246,
+            "maxMilliseconds": 17.8246
+          },
+          {
+            "name": "PulseRPC.Benchmark.Soak.IClientSoakHubStub+<EchoAsync>d__4.MoveNext()",
+            "count": 242,
+            "totalMilliseconds": 17.27080000000001,
+            "percentOfMatchedDuration": 0.12764286651106418,
+            "p50Milliseconds": 0.003,
+            "p99Milliseconds": 0.8444,
+            "maxMilliseconds": 3.2705
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Engine.MessageWorkerShard.FinalizeSlot(value class PulseRPC.Server.Processing.Engine.MessageSlot)",
+            "count": 147,
+            "totalMilliseconds": 5.777900000000002,
+            "percentOfMatchedDuration": 0.04270257998554078,
+            "p50Milliseconds": 0.0176,
+            "p99Milliseconds": 0.3794,
+            "maxMilliseconds": 0.3958
+          },
+          {
+            "name": "PulseRPC.Shared.Tcp.TcpTransport+<SendLoopAsync>d__80.MoveNext()",
+            "count": 48,
+            "totalMilliseconds": 5.0942,
+            "percentOfMatchedDuration": 0.037649575617844155,
+            "p50Milliseconds": 0.0271,
+            "p99Milliseconds": 2.1544,
+            "maxMilliseconds": 2.1544
+          },
+          {
+            "name": "PulseRPC.Shared.Buffers.OwnedBuffer.Rent(int32,class PulseRPC.Shared.Buffers.BufferBudget,class System.Buffers.ArrayPool`1<unsigned int8>)",
+            "count": 116,
+            "totalMilliseconds": 5.012900000000001,
+            "percentOfMatchedDuration": 0.03704871375577932,
+            "p50Milliseconds": 0.0259,
+            "p99Milliseconds": 0.2049,
+            "maxMilliseconds": 0.4607
+          },
+          {
+            "name": "PulseRPC.Diagnostics.RuntimeQueueMetrics+Registration.ReadDepth()",
+            "count": 139,
+            "totalMilliseconds": 4.837,
+            "percentOfMatchedDuration": 0.03574869405667468,
+            "p50Milliseconds": 0.0172,
+            "p99Milliseconds": 0.2457,
+            "maxMilliseconds": 0.4975
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Pipeline.ResponseProcessor+<SendPacketAsync>d__48.MoveNext()",
+            "count": 10,
+            "totalMilliseconds": 4.0576,
+            "percentOfMatchedDuration": 0.02998840210964714,
+            "p50Milliseconds": 0.1038,
+            "p99Milliseconds": 2.6827,
+            "maxMilliseconds": 2.6827
+          },
+          {
+            "name": "PulseRPC.Shared.Kcp.KcpCore.Input(value class System.ReadOnlySpan`1<unsigned int8>)",
+            "count": 8,
+            "totalMilliseconds": 3.5408,
+            "percentOfMatchedDuration": 0.026168901367763845,
+            "p50Milliseconds": 0.0777,
+            "p99Milliseconds": 1.9278,
+            "maxMilliseconds": 1.9278
+          },
+          {
+            "name": "PulseRPC.Server.Transport.KcpServerTransport.ProcessKcpReceive()",
+            "count": 94,
+            "totalMilliseconds": 2.3483,
+            "percentOfMatchedDuration": 0.017355521656665117,
+            "p50Milliseconds": 0.0147,
+            "p99Milliseconds": 0.3761,
+            "maxMilliseconds": 0.3761
+          },
+          {
+            "name": "PulseRPC.Shared.Tcp.TcpSendItem.ReturnBuffer()",
+            "count": 35,
+            "totalMilliseconds": 1.7192000000000003,
+            "percentOfMatchedDuration": 0.012706048133602465,
+            "p50Milliseconds": 0.0209,
+            "p99Milliseconds": 0.4749,
+            "maxMilliseconds": 0.4749
+          },
+          {
+            "name": "PulseRPC.Benchmark.Soak.ClientRpcSoak+ConnectionLoad+<>c__DisplayClass34_1+<<RunAsync>b__0>d.MoveNext()",
+            "count": 17,
+            "totalMilliseconds": 1.3009,
+            "percentOfMatchedDuration": 0.009614528860518523,
+            "p50Milliseconds": 0.0637,
+            "p99Milliseconds": 0.2347,
+            "maxMilliseconds": 0.2347
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Pipeline.ResponseQueue+<WriteAsync>d__15.MoveNext()",
+            "count": 2,
+            "totalMilliseconds": 1.2784,
+            "percentOfMatchedDuration": 0.009448238677290246,
+            "p50Milliseconds": 0.0164,
+            "p99Milliseconds": 1.262,
+            "maxMilliseconds": 1.262
+          },
+          {
+            "name": "PulseRPC.Server.Transport.KcpServerTransport.SendAsync(value class System.ReadOnlyMemory`1<unsigned int8>,value class System.Threading.CancellationToken)",
+            "count": 13,
+            "totalMilliseconds": 1.1204,
+            "percentOfMatchedDuration": 0.008280512057287227,
+            "p50Milliseconds": 0.0288,
+            "p99Milliseconds": 0.6894,
+            "maxMilliseconds": 0.6894
+          },
+          {
+            "name": "PulseRPC.Shared.Kcp.KcpCore.Send(value class System.ReadOnlySpan`1<unsigned int8>)",
+            "count": 10,
+            "totalMilliseconds": 0.6899,
+            "percentOfMatchedDuration": 0.005098826551519509,
+            "p50Milliseconds": 0.0382,
+            "p99Milliseconds": 0.1813,
+            "maxMilliseconds": 0.1813
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Engine.MessageEngine.RemoveRequestCancellation(value class System.Guid)",
+            "count": 3,
+            "totalMilliseconds": 0.6691,
+            "percentOfMatchedDuration": 0.004945100515468479,
+            "p50Milliseconds": 0.0227,
+            "p99Milliseconds": 0.631,
+            "maxMilliseconds": 0.631
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Engine.MessageEngine.HandleCancelMessage(class PulseRPC.Server.Processing.Engine.MessageConnectionLease,value class System.Guid)",
+            "count": 2,
+            "totalMilliseconds": 0.5779000000000001,
+            "percentOfMatchedDuration": 0.004271070972783193,
+            "p50Milliseconds": 0.2862,
+            "p99Milliseconds": 0.2917,
+            "maxMilliseconds": 0.2917
+          },
+          {
+            "name": "PulseRPC.Client.Channels.UnityCompatibleObjectPool`1[System.__Canon].Get()",
+            "count": 4,
+            "totalMilliseconds": 0.5567,
+            "percentOfMatchedDuration": 0.004114388666808104,
+            "p50Milliseconds": 0.0488,
+            "p99Milliseconds": 0.43,
+            "maxMilliseconds": 0.43
+          },
+          {
+            "name": "PulseRPC.Shared.Kcp.KcpTransport+<SendAsync>d__42.MoveNext()",
+            "count": 17,
+            "totalMilliseconds": 0.4582,
+            "percentOfMatchedDuration": 0.0033864071980087536,
+            "p50Milliseconds": 0.028,
+            "p99Milliseconds": 0.0499,
+            "maxMilliseconds": 0.0499
+          },
+          {
+            "name": "PulseRPC.Shared.Kcp.KcpTransport.ProcessKcpReceive()",
+            "count": 12,
+            "totalMilliseconds": 0.35779999999999995,
+            "percentOfMatchedDuration": 0.0026443834470701263,
+            "p50Milliseconds": 0.0172,
+            "p99Milliseconds": 0.1261,
+            "maxMilliseconds": 0.1261
+          },
+          {
+            "name": "PulseRPC.Shared.Kcp.KcpCore.Recv(value class System.Span`1<unsigned int8>)",
+            "count": 7,
+            "totalMilliseconds": 0.1921,
+            "percentOfMatchedDuration": 0.0014197486310289864,
+            "p50Milliseconds": 0.0151,
+            "p99Milliseconds": 0.0957,
+            "maxMilliseconds": 0.0957
+          },
+          {
+            "name": "PulseRPC.Shared.Kcp.KcpCore.InputCore(value class System.ReadOnlySpan`1<unsigned int8>)",
+            "count": 2,
+            "totalMilliseconds": 0.1671,
+            "percentOfMatchedDuration": 0.0012349817607753444,
+            "p50Milliseconds": 0.0134,
+            "p99Milliseconds": 0.1537,
+            "maxMilliseconds": 0.1537
+          },
+          {
+            "name": "PulseRPC.Shared.Tcp.TcpTransport+<ReceiveLoopAsync>d__88.MoveNext()",
+            "count": 4,
+            "totalMilliseconds": 0.0829,
+            "percentOfMatchedDuration": 0.0006126869417610775,
+            "p50Milliseconds": 0.0023,
+            "p99Milliseconds": 0.0753,
+            "maxMilliseconds": 0.0753
+          },
+          {
+            "name": "PulseRPC.Shared.Buffers.OwnedBuffer.TryDispose()",
+            "count": 4,
+            "totalMilliseconds": 0.0761,
+            "percentOfMatchedDuration": 0.0005624303530520867,
+            "p50Milliseconds": 0.0182,
+            "p99Milliseconds": 0.0261,
+            "maxMilliseconds": 0.0261
+          },
+          {
+            "name": "PulseRPC.Shared.Kcp.KcpCore.PeekSize()",
+            "count": 3,
+            "totalMilliseconds": 0.061200000000000004,
+            "percentOfMatchedDuration": 0.000452309298380916,
+            "p50Milliseconds": 0.0229,
+            "p99Milliseconds": 0.0255,
+            "maxMilliseconds": 0.0255
+          },
+          {
+            "name": "PulseRPC.Benchmark.Soak.SoakMetrics.Record(class System.String,class System.String,int64,value class PulseRPC.Benchmark.Soak.SoakOutcome,int64,int64,bool)",
+            "count": 2,
+            "totalMilliseconds": 0.0479,
+            "percentOfMatchedDuration": 0.0003540133234059784,
+            "p50Milliseconds": 0.0214,
+            "p99Milliseconds": 0.0265,
+            "maxMilliseconds": 0.0265
+          },
+          {
+            "name": "PulseRPC.Benchmark.Soak.TcpReadPauseProxy+<CopyAsync>d__18.MoveNext()",
+            "count": 1,
+            "totalMilliseconds": 0.0462,
+            "percentOfMatchedDuration": 0.00034144917622873074,
+            "p50Milliseconds": 0.0462,
+            "p99Milliseconds": 0.0462,
+            "maxMilliseconds": 0.0462
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Pipeline.ResponseProcessor.PrepareAndSendResponse(value class PulseRPC.Server.Processing.Pipeline.ResponseTask,int32,class PulseRPC.Shared.Buffers.BoundedBufferWriter,class System.Object)",
+            "count": 2,
+            "totalMilliseconds": 0.0438,
+            "percentOfMatchedDuration": 0.00032371155668438106,
+            "p50Milliseconds": 0.0209,
+            "p99Milliseconds": 0.0229,
+            "maxMilliseconds": 0.0229
+          },
+          {
+            "name": "PulseRPC.Server.Processing.Engine.MessageConnectionLease.Release()",
+            "count": 1,
+            "totalMilliseconds": 0.0389,
+            "percentOfMatchedDuration": 0.0002874972501146672,
+            "p50Milliseconds": 0.0389,
+            "p99Milliseconds": 0.0389,
+            "maxMilliseconds": 0.0389
+          },
+          {
+            "name": "PulseRPC.Shared.Kcp.KcpSegment.SetData(value class System.ReadOnlySpan`1<unsigned int8>)",
+            "count": 1,
+            "totalMilliseconds": 0.0268,
+            "percentOfMatchedDuration": 0.00019807008491190442,
+            "p50Milliseconds": 0.0268,
+            "p99Milliseconds": 0.0268,
+            "maxMilliseconds": 0.0268
+          },
+          {
+            "name": "PulseRPC.Client.Channels.TransportChannel+<>c__DisplayClass76_0`2[System.ValueTuple`2[System.__Canon,System.Boolean],System.__Canon].<InvokeTypedAsync>b__0()",
+            "count": 1,
+            "totalMilliseconds": 0.0104,
+            "percentOfMatchedDuration": 7.686301802551515E-05,
+            "p50Milliseconds": 0.0104,
+            "p99Milliseconds": 0.0104,
+            "maxMilliseconds": 0.0104
+          },
+          {
+            "name": "PulseRPC.Benchmark.Soak.ClientRpcSoak+<ObservePhasesAsync>d__1.MoveNext()",
+            "count": 2,
+            "totalMilliseconds": 0.0056,
+            "percentOfMatchedDuration": 4.138777893681584E-05,
+            "p50Milliseconds": 0.0027,
+            "p99Milliseconds": 0.0029,
+            "maxMilliseconds": 0.0029
+          }
+        ],
+        "interpretation": "Offline addition only; reads existing trace. First 3 seconds excluded, same as original reader. Match Monitor contention by process/thread and attribute to first frame whose declaring name starts with PulseRPC. DurationNs is wall-clock contention duration; sums span concurrent threads, not CPU, elapsed time, or RPC latency. Does not measure suspended Channel/Semaphore awaits. No top-N truncation of owners. Unmatched events are explicitly retained."
+      }
+    }
+  ],
+  "artifacts": {
+    "root": "artifacts/diagnostics/send-contracts-20261120",
+    "versionControlScope": "This summary only; raw diagnostics remain local ignored artifacts.",
+    "rawDataAvailability": "Local ignored artifacts retained; raw traces/binaries are not embedded in this report. plan.json contains hashes for the frozen runtime and fixed probe.",
+    "files": [
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/archive-leak-search.log",
+        "bytes": 369,
+        "sha256": "FE953B0D20776BFDFCCA9C9CD802ACF8FA9527B777F69C2BAAE1417CC53CFCCB"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/assemble-report.ps1",
+        "bytes": 16367,
+        "sha256": "6956A0EF43C27B89012C3E677C3A77C29178228058209104C02B6C55D93ED5F5"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/build-probe.log",
+        "bytes": 330,
+        "sha256": "961A81615E2BC0BD3957B5678F28E3A8313946E8548A28E544CB64D015762084"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/build.log",
+        "bytes": 6422,
+        "sha256": "B8ECA5AA424D33D10CBD11B15CEB2FC4AD000E311857EA86921B414C768240B8"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-after.host.jsonl",
+        "bytes": 12702,
+        "sha256": "B53CD64C07612F02DDDCACAC7BFFFDAA903C71DC8692A3410098A2B86DCB4BF9"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-after.log",
+        "bytes": 843,
+        "sha256": "54A640C6A0C767165C1E22426FDCC3F4AD31AEE370D32410D4E04227C69AD566"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-after.stderr.log",
+        "bytes": 0,
+        "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-after/client-20261120-150657-52328.samples.jsonl",
+        "bytes": 218825,
+        "sha256": "558257C4BE181F627F91D479B839A8D426F0C7F22E55B7A255C702C810D71289"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-after/client-20261120-150657-52328.summary.json",
+        "bytes": 59413,
+        "sha256": "61BC741ABC49EC9766F7153A444A27AE6B09C2D0AE4D4462F9880DEC7A383539"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-after/comparison.json",
+        "bytes": 6944,
+        "sha256": "80CAB5661EDD08FA4FEB0D9AC4FE3298187E162D7653BB2667405CE5FD681518"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-before.host.jsonl",
+        "bytes": 12569,
+        "sha256": "75B2C6168DB2A828CFC75FCFD3C58D23915AA8F91595F93020B7B15178EF6B59"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-before.log",
+        "bytes": 844,
+        "sha256": "F2C840D8DA76B33A2E5BA0F9460A51F045A18AD1DA108F419F93817CCEE01906"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-before.stderr.log",
+        "bytes": 0,
+        "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-before/client-20261120-150455-19232.samples.jsonl",
+        "bytes": 223236,
+        "sha256": "CA329645452E1D014ED1EEAEB2229BFD59F370F2198332727B1C3E34820D43BB"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-before/client-20261120-150455-19232.summary.json",
+        "bytes": 59257,
+        "sha256": "43B069332EC41D819BB1073A3E47AE83B41ADB1012D62B2B9B5F9A84EAABF394"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-before/comparison.json",
+        "bytes": 6966,
+        "sha256": "8F7943CFC18768C2B259C71024FCABF9F07F4D4EBCF449C4F00AFF24B60FDBA3"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-profile-analysis.json",
+        "bytes": 147009,
+        "sha256": "E8D8DDF2A0EE28CB5352F7ADD9FDAB3F7B2C71CC749DE995B682CE65DA10FED9"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-profile-analysis.stderr.log",
+        "bytes": 0,
+        "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-profile-contention.json",
+        "bytes": 18486,
+        "sha256": "420BBEBB2F5CF8C8D0959E28DC5BB9D44E0E2E9383A8232A47B47B29FE4C9718"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-profile.host.jsonl",
+        "bytes": 12783,
+        "sha256": "07AE49631001A390ED8F4DAB9CCC3F8D8E3E2B30365DD0ED1C7B40EA83308340"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-profile.log",
+        "bytes": 807,
+        "sha256": "13142F3D1E6A6DD3F284E6B98BD44E98756CD72ADDF8C3220E92C08BE022F430"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-profile.nettrace",
+        "bytes": 88284538,
+        "sha256": "CC73ECD07E042FB282BB7EC378246301706C48543B7BEB25F222445DDED908E9"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-profile.nettrace.etlx",
+        "bytes": 252668929,
+        "sha256": "763A9376281B8055AE1CED253472EC9644FB31B1A418D8CBB6F7D62CDC20BEE7"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-profile.stderr.log",
+        "bytes": 0,
+        "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-profile/client-20261120-150556-53960.samples.jsonl",
+        "bytes": 177723,
+        "sha256": "72D7936F246619482CA1F079A5A7939082B833B54BD037DFA8D20758245E4C7E"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-profile/client-20261120-150556-53960.summary.json",
+        "bytes": 59207,
+        "sha256": "47B032FD84A0452516D67713E08336148F93FBFCE68C1643153F134C96B8C455"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/client-profile/comparison.json",
+        "bytes": 6713,
+        "sha256": "108030E8471E2007CDFE7A03EF70FAC2BEBF723222CCE661359FA167439F7285"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/Client-tests.log",
+        "bytes": 501,
+        "sha256": "61FEB90F1C3E10817FAF553D28E6C0977DE44A58393A12B0631726957057CD2C"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/cluster-observation.host.jsonl",
+        "bytes": 12661,
+        "sha256": "682F3CDD6C3B964EA5BEA5A952B50DC0E91FE767FBE834B90CD7B08A8575A083"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/cluster-observation.log",
+        "bytes": 859,
+        "sha256": "49869E0B96677571E5353AE4C483800CFEF44B415355ECA43F38C5973F906FBF"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/cluster-observation.stderr.log",
+        "bytes": 0,
+        "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/cluster-observation/cluster-20261120-150759-31036.samples.jsonl",
+        "bytes": 154135,
+        "sha256": "374437B19E3A10E419209A05888669DAE8E0B3C140F617AA04F70BF24075012C"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/cluster-observation/cluster-20261120-150759-31036.summary.json",
+        "bytes": 98052,
+        "sha256": "A11AD09B2B6AC4168507E506B23E2D233351902EF34EC1C61EB20DFA6D56D029"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/cluster-observation/comparison.json",
+        "bytes": 3048,
+        "sha256": "A975ECDCE71AC4888B67128C67088927731C477440F633CD2327A97304C56C57"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/completed.json",
+        "bytes": 94,
+        "sha256": "BD8F1AB242737156AE5603E827AFCCD04BF58856F139A170405F1DE134A31AF5"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/contention-reader-build.log",
+        "bytes": 415,
+        "sha256": "A321926F82737BCCEF882A670970B3DDB7BE258DA8DAB9C3B511B4E17E709A2F"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/contention-reader/bin/Release/net10.0/ContentionReader.dll",
+        "bytes": 17408,
+        "sha256": "70F3275FBA565DB97F8D87CE24749047E46253A4B92CCAC4FA1E6371193CD239"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/contention-reader/ContentionReader.csproj",
+        "bytes": 456,
+        "sha256": "6478D752559368F80375531951CF35A5863E5411A6E82A9F4FDC9A1457A94839"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/contention-reader/Program.cs",
+        "bytes": 3445,
+        "sha256": "F337915A9F68BFE2ACBD4D7C1B7EC98CDDD34DA7163068AFE47BE1CF96991FF9"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/dotnet-info.log",
+        "bytes": 2399,
+        "sha256": "F4D0C32C12EB7935F07D8E3F23DA80DB8AC594AF2E8E3EF8330559524899559F"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/exits.jsonl",
+        "bytes": 4316,
+        "sha256": "BB032AA32937C43DEC9E616B41A61185E7A7091D4C502A234ECD6CD93517F76E"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/fixed-after.host.jsonl",
+        "bytes": 6712,
+        "sha256": "CD1924943FBF74216E31B4B7A98597748B20E4D9332BDD1D3731CA8F70936B0B"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/fixed-after.json",
+        "bytes": 474,
+        "sha256": "4D83386F75DD7226095D8FFCB60414DC22F4714853BE326864E524FE7D016245"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/fixed-after.log",
+        "bytes": 419,
+        "sha256": "BF7C6CE7766F47502B181CCEEE3F7C0F7B8F01D3976312A5DF50E1F0CA720018"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/fixed-after.stderr.log",
+        "bytes": 0,
+        "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/fixed-before.host.jsonl",
+        "bytes": 6566,
+        "sha256": "34648ED2F7BB21D98A8DCA21C2FF7AD8802CA764D3668B78076A6982F8688295"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/fixed-before.json",
+        "bytes": 476,
+        "sha256": "0C9B233248A49486B6720A4B3CA511F97C51BA39B57B56AB0D28B9D4A840768D"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/fixed-before.log",
+        "bytes": 421,
+        "sha256": "5818021962D7CF199832ACBE5D8752F14A6CA973A3C253879070DB5ED580416D"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/fixed-before.stderr.log",
+        "bytes": 0,
+        "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/fixed-profile-analysis.json",
+        "bytes": 160979,
+        "sha256": "0E259BEDAF40F7E9FC9E78EFC5D2D6933EE51B4DE06F4179D308A08BEC4A0511"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/fixed-profile-analysis.stderr.log",
+        "bytes": 0,
+        "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/fixed-profile-contention.json",
+        "bytes": 15548,
+        "sha256": "DFE378F90B7BE12A66ADF4FC6BFEA44B277AE8B2943E8DB67AD2FFC7E32EF5B9"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/fixed-profile.host.jsonl",
+        "bytes": 7469,
+        "sha256": "7ECBA4FA0F2908D4FD95860FA623BDA2B702C053ABFA0F4F4E954B130FACCC4C"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/fixed-profile.json",
+        "bytes": 477,
+        "sha256": "2960A7371A76ACA88C53EA794CF185D33982D20259166CDF2E3AF0C5371B6211"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/fixed-profile.log",
+        "bytes": 719,
+        "sha256": "BBE9494E8D71DA6DCD5DFF14CD3AF2611313FA5861A8A156D3E5655C11A119AC"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/fixed-profile.nettrace",
+        "bytes": 66168466,
+        "sha256": "DB8A0A00B9DA82BFD75BCA235B0B4C0FFF2C5B1072E928486B4C61A40351F7A3"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/fixed-profile.nettrace.etlx",
+        "bytes": 152692307,
+        "sha256": "C06A1B051B1E36673E5FC80C5FCEA083DD4DC7CEDF4C427A7DCB808C9846022A"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/fixed-profile.stderr.log",
+        "bytes": 0,
+        "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/Infrastructure-tests.log",
+        "bytes": 536,
+        "sha256": "329D32716502AE5AD7278A6CCAF25C862B1D40650850990DE9728C4262E6AA76"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/legacy-link-search.log",
+        "bytes": 0,
+        "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/plan.json",
+        "bytes": 28253,
+        "sha256": "697CBF94CD2EA6BC3B7882E6C5EF173908D3C873B89B753DD9BD6B1B89C70207"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/run-diagnostics.ps1",
+        "bytes": 7038,
+        "sha256": "9AE23C5D9694929209084753EAFBFA58AB75029146B385D74ADA30EB57C1624D"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/Server-tests.log",
+        "bytes": 505,
+        "sha256": "761F6E78A095CB4A6CA2162CE2F189B736E3C77164848CDB8F5EA1C1C10924CA"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/source-head.txt",
+        "bytes": 42,
+        "sha256": "1E6A12F2294DF5028417B804CEBCFA93AFCD4F99DD29AB16C5538910AD320109"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/tests/client.trx",
+        "bytes": 230197,
+        "sha256": "32946A7A29CB5159375FC6D503A36E193651911A08497B0256DBCA792A22CFFC"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/tests/infrastructure.trx",
+        "bytes": 28696,
+        "sha256": "1A0A4BDD131D2793BB7CFF0ADA64B52AB15928EE92A3AC21661F0DEEDD90B0A4"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/tests/server.trx",
+        "bytes": 1760418,
+        "sha256": "00CD1D9762E11E9BA45455D8B1E97755B894D7AADB0FAD437ABA9DAACB3B6279"
+      },
+      {
+        "path": "artifacts/diagnostics/send-contracts-20261120/verification.json",
+        "bytes": 11586,
+        "sha256": "51A543976A26F968C0DC06B90989AB1540EF54AE1A4F8F4E36EE99D0CB593E87"
+      }
+    ]
+  }
+}

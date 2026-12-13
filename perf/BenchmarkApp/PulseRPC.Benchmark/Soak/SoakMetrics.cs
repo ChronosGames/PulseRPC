@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Reflection;
 using System.Runtime;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -85,7 +86,7 @@ internal sealed class SoakMetrics : IAsyncDisposable
         _groups[("overflow", "overflow")] = _overflow;
         Write(new
         {
-            type = "environment", scenario, utc = DateTimeOffset.UtcNow,
+            type = "environment", scenario, utc = DateTimeOffset.UtcNow, build = BuildIdentity(),
             processId = Environment.ProcessId, runtime = RuntimeInformation.FrameworkDescription,
             os = RuntimeInformation.OSDescription, architecture = RuntimeInformation.ProcessArchitecture.ToString(),
             processorCount = Environment.ProcessorCount, serverGc = GCSettings.IsServerGC,
@@ -148,7 +149,7 @@ internal sealed class SoakMetrics : IAsyncDisposable
         long sentBytes = 0, long receivedBytes = 0, bool timedOut = false)
     {
         var endPhase = CapturePhase(out var endedTimestamp);
-        var cohort = startedTimestamp < endPhase.StartedTimestamp ? "transition" : phase;
+        var cohort = phase != endPhase.Name || startedTimestamp < endPhase.StartedTimestamp ? "transition" : phase;
         RecordCompletion(traffic, cohort, new(startedTimestamp, endedTimestamp, phase, null,
             endPhase.Name, endPhase.Generation, null, null),
             outcome, sentBytes, receivedBytes, timedOut);
@@ -571,7 +572,7 @@ internal sealed class SoakMetrics : IAsyncDisposable
             var report = new
             {
                 scenario = _scenario, utc = DateTimeOffset.UtcNow, elapsedSeconds = ElapsedSeconds,
-                options = _options, hasFailures = HasFailures,
+                options = _options, hasFailures = HasFailures, build = BuildIdentity(),
                 unexpectedFailures = UnexpectedFailureCount, dataMismatches = DataMismatchCount,
                 invariantFailures = InvariantFailureCount, traffic = SnapshotTraffic(window: false),
                 shutdownTerminals = SnapshotShutdownTerminals(),
@@ -639,6 +640,15 @@ internal sealed class SoakMetrics : IAsyncDisposable
             return durations;
         }
     }
+
+    private static object[] BuildIdentity()
+        => new[] { typeof(SoakMetrics).Assembly, typeof(PulseRPC.Server.Clustering.ActorLeaseHeartbeat).Assembly }
+            .Select(assembly => (object)new
+            {
+                name = assembly.GetName().Name,
+                version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
+                moduleId = assembly.ManifestModule.ModuleVersionId
+            }).ToArray();
 
     private object[] SnapshotTraffic(bool window)
         => _groups.OrderBy(entry => entry.Key.Traffic, StringComparer.Ordinal).ThenBy(entry => entry.Key.Phase, StringComparer.Ordinal)

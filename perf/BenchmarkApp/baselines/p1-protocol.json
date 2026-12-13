@@ -1,0 +1,28 @@
+{
+  "id": "p1-original-v1",
+  "fixed": {
+    "scenario": "production A>B>C",
+    "seconds": 30,
+    "rounds": 5,
+    "concurrency": 32,
+    "connectionLimit": 32,
+    "payloadBytes": 1024,
+    "warmupOperations": 1024,
+    "minimumMedianThroughputGainPercent": 10
+  },
+  "client": {
+    "seconds": 60,
+    "rounds": 3,
+    "concurrency": 32,
+    "connectionsPerProtocol": 8,
+    "payloadBytes": 1024
+  },
+  "incremental": { "seconds": 30, "rounds": 3 },
+  "long": {
+    "seconds": 600,
+    "order": ["client-pump", "client-p1", "cluster-p1"]
+  },
+  "pairOrder": "AB/BA, starting with control",
+  "latency": "Review each traffic/phase p50 and p99 separately. No pooled percentile or numeric latency tolerance.",
+  "correctness": "Zero unexpected failures, data mismatches and invariant failures; conserved operation accounting; released queues and registrations zero."
+}

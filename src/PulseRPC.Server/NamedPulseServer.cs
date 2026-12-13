@@ -99,9 +99,6 @@ internal sealed class NamedPulseServer : INamedPulseServer
         => _runtime.GetAllChannels();
 
     /// <inheritdoc />
-    public ITransportChannelPool ChannelPool => _runtime.ChannelPool;
-
-    /// <inheritdoc />
     public IReadOnlyList<ServiceInfo> GetRegisteredServices()
         => _runtime.GetRegisteredServices();
 

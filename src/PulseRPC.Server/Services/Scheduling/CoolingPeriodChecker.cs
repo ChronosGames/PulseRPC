@@ -1,6 +1,6 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using PulseRPC.Server.Health; using PulseRPC.Server.Processing; using PulseRPC.Server.Channels; using PulseRPC.Server.Services; using PulseRPC.Server.Services.Scheduling;
+using PulseRPC.Server.Health; using PulseRPC.Server.Processing; using PulseRPC.Server.Services; using PulseRPC.Server.Services.Scheduling;
 using System;
 using System.Threading;
 using System.Threading.Tasks;

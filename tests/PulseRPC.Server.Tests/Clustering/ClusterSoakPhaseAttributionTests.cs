@@ -7,6 +7,25 @@ namespace PulseRPC.Server.Tests.Clustering;
 
 public sealed class ClusterSoakPhaseAttributionTests
 {
+    [Fact]
+    public async Task ChangedPhaseAtSameClockTick_MustRemainInTransitionCohort()
+    {
+        var output = Path.Combine(Path.GetTempPath(), "pulserpc-phase-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var metrics = new SoakMetrics("client", new() { OutputDirectory = output });
+            metrics.CurrentPhase = "baseline";
+            metrics.CurrentPhase = "fault";
+            var boundary = metrics.CapturePhase(out _).StartedTimestamp;
+            metrics.Record("tcp.normal", "baseline", boundary, SoakOutcome.Success);
+
+            using var report = JsonDocument.Parse(await File.ReadAllTextAsync(await metrics.CompleteAsync()));
+            var traffic = Assert.Single(report.RootElement.GetProperty("traffic").EnumerateArray());
+            Assert.Equal("transition", traffic.GetProperty("phase").GetString());
+        }
+        finally { Directory.Delete(output, recursive: true); }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

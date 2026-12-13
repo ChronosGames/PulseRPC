@@ -5,10 +5,6 @@ namespace PulseRPC.Server.Services;
 /// </summary>
 /// <remarks>
 /// <para>
-/// 此类统一了原有的 <c>ServiceConfiguration</c> 和 <c>ServiceQueueOptions</c>，
-/// 提供单一的配置来源，消除配置混乱。
-/// </para>
-/// <para>
 /// <strong>使用方式</strong>：
 /// </para>
 /// <list type="number">

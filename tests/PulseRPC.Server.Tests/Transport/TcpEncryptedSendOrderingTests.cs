@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging.Abstractions;
 using PulseRPC.Abstractions.Transport.Security;
 using PulseRPC.Shared;
@@ -37,9 +38,9 @@ public sealed class TcpEncryptedSendOrderingTests
 
         Assert.True(await first.WaitAsync(Wait));
         Assert.True(await second.WaitAsync(Wait));
-        await WaitUntilAsync(() => fixture.Stream.Writes.Count == 2);
 
-        var frames = fixture.Stream.Writes;
+        // The send pump may coalesce both frames into one write.
+        var frames = ReadFrames(fixture.Stream);
         Assert.Equal(new ulong[] { 1, 2 }, frames.Select(SequenceOf));
         // 对端会话按写出顺序解码必须成功，且还原的就是 A、B。
         Assert.Equal(payloadA, DecodeBody(fixture.Peer, frames[0]));
@@ -150,6 +151,24 @@ public sealed class TcpEncryptedSendOrderingTests
 
     private static ulong SequenceOf(byte[] frame)
         => BinaryPrimitives.ReadUInt64LittleEndian(frame.AsSpan(FrameHeader.Size + 6, 8));
+
+    private static List<byte[]> ReadFrames(RecordingStream stream)
+    {
+        var wire = stream.Writes.SelectMany(write => write).ToArray();
+        var frames = new List<byte[]>();
+        for (var offset = 0; offset < wire.Length;)
+        {
+            var remaining = wire.AsSpan(offset);
+            var header = MemoryMarshal.Read<FrameHeader>(remaining);
+            Assert.True(header.IsValid && header.IsEncrypted);
+            Assert.InRange(header.Length, 1, remaining.Length - FrameHeader.Size);
+            var frameLength = FrameHeader.Size + header.Length;
+            frames.Add(remaining[..frameLength].ToArray());
+            offset += frameLength;
+        }
+
+        return frames;
+    }
 
     private static byte[] DecodeBody(TransportWireSession peer, byte[] frame)
         => peer.Decode(frame.AsSpan(FrameHeader.Size), TransportWireSession.EncryptedFlag);

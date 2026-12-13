@@ -167,18 +167,20 @@ public sealed class ClusterPulseRouter : IPulseRouter, IDisposable
     private async ValueTask SendWithDeadlineAsync(PulseAddress address, ushort protocolId,
         ReadOnlyMemory<byte> body, DeliveryMode delivery, CancellationToken cancellationToken, Guid messageId)
     {
-        using var deadline = new CancellationTokenSource(_callTimeout);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(_callTimeout);
         try
         {
-            await SendCoreAsync(address, protocolId, body, delivery, linked.Token, messageId)
-                .AsTask().WaitAsync(linked.Token).ConfigureAwait(false);
+            await SendCoreAsync(address, protocolId, body, delivery, deadline.Token, messageId)
+                .AsTask().WaitAsync(deadline.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException ex) when (ex.CancellationToken == linked.Token)
+        catch (OperationCanceledException ex) when (ex.CancellationToken == deadline.Token)
         {
+            // 先观察合并令牌，再检查调用方，避免把并发的调用方取消误判为超时。
+            var deadlineCancelled = deadline.IsCancellationRequested;
             if (cancellationToken.IsCancellationRequested)
                 throw new OperationCanceledException(ex.Message, ex, cancellationToken);
-            if (deadline.IsCancellationRequested)
+            if (deadlineCancelled)
                 throw new TimeoutException($"Cluster call exceeded its total timeout of {_callTimeout}.", ex);
             throw;
         }
@@ -295,18 +297,19 @@ public sealed class ClusterPulseRouter : IPulseRouter, IDisposable
     private async ValueTask<ReadOnlyMemory<byte>> AskWithDeadlineAsync(PulseAddress address, ushort protocolId,
         ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
     {
-        using var deadline = new CancellationTokenSource(_callTimeout);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(_callTimeout);
         try
         {
-            return await AskCoreAsync(address, protocolId, body, linked.Token)
-                .AsTask().WaitAsync(linked.Token).ConfigureAwait(false);
+            return await AskCoreAsync(address, protocolId, body, deadline.Token)
+                .AsTask().WaitAsync(deadline.Token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException ex) when (ex.CancellationToken == linked.Token)
+        catch (OperationCanceledException ex) when (ex.CancellationToken == deadline.Token)
         {
+            var deadlineCancelled = deadline.IsCancellationRequested;
             if (cancellationToken.IsCancellationRequested)
                 throw new OperationCanceledException(ex.Message, ex, cancellationToken);
-            if (deadline.IsCancellationRequested)
+            if (deadlineCancelled)
                 throw new TimeoutException($"Cluster call exceeded its total timeout of {_callTimeout}.", ex);
             throw;
         }

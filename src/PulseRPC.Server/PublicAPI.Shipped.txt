@@ -2,23 +2,6 @@
 const PulseRPC.Server.Clustering.ClusterInternalHub.NodeConnectionScope = "cluster-node" -> string!
 const PulseRPC.Server.Clustering.NodeConnectionGate.NodeConnectionScope = "cluster-node" -> string!
 const PulseRPC.Server.Extensions.ServiceMetrics.MeterName = "PulseRPC.Server" -> string!
-const PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler.SchedulerSpecs.ADAPTATION_CHECK_INTERVAL_MS = 100 -> int
-const PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler.SchedulerSpecs.DEFAULT_BATCH_INTERVAL_MS = 2 -> int
-const PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler.SchedulerSpecs.DEFAULT_BATCH_SIZE = 32 -> int
-const PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler.SchedulerSpecs.MAX_BATCH_INTERVAL_MS = 10 -> int
-const PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler.SchedulerSpecs.MAX_BATCH_SIZE = 128 -> int
-const PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler.SchedulerSpecs.METRICS_WINDOW_SIZE = 100 -> int
-const PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler.SchedulerSpecs.MIN_BATCH_INTERVAL_MS = 1 -> int
-const PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler.SchedulerSpecs.MIN_BATCH_SIZE = 8 -> int
-const PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler.SchedulerSpecs.TARGET_UTILIZATION = 0.8 -> double
-const PulseRPC.Server.Processing.Memory.TieredMemoryPool.TierSpecs.ALIGNMENT_SIZE = 16 -> int
-const PulseRPC.Server.Processing.Memory.TieredMemoryPool.TierSpecs.CACHE_LINE_SIZE = 64 -> int
-const PulseRPC.Server.Processing.Memory.TieredMemoryPool.TierSpecs.L0_MAX_BUFFER_SIZE = 8192 -> int
-const PulseRPC.Server.Processing.Memory.TieredMemoryPool.TierSpecs.L0_MAX_CACHED_BUFFERS = 16 -> int
-const PulseRPC.Server.Processing.Memory.TieredMemoryPool.TierSpecs.L1_MAX_BUFFERS_PER_POOL = 128 -> int
-const PulseRPC.Server.Processing.Memory.TieredMemoryPool.TierSpecs.L1_POOLS_PER_NUMA_NODE = 12 -> int
-const PulseRPC.Server.Processing.Memory.TieredMemoryPool.TierSpecs.L2_MAX_BUFFERS = 64 -> int
-const PulseRPC.Server.Processing.Memory.TieredMemoryPool.TierSpecs.L2_MIN_BUFFER_SIZE = 16384 -> int
 const PulseRPC.Server.Services.ServiceIdValidator.MaxLength = 1000 -> int
 const PulseRPC.Server.Services.ServiceIdValidator.MinLength = 1 -> int
 override PulseRPC.Server.Services.Scheduling.CoolingPeriodChecker.StopAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
@@ -46,57 +29,6 @@ PulseRPC.Server.AuthenticationService.AuthenticateUserAsync(string! token) -> Sy
 PulseRPC.Server.AuthenticationService.AuthenticationService(Microsoft.Extensions.Logging.ILogger<PulseRPC.Server.AuthenticationService!>! logger, Microsoft.Extensions.Configuration.IConfiguration! configuration, PulseRPC.Server.IJwtTokenService! jwtTokenService) -> void
 PulseRPC.Server.AuthenticationService.GenerateServiceSecret(string! serviceType, string! serviceId) -> string!
 PulseRPC.Server.AuthenticationService.ValidateServiceSecret(string! serviceType, string! serviceId, string! secret) -> bool
-PulseRPC.Server.Channels.ConnectionStatistics
-PulseRPC.Server.Channels.ConnectionStatistics.ActiveConnections.get -> int
-PulseRPC.Server.Channels.ConnectionStatistics.ActiveConnections.init -> void
-PulseRPC.Server.Channels.ConnectionStatistics.AverageConnectionDuration.get -> System.TimeSpan
-PulseRPC.Server.Channels.ConnectionStatistics.AverageConnectionDuration.init -> void
-PulseRPC.Server.Channels.ConnectionStatistics.ClosingConnections.get -> int
-PulseRPC.Server.Channels.ConnectionStatistics.ClosingConnections.init -> void
-PulseRPC.Server.Channels.ConnectionStatistics.ConnectingConnections.get -> int
-PulseRPC.Server.Channels.ConnectionStatistics.ConnectingConnections.init -> void
-PulseRPC.Server.Channels.ConnectionStatistics.ConnectionStatistics() -> void
-PulseRPC.Server.Channels.ConnectionStatistics.TotalConnections.get -> int
-PulseRPC.Server.Channels.ConnectionStatistics.TotalConnections.init -> void
-PulseRPC.Server.Channels.ConnectionStatistics.TotalErrors.get -> long
-PulseRPC.Server.Channels.ConnectionStatistics.TotalErrors.init -> void
-PulseRPC.Server.Channels.ConnectionStatistics.TotalMessagesReceived.get -> long
-PulseRPC.Server.Channels.ConnectionStatistics.TotalMessagesReceived.init -> void
-PulseRPC.Server.Channels.ConnectionStatistics.TotalMessagesSent.get -> long
-PulseRPC.Server.Channels.ConnectionStatistics.TotalMessagesSent.init -> void
-PulseRPC.Server.Channels.ServerConnection
-PulseRPC.Server.Channels.ServerConnection.BytesReceived.get -> long
-PulseRPC.Server.Channels.ServerConnection.BytesSent.get -> long
-PulseRPC.Server.Channels.ServerConnection.ClientAddress.get -> System.Net.IPEndPoint?
-PulseRPC.Server.Channels.ServerConnection.ClientAddress.init -> void
-PulseRPC.Server.Channels.ServerConnection.ConnectionId.get -> string!
-PulseRPC.Server.Channels.ServerConnection.ConnectionId.init -> void
-PulseRPC.Server.Channels.ServerConnection.CreatedAt.get -> System.DateTime
-PulseRPC.Server.Channels.ServerConnection.CreatedAt.init -> void
-PulseRPC.Server.Channels.ServerConnection.ErrorCount.get -> long
-PulseRPC.Server.Channels.ServerConnection.GetDuration() -> System.TimeSpan
-PulseRPC.Server.Channels.ServerConnection.IsActive.get -> bool
-PulseRPC.Server.Channels.ServerConnection.LastActivityAt.get -> System.DateTime
-PulseRPC.Server.Channels.ServerConnection.MessagesReceived.get -> long
-PulseRPC.Server.Channels.ServerConnection.MessagesSent.get -> long
-PulseRPC.Server.Channels.ServerConnection.RecordError() -> void
-PulseRPC.Server.Channels.ServerConnection.RecordMessageReceived(int bytesCount) -> void
-PulseRPC.Server.Channels.ServerConnection.RecordMessageSent(int bytesCount) -> void
-PulseRPC.Server.Channels.ServerConnection.ServerConnection(string! connectionId, System.Net.IPEndPoint? clientAddress, PulseRPC.Shared.TransportType transportProtocol) -> void
-PulseRPC.Server.Channels.ServerConnection.State.get -> PulseRPC.Server.ServerConnectionState
-PulseRPC.Server.Channels.ServerConnection.TransportProtocol.get -> PulseRPC.Shared.TransportType
-PulseRPC.Server.Channels.ServerConnection.TransportProtocol.init -> void
-PulseRPC.Server.Channels.ServerConnection.TryTransitionState(PulseRPC.Server.ServerConnectionState newState) -> bool
-PulseRPC.Server.Channels.ServerConnectionStateManager
-PulseRPC.Server.Channels.ServerConnectionStateManager.CloseAllConnectionsAsync(System.TimeSpan timeout) -> System.Threading.Tasks.Task!
-PulseRPC.Server.Channels.ServerConnectionStateManager.Dispose() -> void
-PulseRPC.Server.Channels.ServerConnectionStateManager.GetActiveConnections() -> System.Collections.Generic.IReadOnlyCollection<PulseRPC.Server.Channels.ServerConnection!>!
-PulseRPC.Server.Channels.ServerConnectionStateManager.GetConnection(string! connectionId) -> PulseRPC.Server.Channels.ServerConnection?
-PulseRPC.Server.Channels.ServerConnectionStateManager.GetStatistics() -> PulseRPC.Server.Channels.ConnectionStatistics!
-PulseRPC.Server.Channels.ServerConnectionStateManager.RegisterConnection(PulseRPC.Server.Channels.ServerConnection! connection) -> bool
-PulseRPC.Server.Channels.ServerConnectionStateManager.RemoveConnection(string! connectionId, string! reason = "Normal closure") -> bool
-PulseRPC.Server.Channels.ServerConnectionStateManager.ServerConnectionStateManager(System.TimeSpan? idleTimeout = null, Microsoft.Extensions.Logging.ILogger<PulseRPC.Server.Channels.ServerConnectionStateManager!>? logger = null) -> void
-PulseRPC.Server.Channels.ServerConnectionStateManager.UpdateServerConnectionState(string! connectionId, PulseRPC.Server.ServerConnectionState newState) -> bool
 PulseRPC.Server.ClientConnectedEventArgs
 PulseRPC.Server.ClientConnectedEventArgs.Channel.get -> PulseRPC.Server.Transport.IServerChannel!
 PulseRPC.Server.ClientConnectedEventArgs.ClientConnectedEventArgs(PulseRPC.Server.Transport.IServerChannel! channel) -> void
@@ -116,9 +48,6 @@ PulseRPC.Server.Clustering.ActorLeaseHeartbeatOptions.ActorLeaseHeartbeatOptions
 PulseRPC.Server.Clustering.ActorLeaseHeartbeatOptions.Interval.get -> System.TimeSpan
 PulseRPC.Server.Clustering.ActorLeaseHeartbeatOptions.Interval.set -> void
 PulseRPC.Server.Clustering.ActorMigrationCoordinator
-PulseRPC.Server.Clustering.ActorMigrationCoordinator.ActorMigrationCoordinator(PulseRPC.Clustering.IActorDirectory! directory, PulseRPC.Clustering.IActorStateTransport! stateTransport, Microsoft.Extensions.Options.IOptions<PulseRPC.Server.Clustering.ClusterTopologyOptions!>! topologyOptions, Microsoft.Extensions.Logging.ILogger<PulseRPC.Server.Clustering.ActorMigrationCoordinator!>! logger) -> void
-PulseRPC.Server.Clustering.ActorMigrationCoordinator.ActorMigrationCoordinator(PulseRPC.Clustering.IActorDirectory! directory, PulseRPC.Clustering.IActorStateTransport! stateTransport, Microsoft.Extensions.Options.IOptions<PulseRPC.Server.Clustering.ClusterTopologyOptions!>! topologyOptions, PulseRPC.Server.Clustering.IActorLeaseHeartbeat? leaseHeartbeat, Microsoft.Extensions.Logging.ILogger<PulseRPC.Server.Clustering.ActorMigrationCoordinator!>! logger) -> void
-PulseRPC.Server.Clustering.ActorMigrationCoordinator.MigrateInAsync(string! hub, string! key, byte[]! snapshot, PulseRPC.Server.Services.IPulseService! localActor, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PulseRPC.Clustering.ActorPlacement>!
 PulseRPC.Server.Clustering.ActorMigrationCoordinator.MigrateOutAsync(string! hub, string! key, string! targetNodeId, PulseRPC.Server.Services.IPulseService! localActor, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 PulseRPC.Server.Clustering.BackplaneConnectionDirectory
 PulseRPC.Server.Clustering.BackplaneConnectionDirectory.BackplaneConnectionDirectory(PulseRPC.Clustering.IPulseBackplane! backplane) -> void
@@ -145,12 +74,10 @@ PulseRPC.Server.Clustering.CertificateNodeAuthenticatorOptions.TrustedCertificat
 PulseRPC.Server.Clustering.CertificateNodeAuthenticatorOptions.TrustedThumbprints.get -> System.Collections.Generic.HashSet<string!>!
 PulseRPC.Server.Clustering.CertificateNodeAuthenticatorOptions.TrustedThumbprints.set -> void
 PulseRPC.Server.Clustering.ClusterInternalHub
-PulseRPC.Server.Clustering.ClusterInternalHub.AskActorAsync(string! hub, string! key, ushort protocolId, byte[]! body, string! sourceNodeId = "", string! replyTo = "") -> System.Threading.Tasks.Task<byte[]!>!
 PulseRPC.Server.Clustering.ClusterInternalHub.AskActorV2Async(byte[]! envelope) -> System.Threading.Tasks.Task<byte[]!>!
 PulseRPC.Server.Clustering.ClusterInternalHub.AuthenticateAsync(string! nodeId, byte[]! credential) -> System.Threading.Tasks.Task<bool>!
 PulseRPC.Server.Clustering.ClusterInternalHub.ClusterInternalHub(PulseRPC.Clustering.INodeAuthenticator! authenticator, PulseRPC.Server.Transport.IServerChannelManager! channelManager, PulseRPC.Clustering.INodeLink! nodeLink, System.IServiceProvider! serviceProvider, Microsoft.Extensions.Logging.ILogger<PulseRPC.Server.Clustering.ClusterInternalHub!>! logger, PulseRPC.Server.IServiceRoutingTable? routingTable = null, PulseRPC.Serialization.IResponseSerializerRegistry? responseSerializerRegistry = null, PulseRPC.Server.Routing.MessageDeduplicationCache? deduplicationCache = null, PulseRPC.Clustering.IActorDirectory? actorDirectory = null, Microsoft.Extensions.Options.IOptions<PulseRPC.Server.Clustering.ClusterTopologyOptions!>? topologyOptions = null, Microsoft.Extensions.Options.IOptions<PulseRPC.Server.Clustering.ClusterNodeWireOptions!>? wireOptions = null, PulseRPC.Server.Clustering.IActorLeaseHeartbeat? leaseHeartbeat = null) -> void
 PulseRPC.Server.Clustering.ClusterInternalHub.NegotiateAsync(byte[]! request) -> System.Threading.Tasks.Task<byte[]!>!
-PulseRPC.Server.Clustering.ClusterInternalHub.SendActorAsync(string! hub, string! key, ushort protocolId, byte[]! body, string! sourceNodeId = "", string! replyTo = "", System.Guid messageId = default(System.Guid)) -> System.Threading.Tasks.Task!
 PulseRPC.Server.Clustering.ClusterInternalHub.SendActorV2Async(byte[]! envelope) -> System.Threading.Tasks.Task!
 PulseRPC.Server.Clustering.ClusterNodeEndpoint
 PulseRPC.Server.Clustering.ClusterNodeEndpoint.ClusterNodeEndpoint() -> void
@@ -161,8 +88,6 @@ PulseRPC.Server.Clustering.ClusterNodeEndpoint.NodeId.init -> void
 PulseRPC.Server.Clustering.ClusterNodeEndpoint.Port.get -> int
 PulseRPC.Server.Clustering.ClusterNodeEndpoint.Port.init -> void
 PulseRPC.Server.Clustering.ClusterNodeWireOptions
-PulseRPC.Server.Clustering.ClusterNodeWireOptions.AllowLegacyActorProtocol.get -> bool
-PulseRPC.Server.Clustering.ClusterNodeWireOptions.AllowLegacyActorProtocol.set -> void
 PulseRPC.Server.Clustering.ClusterNodeWireOptions.ClusterNodeWireOptions() -> void
 PulseRPC.Server.Clustering.ClusterNodeWireOptions.MaxAuthorizationValueCount.get -> int
 PulseRPC.Server.Clustering.ClusterNodeWireOptions.MaxAuthorizationValueCount.set -> void
@@ -201,11 +126,9 @@ PulseRPC.Server.Clustering.IClusterDiagnostics.RecordDeadLetter(PulseRPC.Routing
 PulseRPC.Server.Clustering.IClusterDiagnostics.RecordPlacementDecision(string! hub, string! key, string! ownerNodeId, string! strategyName) -> void
 PulseRPC.Server.Clustering.IClusterDiagnostics.RecordSlowMailbox(string! hub, string! key, System.TimeSpan elapsed) -> void
 PulseRPC.Server.Clustering.IClusterInternalHub
-PulseRPC.Server.Clustering.IClusterInternalHub.AskActorAsync(string! hub, string! key, ushort protocolId, byte[]! body, string! sourceNodeId = "", string! replyTo = "") -> System.Threading.Tasks.Task<byte[]!>!
 PulseRPC.Server.Clustering.IClusterInternalHub.AskActorV2Async(byte[]! envelope) -> System.Threading.Tasks.Task<byte[]!>!
 PulseRPC.Server.Clustering.IClusterInternalHub.AuthenticateAsync(string! nodeId, byte[]! credential) -> System.Threading.Tasks.Task<bool>!
 PulseRPC.Server.Clustering.IClusterInternalHub.NegotiateAsync(byte[]! request) -> System.Threading.Tasks.Task<byte[]!>!
-PulseRPC.Server.Clustering.IClusterInternalHub.SendActorAsync(string! hub, string! key, ushort protocolId, byte[]! body, string! sourceNodeId = "", string! replyTo = "", System.Guid messageId = default(System.Guid)) -> System.Threading.Tasks.Task!
 PulseRPC.Server.Clustering.IClusterInternalHub.SendActorV2Async(byte[]! envelope) -> System.Threading.Tasks.Task!
 PulseRPC.Server.Clustering.IClusterLoadMetrics
 PulseRPC.Server.Clustering.IClusterLoadMetrics.GetLoad(string! nodeId) -> double
@@ -318,11 +241,6 @@ PulseRPC.Server.Clustering.TransportBackedNodeLink.AskConnectionAsync(string! ta
 PulseRPC.Server.Clustering.TransportBackedNodeLink.SendActorAsync(string! targetNodeId, string! hub, string! key, ushort protocolId, System.ReadOnlyMemory<byte> body, string! sourceNodeId = "", string! replyTo = "", System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken), System.Guid messageId = default(System.Guid), string! leaseId = "") -> System.Threading.Tasks.ValueTask
 PulseRPC.Server.Clustering.TransportBackedNodeLink.SendToConnectionAsync(string! targetNodeId, string! connectionId, System.ReadOnlyMemory<byte> framedPacket, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
 PulseRPC.Server.Clustering.TransportBackedNodeLink.TransportBackedNodeLink(PulseRPC.Clustering.INodeTransport! transport) -> void
-PulseRPC.Server.Configuration.BackpressureStrategy
-PulseRPC.Server.Configuration.BackpressureStrategy.Block = 0 -> PulseRPC.Server.Configuration.BackpressureStrategy
-PulseRPC.Server.Configuration.BackpressureStrategy.DropNewest = 2 -> PulseRPC.Server.Configuration.BackpressureStrategy
-PulseRPC.Server.Configuration.BackpressureStrategy.DropOldest = 1 -> PulseRPC.Server.Configuration.BackpressureStrategy
-PulseRPC.Server.Configuration.BackpressureStrategy.Reject = 3 -> PulseRPC.Server.Configuration.BackpressureStrategy
 PulseRPC.Server.Configuration.HealthMonitorOptions
 PulseRPC.Server.Configuration.HealthMonitorOptions.CoolingPeriod.get -> System.TimeSpan
 PulseRPC.Server.Configuration.HealthMonitorOptions.CoolingPeriod.set -> void
@@ -353,50 +271,12 @@ PulseRPC.Server.Configuration.PulseServerOptions.AddKcp(int port, bool isDefault
 PulseRPC.Server.Configuration.PulseServerOptions.AddKcp(string! name, int port, bool isDefault = false, System.Action<PulseRPC.Shared.KcpTransportOptions!>? configure = null) -> PulseRPC.Server.Configuration.PulseServerOptions!
 PulseRPC.Server.Configuration.PulseServerOptions.AddTcp(int port, bool isDefault = true, System.Action<PulseRPC.Shared.TcpTransportOptions!>? configure = null) -> PulseRPC.Server.Configuration.PulseServerOptions!
 PulseRPC.Server.Configuration.PulseServerOptions.AddTcp(string! name, int port, bool isDefault = true, System.Action<PulseRPC.Shared.TcpTransportOptions!>? configure = null) -> PulseRPC.Server.Configuration.PulseServerOptions!
-PulseRPC.Server.Configuration.PulseServerOptions.BackpressurePolicy.get -> PulseRPC.Server.Services.BackpressurePolicyOptions!
-PulseRPC.Server.Configuration.PulseServerOptions.BackpressurePolicy.set -> void
-PulseRPC.Server.Configuration.PulseServerOptions.DefaultOperationTimeout.get -> System.TimeSpan
-PulseRPC.Server.Configuration.PulseServerOptions.DefaultOperationTimeout.set -> void
 PulseRPC.Server.Configuration.PulseServerOptions.EnableClientFacingGate.get -> bool
 PulseRPC.Server.Configuration.PulseServerOptions.EnableClientFacingGate.set -> void
-PulseRPC.Server.Configuration.PulseServerOptions.EnableDetailedLogging.get -> bool
-PulseRPC.Server.Configuration.PulseServerOptions.EnableDetailedLogging.set -> void
-PulseRPC.Server.Configuration.PulseServerOptions.MaxConcurrentOperations.get -> int
-PulseRPC.Server.Configuration.PulseServerOptions.MaxConcurrentOperations.set -> void
 PulseRPC.Server.Configuration.PulseServerOptions.PulseServerOptions() -> void
 PulseRPC.Server.Configuration.PulseServerOptions.Transports.get -> System.Collections.Generic.List<PulseRPC.Server.TransportChannelConfiguration!>!
 PulseRPC.Server.Configuration.PulseServerOptions.Transports.set -> void
-PulseRPC.Server.Configuration.PulseServerOptions.UsePreset(PulseRPC.Server.Configuration.ServerPreset preset) -> PulseRPC.Server.Configuration.PulseServerOptions!
 PulseRPC.Server.Configuration.PulseServerOptions.Validate() -> void
-PulseRPC.Server.Configuration.RegistrationExamples
-PulseRPC.Server.Configuration.ServerPreset
-PulseRPC.Server.Configuration.ServerPreset.Balanced = 3 -> PulseRPC.Server.Configuration.ServerPreset
-PulseRPC.Server.Configuration.ServerPreset.Default = 0 -> PulseRPC.Server.Configuration.ServerPreset
-PulseRPC.Server.Configuration.ServerPreset.Development = 5 -> PulseRPC.Server.Configuration.ServerPreset
-PulseRPC.Server.Configuration.ServerPreset.HighThroughput = 1 -> PulseRPC.Server.Configuration.ServerPreset
-PulseRPC.Server.Configuration.ServerPreset.LowLatency = 2 -> PulseRPC.Server.Configuration.ServerPreset
-PulseRPC.Server.Configuration.ServerPreset.Minimal = 4 -> PulseRPC.Server.Configuration.ServerPreset
-PulseRPC.Server.Configuration.ServerPresets
-PulseRPC.Server.Configuration.ServiceLifecycleOptions
-PulseRPC.Server.Configuration.ServiceLifecycleOptions.Clone() -> PulseRPC.Server.Configuration.ServiceLifecycleOptions!
-PulseRPC.Server.Configuration.ServiceLifecycleOptions.CreateRetryCount.get -> int
-PulseRPC.Server.Configuration.ServiceLifecycleOptions.CreateRetryCount.set -> void
-PulseRPC.Server.Configuration.ServiceLifecycleOptions.CreateRetryInterval.get -> System.TimeSpan
-PulseRPC.Server.Configuration.ServiceLifecycleOptions.CreateRetryInterval.set -> void
-PulseRPC.Server.Configuration.ServiceLifecycleOptions.DestroyCheckInterval.get -> System.TimeSpan
-PulseRPC.Server.Configuration.ServiceLifecycleOptions.DestroyCheckInterval.set -> void
-PulseRPC.Server.Configuration.ServiceLifecycleOptions.EnableAutoDestroy.get -> bool
-PulseRPC.Server.Configuration.ServiceLifecycleOptions.EnableAutoDestroy.set -> void
-PulseRPC.Server.Configuration.ServiceLifecycleOptions.EnableReferenceCount.get -> bool
-PulseRPC.Server.Configuration.ServiceLifecycleOptions.EnableReferenceCount.set -> void
-PulseRPC.Server.Configuration.ServiceLifecycleOptions.GracefulShutdownTimeout.get -> System.TimeSpan
-PulseRPC.Server.Configuration.ServiceLifecycleOptions.GracefulShutdownTimeout.set -> void
-PulseRPC.Server.Configuration.ServiceLifecycleOptions.IdleTimeout.get -> System.TimeSpan
-PulseRPC.Server.Configuration.ServiceLifecycleOptions.IdleTimeout.set -> void
-PulseRPC.Server.Configuration.ServiceLifecycleOptions.MaxInstancesPerType.get -> int
-PulseRPC.Server.Configuration.ServiceLifecycleOptions.MaxInstancesPerType.set -> void
-PulseRPC.Server.Configuration.ServiceLifecycleOptions.ServiceLifecycleOptions() -> void
-PulseRPC.Server.Configuration.ServiceLifecycleOptions.Validate() -> void
 PulseRPC.Server.Configuration.ServiceSchedulerExtensions
 PulseRPC.Server.Configuration.ServiceSchedulingOptions
 PulseRPC.Server.Configuration.ServiceSchedulingOptions.IdleInstanceTimeout.get -> System.TimeSpan
@@ -524,8 +404,6 @@ PulseRPC.Server.Contexts.PulseContextData.User.get -> System.Security.Claims.Cla
 PulseRPC.Server.Contexts.PulseContextData.User.init -> void
 PulseRPC.Server.Contexts.PulseContextData.UserId.get -> string?
 PulseRPC.Server.Contexts.PulseContextData.UserId.init -> void
-PulseRPC.Server.DockerEnvironmentDetector
-PulseRPC.Server.DockerEnvironmentDetector.DockerEnvironmentDetector() -> void
 PulseRPC.Server.Extensions.DiagnosticEndpoints
 PulseRPC.Server.Extensions.DiagnosticEndpoints.DiagnosticEndpoints(PulseRPC.Server.Extensions.PipelineMetricsCollector! metricsCollector, Microsoft.Extensions.Logging.ILogger<PulseRPC.Server.Extensions.DiagnosticEndpoints!>? logger = null, System.Func<object!>? getConnectionList = null, System.Func<object!>? getQueueStats = null) -> void
 PulseRPC.Server.Extensions.DiagnosticEndpoints.GetConnections() -> string!
@@ -546,7 +424,6 @@ PulseRPC.Server.Extensions.IPulseServerBuilder.Services.get -> Microsoft.Extensi
 PulseRPC.Server.Extensions.IPulseServiceExtensions
 PulseRPC.Server.Extensions.IPulseServiceRegistrationExamples
 PulseRPC.Server.Extensions.NamedPulseServerServiceCollectionExtensions
-PulseRPC.Server.Extensions.PipelineLogging
 PulseRPC.Server.Extensions.PipelineMetrics
 PulseRPC.Server.Extensions.PipelineMetrics.ActiveConnections.get -> long
 PulseRPC.Server.Extensions.PipelineMetrics.ActiveConnections.init -> void
@@ -592,12 +469,10 @@ PulseRPC.Server.Extensions.PipelineMetricsCollector.Reset() -> void
 PulseRPC.Server.Extensions.PipelineMetricsCollector.UpdateQueueDepths(int l1Depth, int l2Depth, int l3Depth) -> void
 PulseRPC.Server.Extensions.PulseClusteringServiceExtensions
 PulseRPC.Server.Extensions.PulseGatewayServiceExtensions
-PulseRPC.Server.Extensions.PulseHubFactoryExtensions
 PulseRPC.Server.Extensions.PulseReceiverServiceExtensions
 PulseRPC.Server.Extensions.PulseRoutingServiceExtensions
 PulseRPC.Server.Extensions.PulseServerServiceCollectionExtensions
 PulseRPC.Server.Extensions.PulseServiceExtensions
-PulseRPC.Server.Extensions.PulseServiceFactoryExtensions
 PulseRPC.Server.Extensions.ServiceMetrics
 PulseRPC.Server.Extensions.ServiceMetrics.Dispose() -> void
 PulseRPC.Server.Extensions.ServiceMetrics.RecordInstanceEvicted(string! serviceType, string! reason) -> void
@@ -738,12 +613,6 @@ PulseRPC.Server.Hubs.IGroupProvider<TReceiver>
 PulseRPC.Server.Hubs.IGroupProvider<TReceiver>.AddAsync(string! groupName, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PulseRPC.Server.Hubs.IGroup<TReceiver>!>!
 PulseRPC.Server.Hubs.IGroupProvider<TReceiver>.Exists(string! groupName) -> bool
 PulseRPC.Server.Hubs.IGroupProvider<TReceiver>.Get(string! groupName) -> PulseRPC.Server.Hubs.IGroup<TReceiver>?
-PulseRPC.Server.Hubs.IPulseHubFactory<THub, TService>
-PulseRPC.Server.Hubs.IPulseHubFactory<THub, TService>.ActiveCount.get -> int
-PulseRPC.Server.Hubs.IPulseHubFactory<THub, TService>.GetActiveServiceIds() -> System.Collections.Generic.IReadOnlyCollection<string!>!
-PulseRPC.Server.Hubs.IPulseHubFactory<THub, TService>.GetOrCreateAsync(string! serviceId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<THub!>
-PulseRPC.Server.Hubs.IPulseHubFactory<THub, TService>.RemoveAsync(string! serviceId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
-PulseRPC.Server.Hubs.IPulseHubFactory<THub, TService>.TryGet(string! serviceId, out THub? hub) -> bool
 PulseRPC.Server.Hubs.PulseHubBase
 PulseRPC.Server.Hubs.PulseHubBase.PulseHubBase() -> void
 PulseRPC.Server.Hubs.PulseHubBase<TReceiver>
@@ -796,7 +665,6 @@ PulseRPC.Server.InternalAttribute.InternalAttribute() -> void
 PulseRPC.Server.IPulseServer
 PulseRPC.Server.IPulseServer.ActiveConnectionCount.get -> int
 PulseRPC.Server.IPulseServer.BroadcastAsync(System.ReadOnlyMemory<byte> data, System.Func<PulseRPC.Shared.TransportContext!, bool>? filter = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<int>!
-PulseRPC.Server.IPulseServer.ChannelPool.get -> PulseRPC.Channels.ITransportChannelPool!
 PulseRPC.Server.IPulseServer.ClientConnected -> System.EventHandler<PulseRPC.Server.ClientConnectedEventArgs!>?
 PulseRPC.Server.IPulseServer.ClientDisconnected -> System.EventHandler<PulseRPC.Server.ClientDisconnectedEventArgs!>?
 PulseRPC.Server.IPulseServer.GetActiveConnections() -> System.Collections.Generic.IReadOnlyList<PulseRPC.Server.ConnectionInfo!>!
@@ -839,91 +707,19 @@ PulseRPC.Server.JwtTokenService.ValidateTokenAsync(string! token) -> System.Thre
 PulseRPC.Server.PermissionValidator
 PulseRPC.Server.PermissionValidator.PermissionValidator(Microsoft.Extensions.Logging.ILogger<PulseRPC.Server.PermissionValidator!>! logger) -> void
 PulseRPC.Server.PermissionValidator.ValidateMethodCall(System.Reflection.MethodInfo! methodInfo, PulseRPC.Server.Contexts.IServiceRequestContext? authContext, out string? errorMessage) -> bool
-PulseRPC.Server.Processing.Engine.AdapterStatistics
-PulseRPC.Server.Processing.Engine.AdapterStatistics.AdapterStatistics() -> void
-PulseRPC.Server.Processing.Engine.AdapterStatistics.AverageBatchProcessingTime.get -> System.TimeSpan
-PulseRPC.Server.Processing.Engine.AdapterStatistics.AverageBatchProcessingTime.set -> void
-PulseRPC.Server.Processing.Engine.AdapterStatistics.ConnectionId.get -> string!
-PulseRPC.Server.Processing.Engine.AdapterStatistics.ConnectionId.set -> void
-PulseRPC.Server.Processing.Engine.AdapterStatistics.CurrentThroughput.get -> double
-PulseRPC.Server.Processing.Engine.AdapterStatistics.CurrentThroughput.set -> void
-PulseRPC.Server.Processing.Engine.AdapterStatistics.L1BackpressureRate.get -> double
-PulseRPC.Server.Processing.Engine.AdapterStatistics.L1BackpressureRate.set -> void
-PulseRPC.Server.Processing.Engine.AdapterStatistics.MessageErrorRate.get -> double
-PulseRPC.Server.Processing.Engine.AdapterStatistics.MessageErrorRate.set -> void
-PulseRPC.Server.Processing.Engine.AdapterStatistics.P95BatchProcessingTime.get -> System.TimeSpan
-PulseRPC.Server.Processing.Engine.AdapterStatistics.P95BatchProcessingTime.set -> void
-PulseRPC.Server.Processing.Engine.AdapterStatistics.TieredProcessorSummary.get -> PulseRPC.Server.Processing.Engine.PerformanceSummary?
-PulseRPC.Server.Processing.Engine.AdapterStatistics.TieredProcessorSummary.set -> void
-PulseRPC.Server.Processing.Engine.AdapterStatistics.TotalAdapterMessages.get -> long
-PulseRPC.Server.Processing.Engine.AdapterStatistics.TotalAdapterMessages.set -> void
-PulseRPC.Server.Processing.Engine.AdapterStatistics.TotalConversions.get -> long
-PulseRPC.Server.Processing.Engine.AdapterStatistics.TotalConversions.set -> void
-PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler
-PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler.AdaptiveBatchScheduler(Microsoft.Extensions.Logging.ILogger<PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler!>? logger = null) -> void
-PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler.CurrentBatchInterval.get -> int
-PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler.CurrentBatchSize.get -> int
-PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler.DisposeAsync() -> System.Threading.Tasks.ValueTask
-PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler.GetMetrics() -> PulseRPC.Server.Processing.Engine.SchedulerMetrics
-PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler.IsRunning.get -> bool
-PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler.RecordBatchOperation(int batchSize, System.TimeSpan processingTime, int queueDepth) -> void
-PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler.RegisterProcessor(PulseRPC.Server.Processing.Engine.IBatchProcessor! processor) -> void
-PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler.SchedulerSpecs
-PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler.Start() -> void
-PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler.StopAsync() -> System.Threading.Tasks.Task!
-PulseRPC.Server.Processing.Engine.AdaptiveBatchScheduler.UnregisterProcessor(PulseRPC.Server.Processing.Engine.IBatchProcessor! processor) -> void
-PulseRPC.Server.Processing.Engine.AlertSeverity
-PulseRPC.Server.Processing.Engine.AlertSeverity.Critical = 3 -> PulseRPC.Server.Processing.Engine.AlertSeverity
-PulseRPC.Server.Processing.Engine.AlertSeverity.Error = 2 -> PulseRPC.Server.Processing.Engine.AlertSeverity
-PulseRPC.Server.Processing.Engine.AlertSeverity.Info = 0 -> PulseRPC.Server.Processing.Engine.AlertSeverity
-PulseRPC.Server.Processing.Engine.AlertSeverity.Warning = 1 -> PulseRPC.Server.Processing.Engine.AlertSeverity
-PulseRPC.Server.Processing.Engine.ConnectionContext
-PulseRPC.Server.Processing.Engine.ConnectionContext.ConnectedAt.get -> System.DateTime
-PulseRPC.Server.Processing.Engine.ConnectionContext.ConnectedAt.set -> void
-PulseRPC.Server.Processing.Engine.ConnectionContext.ConnectionContext() -> void
-PulseRPC.Server.Processing.Engine.ConnectionContext.ConnectionId.get -> string!
-PulseRPC.Server.Processing.Engine.ConnectionContext.ConnectionId.set -> void
-PulseRPC.Server.Processing.Engine.ConnectionContext.LastActivity.get -> System.DateTime
-PulseRPC.Server.Processing.Engine.ConnectionContext.LastActivity.set -> void
-PulseRPC.Server.Processing.Engine.ConnectionContext.ServiceContext.get -> PulseRPC.Scheduling.IServiceContext?
-PulseRPC.Server.Processing.Engine.ConnectionContext.ServiceContext.set -> void
-PulseRPC.Server.Processing.Engine.ConnectionContext.TransportChannel.get -> object?
-PulseRPC.Server.Processing.Engine.ConnectionContext.TransportChannel.set -> void
-PulseRPC.Server.Processing.Engine.ConnectionPerformanceReport
-PulseRPC.Server.Processing.Engine.ConnectionPerformanceReport.AverageLatency.get -> System.TimeSpan
-PulseRPC.Server.Processing.Engine.ConnectionPerformanceReport.AverageLatency.set -> void
-PulseRPC.Server.Processing.Engine.ConnectionPerformanceReport.BackpressureRate.get -> double
-PulseRPC.Server.Processing.Engine.ConnectionPerformanceReport.BackpressureRate.set -> void
-PulseRPC.Server.Processing.Engine.ConnectionPerformanceReport.ConnectionId.get -> string!
-PulseRPC.Server.Processing.Engine.ConnectionPerformanceReport.ConnectionId.set -> void
-PulseRPC.Server.Processing.Engine.ConnectionPerformanceReport.ConnectionPerformanceReport() -> void
-PulseRPC.Server.Processing.Engine.ConnectionPerformanceReport.ErrorRate.get -> double
-PulseRPC.Server.Processing.Engine.ConnectionPerformanceReport.ErrorRate.set -> void
-PulseRPC.Server.Processing.Engine.ConnectionPerformanceReport.P95Latency.get -> System.TimeSpan
-PulseRPC.Server.Processing.Engine.ConnectionPerformanceReport.P95Latency.set -> void
-PulseRPC.Server.Processing.Engine.ConnectionPerformanceReport.Throughput.get -> double
-PulseRPC.Server.Processing.Engine.ConnectionPerformanceReport.Throughput.set -> void
 PulseRPC.Server.Processing.Engine.Counter<T>
 PulseRPC.Server.Processing.Engine.Counter<T>.Add(int count) -> void
 PulseRPC.Server.Processing.Engine.Counter<T>.Add(long count) -> void
 PulseRPC.Server.Processing.Engine.Counter<T>.Counter() -> void
 PulseRPC.Server.Processing.Engine.Counter<T>.Increment() -> void
 PulseRPC.Server.Processing.Engine.Counter<T>.Value.get -> T
-PulseRPC.Server.Processing.Engine.DefaultMessageSerializer
-PulseRPC.Server.Processing.Engine.DefaultMessageSerializer.DefaultMessageSerializer() -> void
-PulseRPC.Server.Processing.Engine.DefaultMessageSerializer.DeserializeAsync(byte[]! messageBytes) -> System.Threading.Tasks.ValueTask<object!>
-PulseRPC.Server.Processing.Engine.DefaultMessageSerializer.SerializeAsync(object! message) -> System.Threading.Tasks.ValueTask<byte[]!>
-PulseRPC.Server.Processing.Engine.EngineIntegrationNotes
 PulseRPC.Server.Processing.Engine.EngineMetrics
 PulseRPC.Server.Processing.Engine.EngineMetrics.EngineMetrics() -> void
 PulseRPC.Server.Processing.Engine.EngineMetrics.EngineStartTime.get -> System.DateTime
 PulseRPC.Server.Processing.Engine.EngineMetrics.EngineStartTime.set -> void
 PulseRPC.Server.Processing.Engine.EngineMetrics.GetAverageLatencyMs() -> double
-PulseRPC.Server.Processing.Engine.EngineMetrics.GetCurrentL1Utilization() -> double
 PulseRPC.Server.Processing.Engine.EngineMetrics.GetCurrentThroughput() -> double
 PulseRPC.Server.Processing.Engine.EngineMetrics.GetP99LatencyMs() -> double
-PulseRPC.Server.Processing.Engine.EngineMetrics.RecordBatchProcessingTime(System.TimeSpan time) -> void
-PulseRPC.Server.Processing.Engine.EngineMetrics.RecordEnqueueLatency(long ticks) -> void
 PulseRPC.Server.Processing.Engine.EngineStatistics
 PulseRPC.Server.Processing.Engine.EngineStatistics.ActiveConnections.get -> int
 PulseRPC.Server.Processing.Engine.EngineStatistics.ActiveConnections.set -> void
@@ -934,18 +730,8 @@ PulseRPC.Server.Processing.Engine.EngineStatistics.CurrentThroughput.set -> void
 PulseRPC.Server.Processing.Engine.EngineStatistics.EngineId.get -> string!
 PulseRPC.Server.Processing.Engine.EngineStatistics.EngineId.set -> void
 PulseRPC.Server.Processing.Engine.EngineStatistics.EngineStatistics() -> void
-PulseRPC.Server.Processing.Engine.EngineStatistics.L1BackpressureEvents.get -> long
-PulseRPC.Server.Processing.Engine.EngineStatistics.L1BackpressureEvents.set -> void
-PulseRPC.Server.Processing.Engine.EngineStatistics.L1BufferUtilization.get -> double
-PulseRPC.Server.Processing.Engine.EngineStatistics.L1BufferUtilization.set -> void
-PulseRPC.Server.Processing.Engine.EngineStatistics.L1MessagesEnqueued.get -> long
-PulseRPC.Server.Processing.Engine.EngineStatistics.L1MessagesEnqueued.set -> void
-PulseRPC.Server.Processing.Engine.EngineStatistics.MemoryPoolStatistics.get -> object?
-PulseRPC.Server.Processing.Engine.EngineStatistics.MemoryPoolStatistics.set -> void
 PulseRPC.Server.Processing.Engine.EngineStatistics.P99LatencyMs.get -> double
 PulseRPC.Server.Processing.Engine.EngineStatistics.P99LatencyMs.set -> void
-PulseRPC.Server.Processing.Engine.EngineStatistics.TotalBatchesProcessed.get -> long
-PulseRPC.Server.Processing.Engine.EngineStatistics.TotalBatchesProcessed.set -> void
 PulseRPC.Server.Processing.Engine.EngineStatistics.TotalMessagesDropped.get -> long
 PulseRPC.Server.Processing.Engine.EngineStatistics.TotalMessagesDropped.set -> void
 PulseRPC.Server.Processing.Engine.EngineStatistics.TotalMessagesProcessed.get -> long
@@ -956,97 +742,11 @@ PulseRPC.Server.Processing.Engine.Gauge<T>
 PulseRPC.Server.Processing.Engine.Gauge<T>.Gauge() -> void
 PulseRPC.Server.Processing.Engine.Gauge<T>.Set(T value) -> void
 PulseRPC.Server.Processing.Engine.Gauge<T>.Value.get -> T
-PulseRPC.Server.Processing.Engine.IBatchProcessor
-PulseRPC.Server.Processing.Engine.IBatchProcessor.OnParametersUpdated(int batchInterval, int batchSize) -> void
 PulseRPC.Server.Processing.Engine.IMessageDispatcher
 PulseRPC.Server.Processing.Engine.IMessageDispatcher.DispatchAsync(PulseRPC.Server.Processing.Engine.MessageEnvelope message, System.IServiceProvider! serviceProvider, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<object?>
 PulseRPC.Server.Processing.Engine.IMessageDispatcher.MessageProcessed -> System.EventHandler<PulseRPC.Server.Processing.Engine.MessageProcessedEventArgs!>!
 PulseRPC.Server.Processing.Engine.IMessageDispatcher.StartAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 PulseRPC.Server.Processing.Engine.IMessageDispatcher.StopAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
-PulseRPC.Server.Processing.Engine.IMessageSerializer
-PulseRPC.Server.Processing.Engine.IMessageSerializer.DeserializeAsync(byte[]! messageBytes) -> System.Threading.Tasks.ValueTask<object!>
-PulseRPC.Server.Processing.Engine.IMessageSerializer.SerializeAsync(object! message) -> System.Threading.Tasks.ValueTask<byte[]!>
-PulseRPC.Server.Processing.Engine.IStaticMessageDispatcher
-PulseRPC.Server.Processing.Engine.IStaticMessageDispatcher.CanHandle(System.Type! messageType) -> bool
-PulseRPC.Server.Processing.Engine.IStaticMessageDispatcher.CanHandle<T>() -> bool
-PulseRPC.Server.Processing.Engine.IStaticMessageDispatcher.RegisterHandler(System.Type! messageType, PulseRPC.Server.Processing.Engine.MessageHandlerDelegate! handler) -> void
-PulseRPC.Server.Processing.Engine.IStaticMessageDispatcher.RegisterHandler<T>(PulseRPC.Server.Processing.Engine.MessageHandlerDelegate! handler) -> void
-PulseRPC.Server.Processing.Engine.IStaticMessageDispatcher.TryDispatchAsync(object! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<object?>
-PulseRPC.Server.Processing.Engine.ITieredEngineMonitorService
-PulseRPC.Server.Processing.Engine.ITieredEngineMonitorService.CheckAlertsAsync() -> System.Threading.Tasks.Task<System.Collections.Generic.List<PulseRPC.Server.Processing.Engine.MonitoringAlert!>!>!
-PulseRPC.Server.Processing.Engine.ITieredEngineMonitorService.GetCurrentReportAsync() -> System.Threading.Tasks.Task<PulseRPC.Server.Processing.Engine.MonitoringReport!>!
-PulseRPC.Server.Processing.Engine.ITieredMessageEngine
-PulseRPC.Server.Processing.Engine.ITieredMessageEngine.GetStatistics() -> PulseRPC.Server.Processing.Engine.EngineStatistics!
-PulseRPC.Server.Processing.Engine.ITieredMessageEngine.RegisterConnection(string! connectionId) -> void
-PulseRPC.Server.Processing.Engine.ITieredMessageEngine.StartAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-PulseRPC.Server.Processing.Engine.ITieredMessageEngine.StopAsync() -> System.Threading.Tasks.Task!
-PulseRPC.Server.Processing.Engine.ITieredMessageEngine.TryEnqueueMessage(string! connectionId, PulseRPC.Messaging.MessagePacketHolder! message, PulseRPC.MessagePriority priority) -> bool
-PulseRPC.Server.Processing.Engine.ITieredMessageEngine.UnregisterConnection(string! connectionId) -> void
-PulseRPC.Server.Processing.Engine.LoadBalancingMode
-PulseRPC.Server.Processing.Engine.LoadBalancingMode.LeastConnections = 1 -> PulseRPC.Server.Processing.Engine.LoadBalancingMode
-PulseRPC.Server.Processing.Engine.LoadBalancingMode.Random = 3 -> PulseRPC.Server.Processing.Engine.LoadBalancingMode
-PulseRPC.Server.Processing.Engine.LoadBalancingMode.RoundRobin = 0 -> PulseRPC.Server.Processing.Engine.LoadBalancingMode
-PulseRPC.Server.Processing.Engine.LoadBalancingMode.WeightedRoundRobin = 2 -> PulseRPC.Server.Processing.Engine.LoadBalancingMode
-PulseRPC.Server.Processing.Engine.LoadBalancingStrategy
-PulseRPC.Server.Processing.Engine.LoadBalancingStrategy.LoadBalancingStrategy(PulseRPC.Server.Processing.Engine.LoadBalancingMode mode) -> void
-PulseRPC.Server.Processing.Engine.ManagerStatistics
-PulseRPC.Server.Processing.Engine.ManagerStatistics.AdapterStatistics.get -> System.Collections.Generic.List<PulseRPC.Server.Processing.Engine.AdapterStatistics!>!
-PulseRPC.Server.Processing.Engine.ManagerStatistics.AdapterStatistics.set -> void
-PulseRPC.Server.Processing.Engine.ManagerStatistics.IsDisposed.get -> bool
-PulseRPC.Server.Processing.Engine.ManagerStatistics.IsDisposed.set -> void
-PulseRPC.Server.Processing.Engine.ManagerStatistics.ManagerStatistics() -> void
-PulseRPC.Server.Processing.Engine.ManagerStatistics.TotalConnections.get -> int
-PulseRPC.Server.Processing.Engine.ManagerStatistics.TotalConnections.set -> void
-PulseRPC.Server.Processing.Engine.ManagerStatistics.TotalEngineInstances.get -> int
-PulseRPC.Server.Processing.Engine.ManagerStatistics.TotalEngineInstances.set -> void
-PulseRPC.Server.Processing.Engine.MessageBatch
-PulseRPC.Server.Processing.Engine.MessageBatch.BatchId.get -> string!
-PulseRPC.Server.Processing.Engine.MessageBatch.BatchId.set -> void
-PulseRPC.Server.Processing.Engine.MessageBatch.CreateTime.get -> long
-PulseRPC.Server.Processing.Engine.MessageBatch.CreateTime.set -> void
-PulseRPC.Server.Processing.Engine.MessageBatch.MessageBatch() -> void
-PulseRPC.Server.Processing.Engine.MessageBatch.Messages.get -> PulseRPC.Server.Processing.Engine.MessageEnvelope[]!
-PulseRPC.Server.Processing.Engine.MessageBatch.Messages.set -> void
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.BackpressureBlockTimeoutMs.get -> int
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.BackpressureBlockTimeoutMs.set -> void
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.BatchIntervalMs.get -> int
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.BatchIntervalMs.set -> void
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.BatchSoftTimeoutMs.get -> int
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.BatchSoftTimeoutMs.set -> void
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.CriticalMessageTimeoutUs.get -> int
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.CriticalMessageTimeoutUs.set -> void
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.EnableAdaptiveBatching.get -> bool
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.EnableAdaptiveBatching.set -> void
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.EnableDetailedLogging.get -> bool
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.EnableDetailedLogging.set -> void
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.EnableFallbackProcessing.get -> bool
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.EnableFallbackProcessing.set -> void
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.EnableTieredMemoryPool.get -> bool
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.EnableTieredMemoryPool.set -> void
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.EnableZeroCopy.get -> bool
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.EnableZeroCopy.set -> void
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.L1BufferSize.get -> int
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.L1BufferSize.set -> void
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.L2BackpressureWaitMs.get -> int
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.L2BackpressureWaitMs.set -> void
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.L2QueueCapacity.get -> int
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.L2QueueCapacity.set -> void
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.L3QueueCapacity.get -> int
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.L3QueueCapacity.set -> void
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.LoadBalancingMode.get -> PulseRPC.Server.Processing.Engine.LoadBalancingMode
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.LoadBalancingMode.set -> void
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.MaxBatchSize.get -> int
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.MaxBatchSize.set -> void
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.MaxRetryAttempts.get -> int
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.MaxRetryAttempts.set -> void
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.MessageEngineConfiguration() -> void
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.NormalMessageDropRate.get -> double
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.NormalMessageDropRate.set -> void
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.NormalMessageDropThreshold.get -> double
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.NormalMessageDropThreshold.set -> void
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.PerformanceCheckFrequency.get -> int
-PulseRPC.Server.Processing.Engine.MessageEngineConfiguration.PerformanceCheckFrequency.set -> void
 PulseRPC.Server.Processing.Engine.MessageEnvelope
 PulseRPC.Server.Processing.Engine.MessageEnvelope.ConnectionId.get -> string!
 PulseRPC.Server.Processing.Engine.MessageEnvelope.ConnectionId.set -> void
@@ -1059,15 +759,10 @@ PulseRPC.Server.Processing.Engine.MessageEnvelope.MessageId.get -> System.Guid
 PulseRPC.Server.Processing.Engine.MessageEnvelope.MessageId.set -> void
 PulseRPC.Server.Processing.Engine.MessageEnvelope.Payload.get -> System.ReadOnlyMemory<byte>
 PulseRPC.Server.Processing.Engine.MessageEnvelope.Payload.set -> void
-PulseRPC.Server.Processing.Engine.MessageEnvelope.Priority.get -> PulseRPC.MessagePriority
-PulseRPC.Server.Processing.Engine.MessageEnvelope.Priority.set -> void
 PulseRPC.Server.Processing.Engine.MessageEnvelope.ProcessorId.get -> int
 PulseRPC.Server.Processing.Engine.MessageEnvelope.ProcessorId.set -> void
 PulseRPC.Server.Processing.Engine.MessageEnvelope.ReceivedTime.get -> System.DateTime
 PulseRPC.Server.Processing.Engine.MessageEnvelope.ReceivedTime.set -> void
-PulseRPC.Server.Processing.Engine.MessageEnvelope.Status.get -> PulseRPC.Server.Processing.Memory.MessageStatus
-PulseRPC.Server.Processing.Engine.MessageEnvelope.Status.set -> void
-PulseRPC.Server.Processing.Engine.MessageHandlerDelegate
 PulseRPC.Server.Processing.Engine.MessageProcessedEventArgs
 PulseRPC.Server.Processing.Engine.MessageProcessedEventArgs.CallContext.get -> PulseRPC.Server.Processing.Serialization.ServiceCallContext!
 PulseRPC.Server.Processing.Engine.MessageProcessedEventArgs.DispatcherId.get -> int
@@ -1076,20 +771,6 @@ PulseRPC.Server.Processing.Engine.MessageProcessedEventArgs.MessageProcessedEven
 PulseRPC.Server.Processing.Engine.MessageProcessedEventArgs.ProcessingTime.get -> System.TimeSpan
 PulseRPC.Server.Processing.Engine.MessageProcessedEventArgs.Result.get -> object?
 PulseRPC.Server.Processing.Engine.MessageProcessedEventArgs.Success.get -> bool
-PulseRPC.Server.Processing.Engine.MessageResponse
-PulseRPC.Server.Processing.Engine.MessageResponse.ConnectionId.get -> string!
-PulseRPC.Server.Processing.Engine.MessageResponse.ConnectionId.set -> void
-PulseRPC.Server.Processing.Engine.MessageResponse.Data.get -> object?
-PulseRPC.Server.Processing.Engine.MessageResponse.Data.set -> void
-PulseRPC.Server.Processing.Engine.MessageResponse.ErrorMessage.get -> string?
-PulseRPC.Server.Processing.Engine.MessageResponse.ErrorMessage.set -> void
-PulseRPC.Server.Processing.Engine.MessageResponse.MessageId.get -> string!
-PulseRPC.Server.Processing.Engine.MessageResponse.MessageId.set -> void
-PulseRPC.Server.Processing.Engine.MessageResponse.MessageResponse() -> void
-PulseRPC.Server.Processing.Engine.MessageResponse.ProcessingTime.get -> System.TimeSpan
-PulseRPC.Server.Processing.Engine.MessageResponse.ProcessingTime.set -> void
-PulseRPC.Server.Processing.Engine.MessageResponse.Success.get -> bool
-PulseRPC.Server.Processing.Engine.MessageResponse.Success.set -> void
 PulseRPC.Server.Processing.Engine.MessageSlot
 PulseRPC.Server.Processing.Engine.MessageSlot.ConnectionId.get -> string!
 PulseRPC.Server.Processing.Engine.MessageSlot.ConnectionId.set -> void
@@ -1104,261 +785,6 @@ PulseRPC.Server.Processing.Engine.MessageSlot.Payload.get -> System.ReadOnlyMemo
 PulseRPC.Server.Processing.Engine.MessageSlot.Payload.set -> void
 PulseRPC.Server.Processing.Engine.MessageSlot.PayloadOwner.get -> System.IDisposable?
 PulseRPC.Server.Processing.Engine.MessageSlot.PayloadOwner.set -> void
-PulseRPC.Server.Processing.Engine.MessageSlot.Priority.get -> PulseRPC.MessagePriority
-PulseRPC.Server.Processing.Engine.MessageSlot.Priority.set -> void
-PulseRPC.Server.Processing.Engine.MessageSlot.Status.get -> PulseRPC.Server.Processing.Memory.MessageStatus
-PulseRPC.Server.Processing.Engine.MessageSlot.Status.set -> void
-PulseRPC.Server.Processing.Engine.MonitoringAlert
-PulseRPC.Server.Processing.Engine.MonitoringAlert.AlertType.get -> string!
-PulseRPC.Server.Processing.Engine.MonitoringAlert.AlertType.set -> void
-PulseRPC.Server.Processing.Engine.MonitoringAlert.ConnectionId.get -> string!
-PulseRPC.Server.Processing.Engine.MonitoringAlert.ConnectionId.set -> void
-PulseRPC.Server.Processing.Engine.MonitoringAlert.Message.get -> string!
-PulseRPC.Server.Processing.Engine.MonitoringAlert.Message.set -> void
-PulseRPC.Server.Processing.Engine.MonitoringAlert.MonitoringAlert() -> void
-PulseRPC.Server.Processing.Engine.MonitoringAlert.Severity.get -> PulseRPC.Server.Processing.Engine.AlertSeverity
-PulseRPC.Server.Processing.Engine.MonitoringAlert.Severity.set -> void
-PulseRPC.Server.Processing.Engine.MonitoringAlert.Timestamp.get -> System.DateTime
-PulseRPC.Server.Processing.Engine.MonitoringAlert.Timestamp.set -> void
-PulseRPC.Server.Processing.Engine.MonitoringOptions
-PulseRPC.Server.Processing.Engine.MonitoringOptions.EnableDetailedMonitoring.get -> bool
-PulseRPC.Server.Processing.Engine.MonitoringOptions.EnableDetailedMonitoring.set -> void
-PulseRPC.Server.Processing.Engine.MonitoringOptions.MonitoringOptions() -> void
-PulseRPC.Server.Processing.Engine.MonitoringOptions.StatisticsCollectionInterval.get -> System.TimeSpan
-PulseRPC.Server.Processing.Engine.MonitoringOptions.StatisticsCollectionInterval.set -> void
-PulseRPC.Server.Processing.Engine.MonitoringOptions.Thresholds.get -> PulseRPC.Server.Processing.Engine.PerformanceThresholds!
-PulseRPC.Server.Processing.Engine.MonitoringOptions.Thresholds.set -> void
-PulseRPC.Server.Processing.Engine.MonitoringReport
-PulseRPC.Server.Processing.Engine.MonitoringReport.ConnectionReports.get -> System.Collections.Generic.List<PulseRPC.Server.Processing.Engine.ConnectionPerformanceReport!>!
-PulseRPC.Server.Processing.Engine.MonitoringReport.ConnectionReports.set -> void
-PulseRPC.Server.Processing.Engine.MonitoringReport.ManagerStatistics.get -> PulseRPC.Server.Processing.Engine.ManagerStatistics!
-PulseRPC.Server.Processing.Engine.MonitoringReport.ManagerStatistics.set -> void
-PulseRPC.Server.Processing.Engine.MonitoringReport.MonitoringReport() -> void
-PulseRPC.Server.Processing.Engine.MonitoringReport.SystemResources.get -> PulseRPC.Server.Processing.Engine.SystemResourceReport!
-PulseRPC.Server.Processing.Engine.MonitoringReport.SystemResources.set -> void
-PulseRPC.Server.Processing.Engine.MonitoringReport.Timestamp.get -> System.DateTime
-PulseRPC.Server.Processing.Engine.MonitoringReport.Timestamp.set -> void
-PulseRPC.Server.Processing.Engine.PerformanceCounter
-PulseRPC.Server.Processing.Engine.PerformanceCounter.Add(long amount) -> void
-PulseRPC.Server.Processing.Engine.PerformanceCounter.Increment() -> void
-PulseRPC.Server.Processing.Engine.PerformanceCounter.PerformanceCounter() -> void
-PulseRPC.Server.Processing.Engine.PerformanceCounter.Reset() -> void
-PulseRPC.Server.Processing.Engine.PerformanceCounter.Value.get -> long
-PulseRPC.Server.Processing.Engine.PerformanceMonitor
-PulseRPC.Server.Processing.Engine.PerformanceMonitor.PerformanceMonitor(PulseRPC.Server.Processing.Engine.EngineMetrics! metrics, Microsoft.Extensions.Logging.ILogger! logger) -> void
-PulseRPC.Server.Processing.Engine.PerformanceMonitor.TakeSnapshot() -> PulseRPC.Server.Processing.Engine.PerformanceSnapshot!
-PulseRPC.Server.Processing.Engine.PerformanceSnapshot
-PulseRPC.Server.Processing.Engine.PerformanceSnapshot.CurrentThroughput.get -> double
-PulseRPC.Server.Processing.Engine.PerformanceSnapshot.CurrentThroughput.set -> void
-PulseRPC.Server.Processing.Engine.PerformanceSnapshot.P95LatencyMs.get -> double
-PulseRPC.Server.Processing.Engine.PerformanceSnapshot.P95LatencyMs.set -> void
-PulseRPC.Server.Processing.Engine.PerformanceSnapshot.P99LatencyMs.get -> double
-PulseRPC.Server.Processing.Engine.PerformanceSnapshot.P99LatencyMs.set -> void
-PulseRPC.Server.Processing.Engine.PerformanceSnapshot.PerformanceSnapshot() -> void
-PulseRPC.Server.Processing.Engine.PerformanceSnapshot.Timestamp.get -> System.DateTime
-PulseRPC.Server.Processing.Engine.PerformanceSnapshot.Timestamp.set -> void
-PulseRPC.Server.Processing.Engine.PerformanceSummary
-PulseRPC.Server.Processing.Engine.PerformanceSummary.AverageBatchProcessingTime.get -> System.TimeSpan
-PulseRPC.Server.Processing.Engine.PerformanceSummary.AverageBatchProcessingTime.set -> void
-PulseRPC.Server.Processing.Engine.PerformanceSummary.CurrentThroughput.get -> double
-PulseRPC.Server.Processing.Engine.PerformanceSummary.CurrentThroughput.set -> void
-PulseRPC.Server.Processing.Engine.PerformanceSummary.L1BackpressureRate.get -> double
-PulseRPC.Server.Processing.Engine.PerformanceSummary.L1BackpressureRate.set -> void
-PulseRPC.Server.Processing.Engine.PerformanceSummary.MessageErrorRate.get -> double
-PulseRPC.Server.Processing.Engine.PerformanceSummary.MessageErrorRate.set -> void
-PulseRPC.Server.Processing.Engine.PerformanceSummary.P95BatchProcessingTime.get -> System.TimeSpan
-PulseRPC.Server.Processing.Engine.PerformanceSummary.P95BatchProcessingTime.set -> void
-PulseRPC.Server.Processing.Engine.PerformanceSummary.PerformanceSummary() -> void
-PulseRPC.Server.Processing.Engine.PerformanceSummary.TotalBatchesProcessed.get -> long
-PulseRPC.Server.Processing.Engine.PerformanceSummary.TotalBatchesProcessed.set -> void
-PulseRPC.Server.Processing.Engine.PerformanceSummary.TotalMessagesDropped.get -> long
-PulseRPC.Server.Processing.Engine.PerformanceSummary.TotalMessagesDropped.set -> void
-PulseRPC.Server.Processing.Engine.PerformanceSummary.TotalMessagesProcessed.get -> long
-PulseRPC.Server.Processing.Engine.PerformanceSummary.TotalMessagesProcessed.set -> void
-PulseRPC.Server.Processing.Engine.PerformanceThresholds
-PulseRPC.Server.Processing.Engine.PerformanceThresholds.BackpressureRateWarningThreshold.get -> double
-PulseRPC.Server.Processing.Engine.PerformanceThresholds.BackpressureRateWarningThreshold.set -> void
-PulseRPC.Server.Processing.Engine.PerformanceThresholds.ErrorRateWarningThreshold.get -> double
-PulseRPC.Server.Processing.Engine.PerformanceThresholds.ErrorRateWarningThreshold.set -> void
-PulseRPC.Server.Processing.Engine.PerformanceThresholds.L1UtilizationWarningThreshold.get -> double
-PulseRPC.Server.Processing.Engine.PerformanceThresholds.L1UtilizationWarningThreshold.set -> void
-PulseRPC.Server.Processing.Engine.PerformanceThresholds.P95LatencyWarningThresholdMs.get -> double
-PulseRPC.Server.Processing.Engine.PerformanceThresholds.P95LatencyWarningThresholdMs.set -> void
-PulseRPC.Server.Processing.Engine.PerformanceThresholds.PerformanceThresholds() -> void
-PulseRPC.Server.Processing.Engine.ProcessorStatus
-PulseRPC.Server.Processing.Engine.ProcessorStatus.CurrentThroughput.get -> double
-PulseRPC.Server.Processing.Engine.ProcessorStatus.CurrentThroughput.set -> void
-PulseRPC.Server.Processing.Engine.ProcessorStatus.IsRunning.get -> bool
-PulseRPC.Server.Processing.Engine.ProcessorStatus.IsRunning.set -> void
-PulseRPC.Server.Processing.Engine.ProcessorStatus.L1BufferCount.get -> int
-PulseRPC.Server.Processing.Engine.ProcessorStatus.L1BufferCount.set -> void
-PulseRPC.Server.Processing.Engine.ProcessorStatus.L1BufferUtilization.get -> double
-PulseRPC.Server.Processing.Engine.ProcessorStatus.L1BufferUtilization.set -> void
-PulseRPC.Server.Processing.Engine.ProcessorStatus.L2CurrentBatchSize.get -> int
-PulseRPC.Server.Processing.Engine.ProcessorStatus.L2CurrentBatchSize.set -> void
-PulseRPC.Server.Processing.Engine.ProcessorStatus.L2CurrentInterval.get -> int
-PulseRPC.Server.Processing.Engine.ProcessorStatus.L2CurrentInterval.set -> void
-PulseRPC.Server.Processing.Engine.ProcessorStatus.L3MemoryUtilization.get -> double
-PulseRPC.Server.Processing.Engine.ProcessorStatus.L3MemoryUtilization.set -> void
-PulseRPC.Server.Processing.Engine.ProcessorStatus.ProcessorId.get -> string!
-PulseRPC.Server.Processing.Engine.ProcessorStatus.ProcessorId.set -> void
-PulseRPC.Server.Processing.Engine.ProcessorStatus.ProcessorStatus() -> void
-PulseRPC.Server.Processing.Engine.ProcessorStatus.TotalMessagesDropped.get -> long
-PulseRPC.Server.Processing.Engine.ProcessorStatus.TotalMessagesDropped.set -> void
-PulseRPC.Server.Processing.Engine.ProcessorStatus.TotalMessagesProcessed.get -> long
-PulseRPC.Server.Processing.Engine.ProcessorStatus.TotalMessagesProcessed.set -> void
-PulseRPC.Server.Processing.Engine.ResponseBatch
-PulseRPC.Server.Processing.Engine.ResponseBatch.BatchId.get -> string!
-PulseRPC.Server.Processing.Engine.ResponseBatch.BatchId.set -> void
-PulseRPC.Server.Processing.Engine.ResponseBatch.ProcessingTime.get -> System.TimeSpan
-PulseRPC.Server.Processing.Engine.ResponseBatch.ProcessingTime.set -> void
-PulseRPC.Server.Processing.Engine.ResponseBatch.ResponseBatch() -> void
-PulseRPC.Server.Processing.Engine.ResponseBatch.Responses.get -> PulseRPC.Server.Processing.Engine.MessageResponse![]!
-PulseRPC.Server.Processing.Engine.ResponseBatch.Responses.set -> void
-PulseRPC.Server.Processing.Engine.RingBuffer<T>
-PulseRPC.Server.Processing.Engine.RingBuffer<T>.Add(T item) -> void
-PulseRPC.Server.Processing.Engine.RingBuffer<T>.Clear() -> void
-PulseRPC.Server.Processing.Engine.RingBuffer<T>.Count.get -> int
-PulseRPC.Server.Processing.Engine.RingBuffer<T>.RingBuffer(int capacity) -> void
-PulseRPC.Server.Processing.Engine.RingBuffer<T>.this[int index].get -> T
-PulseRPC.Server.Processing.Engine.SchedulerIntegrationExtensions
-PulseRPC.Server.Processing.Engine.SchedulerMetrics
-PulseRPC.Server.Processing.Engine.SchedulerMetrics.AdaptationCount.get -> long
-PulseRPC.Server.Processing.Engine.SchedulerMetrics.AdaptationCount.set -> void
-PulseRPC.Server.Processing.Engine.SchedulerMetrics.AverageLatency.get -> System.TimeSpan
-PulseRPC.Server.Processing.Engine.SchedulerMetrics.AverageLatency.set -> void
-PulseRPC.Server.Processing.Engine.SchedulerMetrics.AverageThroughput.get -> double
-PulseRPC.Server.Processing.Engine.SchedulerMetrics.AverageThroughput.set -> void
-PulseRPC.Server.Processing.Engine.SchedulerMetrics.CurrentBatchInterval.get -> int
-PulseRPC.Server.Processing.Engine.SchedulerMetrics.CurrentBatchInterval.set -> void
-PulseRPC.Server.Processing.Engine.SchedulerMetrics.CurrentBatchSize.get -> int
-PulseRPC.Server.Processing.Engine.SchedulerMetrics.CurrentBatchSize.set -> void
-PulseRPC.Server.Processing.Engine.SchedulerMetrics.CurrentLoad.get -> double
-PulseRPC.Server.Processing.Engine.SchedulerMetrics.CurrentLoad.set -> void
-PulseRPC.Server.Processing.Engine.SchedulerMetrics.P95Latency.get -> System.TimeSpan
-PulseRPC.Server.Processing.Engine.SchedulerMetrics.P95Latency.set -> void
-PulseRPC.Server.Processing.Engine.SchedulerMetrics.SchedulerMetrics() -> void
-PulseRPC.Server.Processing.Engine.SchedulerMetrics.TotalBatches.get -> long
-PulseRPC.Server.Processing.Engine.SchedulerMetrics.TotalBatches.set -> void
-PulseRPC.Server.Processing.Engine.SimdBatchProcessor
-PulseRPC.Server.Processing.Engine.SimdBatchProcessor.BatchProcessResult
-PulseRPC.Server.Processing.Engine.SimdBatchProcessor.BatchProcessResult.BatchProcessResult() -> void
-PulseRPC.Server.Processing.Engine.SimdBatchProcessor.BatchProcessResult.BatchProcessResult(int processedCount, int consumedBytes, int firstErrorIndex = -1, string? errorType = null) -> void
-PulseRPC.Server.Processing.Engine.SimdBatchProcessor.BatchProcessResult.HasError.get -> bool
-PulseRPC.Server.Processing.Engine.SimdBatchProcessor.MessageScanResult
-PulseRPC.Server.Processing.Engine.SimdBatchProcessor.MessageScanResult.MessageScanResult() -> void
-PulseRPC.Server.Processing.Engine.SimdBatchProcessor.MessageScanResult.MessageScanResult(int[]! offsets, int[]! lengths, int count, bool hasIncomplete, int incompleteOffset) -> void
-PulseRPC.Server.Processing.Engine.SystemResourceReport
-PulseRPC.Server.Processing.Engine.SystemResourceReport.ActiveThreadCount.get -> int
-PulseRPC.Server.Processing.Engine.SystemResourceReport.ActiveThreadCount.set -> void
-PulseRPC.Server.Processing.Engine.SystemResourceReport.CpuUsage.get -> double
-PulseRPC.Server.Processing.Engine.SystemResourceReport.CpuUsage.set -> void
-PulseRPC.Server.Processing.Engine.SystemResourceReport.GarbageCollectorPressure.get -> long
-PulseRPC.Server.Processing.Engine.SystemResourceReport.GarbageCollectorPressure.set -> void
-PulseRPC.Server.Processing.Engine.SystemResourceReport.SystemResourceReport() -> void
-PulseRPC.Server.Processing.Engine.SystemResourceReport.TotalMemoryUsage.get -> long
-PulseRPC.Server.Processing.Engine.SystemResourceReport.TotalMemoryUsage.set -> void
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.DefaultBatchIntervalMs.get -> int
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.DefaultBatchIntervalMs.set -> void
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.DefaultBatchSoftTimeoutMs.get -> int
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.DefaultBatchSoftTimeoutMs.set -> void
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.DefaultCriticalMessageTimeoutUs.get -> int
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.DefaultCriticalMessageTimeoutUs.set -> void
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.DefaultL1BufferSize.get -> int
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.DefaultL1BufferSize.set -> void
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.DefaultL2BackpressureWaitMs.get -> int
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.DefaultL2BackpressureWaitMs.set -> void
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.DefaultL2QueueCapacity.get -> int
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.DefaultL2QueueCapacity.set -> void
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.DefaultL3QueueCapacity.get -> int
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.DefaultL3QueueCapacity.set -> void
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.DefaultMaxBatchSize.get -> int
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.DefaultMaxBatchSize.set -> void
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.DefaultNormalMessageDropRate.get -> double
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.DefaultNormalMessageDropRate.set -> void
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.DefaultPerformanceCheckFrequency.get -> int
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.DefaultPerformanceCheckFrequency.set -> void
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.EnableDetailedLogging.get -> bool
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.EnableDetailedLogging.set -> void
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.MaxConnections.get -> int
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.MaxConnections.set -> void
-PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions.TieredEngineManagerOptions() -> void
-PulseRPC.Server.Processing.Engine.TieredMessageBatch
-PulseRPC.Server.Processing.Engine.TieredMessageBatch.BatchId.get -> long
-PulseRPC.Server.Processing.Engine.TieredMessageBatch.BatchId.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageBatch.CreateTime.get -> long
-PulseRPC.Server.Processing.Engine.TieredMessageBatch.CreateTime.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageBatch.Messages.get -> System.ReadOnlyMemory<PulseRPC.Server.Processing.Engine.MessageSlot>
-PulseRPC.Server.Processing.Engine.TieredMessageBatch.Messages.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageBatch.ProcessorId.get -> string!
-PulseRPC.Server.Processing.Engine.TieredMessageBatch.ProcessorId.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageBatch.TieredMessageBatch() -> void
-PulseRPC.Server.Processing.Engine.TieredMessageEngineServiceExtensions
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.BatchChannelCapacity.get -> int
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.BatchChannelCapacity.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.BatchSoftTimeoutMs.get -> int
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.BatchSoftTimeoutMs.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.CriticalMessageTimeoutMs.get -> int
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.CriticalMessageTimeoutMs.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.CriticalMessageTimeoutUs.get -> int
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.CriticalMessageTimeoutUs.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.EnableAdaptiveBatching.get -> bool
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.EnableAdaptiveBatching.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.EnableDetailedLogging.get -> bool
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.EnableDetailedLogging.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.EnablePerformanceMonitoring.get -> bool
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.EnablePerformanceMonitoring.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.L1BackpressureThreshold.get -> double
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.L1BackpressureThreshold.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.L1BufferSize.get -> int
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.L1BufferSize.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.L2BackpressureWaitMs.get -> int
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.L2BackpressureWaitMs.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.L2BatchIntervalMs.get -> int
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.L2BatchIntervalMs.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.L2MaxBatchSize.get -> int
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.L2MaxBatchSize.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.L2QueueCapacity.get -> int
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.L2QueueCapacity.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.L3LargePoolSize.get -> int
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.L3LargePoolSize.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.L3MaxPooledBufferSize.get -> int
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.L3MaxPooledBufferSize.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.L3MediumPoolSize.get -> int
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.L3MediumPoolSize.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.L3SmallPoolSize.get -> int
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.L3SmallPoolSize.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.MaxBatchSize.get -> int
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.MaxBatchSize.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.NormalMessageDropRate.get -> double
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.NormalMessageDropRate.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.NormalMessageDropThreshold.get -> double
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.NormalMessageDropThreshold.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.PerformanceCheckFrequency.get -> int
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.PerformanceCheckFrequency.set -> void
-PulseRPC.Server.Processing.Engine.TieredMessageProcessorOptions.TieredMessageProcessorOptions() -> void
-PulseRPC.Server.Processing.Engine.TieredProcessorMetrics
-PulseRPC.Server.Processing.Engine.TieredProcessorMetrics.BatchesCreated.get -> PulseRPC.Server.Processing.Engine.PerformanceCounter!
-PulseRPC.Server.Processing.Engine.TieredProcessorMetrics.BatchesErrored.get -> PulseRPC.Server.Processing.Engine.PerformanceCounter!
-PulseRPC.Server.Processing.Engine.TieredProcessorMetrics.BatchesProcessed.get -> PulseRPC.Server.Processing.Engine.PerformanceCounter!
-PulseRPC.Server.Processing.Engine.TieredProcessorMetrics.CurrentL1Utilization.get -> double
-PulseRPC.Server.Processing.Engine.TieredProcessorMetrics.CurrentL1Utilization.set -> void
-PulseRPC.Server.Processing.Engine.TieredProcessorMetrics.ForcedEnqueues.get -> PulseRPC.Server.Processing.Engine.PerformanceCounter!
-PulseRPC.Server.Processing.Engine.TieredProcessorMetrics.GetAverageBatchProcessingTime() -> System.TimeSpan
-PulseRPC.Server.Processing.Engine.TieredProcessorMetrics.GetCurrentThroughput() -> double
-PulseRPC.Server.Processing.Engine.TieredProcessorMetrics.GetP95BatchProcessingTime() -> System.TimeSpan
-PulseRPC.Server.Processing.Engine.TieredProcessorMetrics.GetSummary() -> PulseRPC.Server.Processing.Engine.PerformanceSummary!
-PulseRPC.Server.Processing.Engine.TieredProcessorMetrics.L1BackpressureEvents.get -> PulseRPC.Server.Processing.Engine.PerformanceCounter!
-PulseRPC.Server.Processing.Engine.TieredProcessorMetrics.L1MessagesDequeued.get -> PulseRPC.Server.Processing.Engine.PerformanceCounter!
-PulseRPC.Server.Processing.Engine.TieredProcessorMetrics.L1MessagesEnqueued.get -> PulseRPC.Server.Processing.Engine.PerformanceCounter!
-PulseRPC.Server.Processing.Engine.TieredProcessorMetrics.MessagesDropped.get -> PulseRPC.Server.Processing.Engine.PerformanceCounter!
-PulseRPC.Server.Processing.Engine.TieredProcessorMetrics.MessagesErrored.get -> PulseRPC.Server.Processing.Engine.PerformanceCounter!
-PulseRPC.Server.Processing.Engine.TieredProcessorMetrics.MessagesProcessed.get -> PulseRPC.Server.Processing.Engine.PerformanceCounter!
-PulseRPC.Server.Processing.Engine.TieredProcessorMetrics.RecordBatchProcessingTime(System.TimeSpan processingTime) -> void
-PulseRPC.Server.Processing.Engine.TieredProcessorMetrics.Reset() -> void
-PulseRPC.Server.Processing.Engine.TieredProcessorMetrics.TieredProcessorMetrics() -> void
 PulseRPC.Server.Processing.ExceptionData
 PulseRPC.Server.Processing.ExceptionData.ExceptionData() -> void
 PulseRPC.Server.Processing.ExceptionData.ExceptionType.get -> string!
@@ -1369,40 +795,6 @@ PulseRPC.Server.Processing.ExceptionData.Message.get -> string!
 PulseRPC.Server.Processing.ExceptionData.Message.init -> void
 PulseRPC.Server.Processing.ExceptionData.StackTrace.get -> string?
 PulseRPC.Server.Processing.ExceptionData.StackTrace.init -> void
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.CacheHitRatio.get -> double
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.CacheHitRatio.set -> void
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.Discards.get -> long
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.Discards.set -> void
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.L0Hits.get -> long
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.L0Hits.set -> void
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.L0Returns.get -> long
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.L0Returns.set -> void
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.L1Hits.get -> long
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.L1Hits.set -> void
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.L1Returns.get -> long
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.L1Returns.set -> void
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.L2Hits.get -> long
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.L2Hits.set -> void
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.L2Returns.get -> long
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.L2Returns.set -> void
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.MemoryPoolStatistics() -> void
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.NumaNodes.get -> int
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.NumaNodes.set -> void
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.TotalAllocatedBytes.get -> long
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.TotalAllocatedBytes.set -> void
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.TotalAllocations.get -> long
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.TotalAllocations.set -> void
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.TotalRents.get -> long
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.TotalRents.set -> void
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.TotalReturns.get -> long
-PulseRPC.Server.Processing.Memory.MemoryPoolStatistics.TotalReturns.set -> void
-PulseRPC.Server.Processing.Memory.MessageStatus
-PulseRPC.Server.Processing.Memory.MessageStatus.Completed = 2 -> PulseRPC.Server.Processing.Memory.MessageStatus
-PulseRPC.Server.Processing.Memory.MessageStatus.Critical = 4 -> PulseRPC.Server.Processing.Memory.MessageStatus
-PulseRPC.Server.Processing.Memory.MessageStatus.Failed = 3 -> PulseRPC.Server.Processing.Memory.MessageStatus
-PulseRPC.Server.Processing.Memory.MessageStatus.Pending = 0 -> PulseRPC.Server.Processing.Memory.MessageStatus
-PulseRPC.Server.Processing.Memory.MessageStatus.Processing = 1 -> PulseRPC.Server.Processing.Memory.MessageStatus
 PulseRPC.Server.Processing.Memory.ReferenceCountedBuffer
 PulseRPC.Server.Processing.Memory.ReferenceCountedBuffer.AddReference() -> PulseRPC.Server.Processing.Memory.ReferenceCountedBuffer!
 PulseRPC.Server.Processing.Memory.ReferenceCountedBuffer.Dispose() -> void
@@ -1412,33 +804,6 @@ PulseRPC.Server.Processing.Memory.ReferenceCountedBuffer.Memory.get -> System.Me
 PulseRPC.Server.Processing.Memory.ReferenceCountedBuffer.ReferenceCount.get -> int
 PulseRPC.Server.Processing.Memory.ReferenceCountedBuffer.ReferenceCountedBuffer(byte[]! buffer, System.Action<byte[]!>! returnToPool) -> void
 PulseRPC.Server.Processing.Memory.ReferenceCountedBuffer.Release() -> void
-PulseRPC.Server.Processing.Memory.TieredMemoryPool
-PulseRPC.Server.Processing.Memory.TieredMemoryPool.Dispose() -> void
-PulseRPC.Server.Processing.Memory.TieredMemoryPool.GetStatistics() -> PulseRPC.Server.Processing.Memory.MemoryPoolStatistics
-PulseRPC.Server.Processing.Memory.TieredMemoryPool.Rent(int minimumLength) -> byte[]!
-PulseRPC.Server.Processing.Memory.TieredMemoryPool.Return(byte[]! buffer, bool clearArray = false) -> void
-PulseRPC.Server.Processing.Memory.TieredMemoryPool.TierSpecs
-PulseRPC.Server.Processing.Memory.TieredMemoryPool.Trim() -> void
-PulseRPC.Server.Processing.Pipeline.BatchedNetworkWriter
-PulseRPC.Server.Processing.Pipeline.BatchedNetworkWriter.BatchedNetworkWriter(System.IO.Stream! stream, PulseRPC.Server.Processing.Pipeline.BatchedNetworkWriter.BatchedWriterOptions? options = null, Microsoft.Extensions.Logging.ILogger? logger = null) -> void
-PulseRPC.Server.Processing.Pipeline.BatchedNetworkWriter.BatchedWriterOptions
-PulseRPC.Server.Processing.Pipeline.BatchedNetworkWriter.BatchedWriterOptions.AdaptiveFactor.get -> double
-PulseRPC.Server.Processing.Pipeline.BatchedNetworkWriter.BatchedWriterOptions.AdaptiveFactor.set -> void
-PulseRPC.Server.Processing.Pipeline.BatchedNetworkWriter.BatchedWriterOptions.BatchedWriterOptions() -> void
-PulseRPC.Server.Processing.Pipeline.BatchedNetworkWriter.BatchedWriterOptions.BatchSizeThreshold.get -> int
-PulseRPC.Server.Processing.Pipeline.BatchedNetworkWriter.BatchedWriterOptions.BatchSizeThreshold.set -> void
-PulseRPC.Server.Processing.Pipeline.BatchedNetworkWriter.BatchedWriterOptions.BatchThreshold.get -> int
-PulseRPC.Server.Processing.Pipeline.BatchedNetworkWriter.BatchedWriterOptions.BatchThreshold.set -> void
-PulseRPC.Server.Processing.Pipeline.BatchedNetworkWriter.BatchedWriterOptions.ChannelCapacity.get -> int
-PulseRPC.Server.Processing.Pipeline.BatchedNetworkWriter.BatchedWriterOptions.ChannelCapacity.set -> void
-PulseRPC.Server.Processing.Pipeline.BatchedNetworkWriter.BatchedWriterOptions.EnableAdaptiveBatching.get -> bool
-PulseRPC.Server.Processing.Pipeline.BatchedNetworkWriter.BatchedWriterOptions.EnableAdaptiveBatching.set -> void
-PulseRPC.Server.Processing.Pipeline.BatchedNetworkWriter.BatchedWriterOptions.FlushInterval.get -> System.TimeSpan
-PulseRPC.Server.Processing.Pipeline.BatchedNetworkWriter.BatchedWriterOptions.FlushInterval.set -> void
-PulseRPC.Server.Processing.Pipeline.BatchedNetworkWriter.DisposeAsync() -> System.Threading.Tasks.ValueTask
-PulseRPC.Server.Processing.Pipeline.BatchedNetworkWriter.FlushAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
-PulseRPC.Server.Processing.Pipeline.BatchedNetworkWriter.Statistics.get -> (long TotalBytesWritten, long TotalBatchesFlushed, long TotalWriteRequests, double AverageBatchSize)
-PulseRPC.Server.Processing.Pipeline.BatchedNetworkWriter.WriteAsync(System.ReadOnlyMemory<byte> data, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
 PulseRPC.Server.Processing.Pipeline.ErrorData
 PulseRPC.Server.Processing.Pipeline.ErrorData.ErrorData() -> void
 PulseRPC.Server.Processing.Pipeline.ErrorData.ErrorMessage.get -> string!
@@ -1473,18 +838,6 @@ PulseRPC.Server.Processing.Pipeline.ResponseBuilder.BuildResponse(System.Guid re
 PulseRPC.Server.Processing.Pipeline.ResponseBuilder.BuildSuccessResponse(System.Guid requestId, System.ReadOnlyMemory<byte> payload) -> PulseRPC.Server.Processing.RpcMessage!
 PulseRPC.Server.Processing.Pipeline.ResponseBuilder.ResponseBuilder() -> void
 PulseRPC.Server.Processing.Pipeline.ResponseBuilder.SerializeResponse(PulseRPC.Server.Processing.RpcMessage! response) -> System.ReadOnlyMemory<byte>
-PulseRPC.Server.Processing.Pipeline.ResponseProcessorOptions
-PulseRPC.Server.Processing.Pipeline.ResponseProcessorOptions.ChannelCapacity.get -> int
-PulseRPC.Server.Processing.Pipeline.ResponseProcessorOptions.ChannelCapacity.set -> void
-PulseRPC.Server.Processing.Pipeline.ResponseProcessorOptions.IncludeStackTrace.get -> bool
-PulseRPC.Server.Processing.Pipeline.ResponseProcessorOptions.IncludeStackTrace.set -> void
-PulseRPC.Server.Processing.Pipeline.ResponseProcessorOptions.ProcessorThreadCount.get -> int
-PulseRPC.Server.Processing.Pipeline.ResponseProcessorOptions.ProcessorThreadCount.set -> void
-PulseRPC.Server.Processing.Pipeline.ResponseProcessorOptions.ResponseProcessorOptions() -> void
-PulseRPC.Server.Processing.Pipeline.ResponseProcessorOptions.ResponseTimeout.get -> System.TimeSpan
-PulseRPC.Server.Processing.Pipeline.ResponseProcessorOptions.ResponseTimeout.set -> void
-PulseRPC.Server.Processing.Pipeline.ResponseProcessorOptions.SerializerCacheSize.get -> int
-PulseRPC.Server.Processing.Pipeline.ResponseProcessorOptions.SerializerCacheSize.set -> void
 PulseRPC.Server.Processing.Pipeline.ResponseSerializerRegistry
 PulseRPC.Server.Processing.Queues.QueueMetrics
 PulseRPC.Server.Processing.Queues.QueueMetrics.MessagesCompleted.get -> long
@@ -1550,54 +903,9 @@ PulseRPC.Server.Processing.Serialization.ServiceCallContext.RequestData.get -> o
 PulseRPC.Server.Processing.Serialization.ServiceCallContext.ServiceCallContext(string! connectionId, System.Guid messageId, string! serviceName, string! methodName, ushort protocolId, object? requestData, PulseRPC.Messaging.MessageType messageType, System.DateTime receivedTime, int processorId, PulseRPC.Messaging.MessageFlags flags, PulseRPC.Shared.IServerTransport? transport = null) -> void
 PulseRPC.Server.Processing.Serialization.ServiceCallContext.ServiceName.get -> string!
 PulseRPC.Server.Processing.Serialization.ServiceCallContext.Transport.get -> PulseRPC.Shared.IServerTransport?
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.DisposeAsync() -> System.Threading.Tasks.ValueTask
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.FastPathStatistics
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.FastPathStatistics.FastPathStatistics() -> void
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.FastPathStatistics.TypeStats.get -> System.Collections.Generic.List<PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.TypeSerializationStats!>!
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.FlushAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.GetFastPathStatistics() -> PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.FastPathStatistics!
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.SerializeAsync<T>(T value, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.Statistics.get -> (long TotalSerializations, long TotalBytesWritten, long FastPathCount, long SlowPathCount, long LargeObjectCount, double FastPathRatio)
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.TypeSerializationStats
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.TypeSerializationStats.EstimatedSize.get -> int
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.TypeSerializationStats.EstimatedSize.set -> void
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.TypeSerializationStats.Type.get -> string!
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.TypeSerializationStats.Type.set -> void
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.TypeSerializationStats.TypeSerializationStats() -> void
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.TypeSerializationStats.UsageCount.get -> long
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.TypeSerializationStats.UsageCount.set -> void
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.ZeroCopySerializationOptions
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.ZeroCopySerializationOptions.CompressionThreshold.get -> int
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.ZeroCopySerializationOptions.CompressionThreshold.set -> void
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.ZeroCopySerializationOptions.EnableCompression.get -> bool
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.ZeroCopySerializationOptions.EnableCompression.set -> void
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.ZeroCopySerializationOptions.EnablePreallocatedBuffers.get -> bool
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.ZeroCopySerializationOptions.EnablePreallocatedBuffers.set -> void
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.ZeroCopySerializationOptions.EnableTypeSpecificOptimization.get -> bool
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.ZeroCopySerializationOptions.EnableTypeSpecificOptimization.set -> void
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.ZeroCopySerializationOptions.FastPathBufferSize.get -> int
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.ZeroCopySerializationOptions.FastPathBufferSize.set -> void
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.ZeroCopySerializationOptions.LargeMessageThreshold.get -> int
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.ZeroCopySerializationOptions.LargeMessageThreshold.set -> void
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.ZeroCopySerializationOptions.PipeFlushThreshold.get -> int
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.ZeroCopySerializationOptions.PipeFlushThreshold.set -> void
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.ZeroCopySerializationOptions.SmallMessageThreshold.get -> int
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.ZeroCopySerializationOptions.SmallMessageThreshold.set -> void
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.ZeroCopySerializationOptions.ZeroCopySerializationOptions() -> void
-PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.ZeroCopySerializationPipeline(System.IO.Pipelines.PipeWriter! writer, PulseRPC.Server.Processing.Serialization.ZeroCopySerializationPipeline.ZeroCopySerializationOptions? options = null, MemoryPack.MemoryPackSerializerOptions? serializerOptions = null, Microsoft.Extensions.Logging.ILogger? logger = null) -> void
-PulseRPC.Server.PulseReceiverHub<TReceiver>
-PulseRPC.Server.PulseReceiverHub<TReceiver>.Client.get -> TReceiver!
-PulseRPC.Server.PulseReceiverHub<TReceiver>.Clients.get -> PulseRPC.Server.IHubClients<TReceiver!>!
-PulseRPC.Server.PulseReceiverHub<TReceiver>.ConnectionId.get -> string!
-PulseRPC.Server.PulseReceiverHub<TReceiver>.Dispose() -> void
-PulseRPC.Server.PulseReceiverHub<TReceiver>.Group.get -> PulseRPC.Server.Hubs.IGroupProvider<TReceiver!>!
-PulseRPC.Server.PulseReceiverHub<TReceiver>.PulseReceiverHub() -> void
-PulseRPC.Server.PulseReceiverHub<TReceiver>.UserId.get -> string?
 PulseRPC.Server.PulseServer
 PulseRPC.Server.PulseServer.ActiveConnectionCount.get -> int
 PulseRPC.Server.PulseServer.BroadcastAsync(System.ReadOnlyMemory<byte> data, System.Func<PulseRPC.Shared.TransportContext!, bool>? filter = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<int>!
-PulseRPC.Server.PulseServer.ChannelPool.get -> PulseRPC.Channels.ITransportChannelPool!
 PulseRPC.Server.PulseServer.ClientConnected -> System.EventHandler<PulseRPC.Server.ClientConnectedEventArgs!>?
 PulseRPC.Server.PulseServer.ClientDisconnected -> System.EventHandler<PulseRPC.Server.ClientDisconnectedEventArgs!>?
 PulseRPC.Server.PulseServer.Dispose() -> void
@@ -1610,14 +918,12 @@ PulseRPC.Server.PulseServer.GetPerformanceMetrics() -> PulseRPC.Server.ServerPer
 PulseRPC.Server.PulseServer.GetRegisteredServices() -> System.Collections.Generic.IReadOnlyList<PulseRPC.Server.ServiceInfo!>!
 PulseRPC.Server.PulseServer.GetTransports() -> System.Collections.Generic.IReadOnlyDictionary<string!, PulseRPC.Server.TransportInfo!>!
 PulseRPC.Server.PulseServer.IsRunning.get -> bool
-PulseRPC.Server.PulseServer.PulseServer(PulseRPC.Server.Processing.Engine.ITieredMessageEngine? messageEngine = null, PulseRPC.Server.Transport.IServerChannelManager? channelManager = null, PulseRPC.Server.Transport.ITransportIntegrationManager? transportIntegrationManager = null, Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory = null, Microsoft.Extensions.Options.IOptions<PulseRPC.Server.Configuration.PulseServerOptions!>? options = null) -> void
 PulseRPC.Server.PulseServer.ResetPerformanceMetrics() -> void
 PulseRPC.Server.PulseServer.SendAsync(string! connectionId, System.ReadOnlyMemory<byte> data, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
 PulseRPC.Server.PulseServer.StartAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 PulseRPC.Server.PulseServer.State.get -> PulseRPC.Server.ServerState
 PulseRPC.Server.PulseServer.StateChanged -> System.EventHandler<PulseRPC.Server.ServerStateChangedEventArgs!>?
 PulseRPC.Server.PulseServer.StopAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
-PulseRPC.Server.PulseServerFactory
 PulseRPC.Server.RequirePermissionAttribute
 PulseRPC.Server.RequirePermissionAttribute.AllowInternal.get -> bool
 PulseRPC.Server.RequirePermissionAttribute.AllowInternal.set -> void
@@ -1704,62 +1010,6 @@ PulseRPC.Server.Security.IPulseAuthorizationPolicyEvaluator.Evaluate(string! pol
 PulseRPC.Server.Security.JwtAuthenticationProvider
 PulseRPC.Server.Security.JwtAuthenticationProvider.JwtAuthenticationProvider(string! secret, string! issuer, string! audience, Microsoft.Extensions.Logging.ILogger! logger) -> void
 PulseRPC.Server.Security.JwtAuthenticationProvider.ValidateAsync(string! token) -> System.Threading.Tasks.Task<PulseRPC.Authentication.AuthenticationValidationResult!>!
-PulseRPC.Server.ServerConfigurationBuilder
-PulseRPC.Server.ServerConfigurationBuilder.AddKcp(string! name, int port, System.Action<PulseRPC.Shared.TransportOptions!>? configureOptions = null, bool isDefault = false) -> PulseRPC.Server.ServerConfigurationBuilder!
-PulseRPC.Server.ServerConfigurationBuilder.AddTcp(string! name, int port, System.Action<PulseRPC.Shared.TransportOptions!>? configureOptions = null, bool isDefault = false) -> PulseRPC.Server.ServerConfigurationBuilder!
-PulseRPC.Server.ServerConfigurationBuilder.AddTransport(PulseRPC.Server.TransportChannelConfiguration! transport) -> PulseRPC.Server.ServerConfigurationBuilder!
-PulseRPC.Server.ServerConfigurationBuilder.Build() -> (System.Collections.Generic.List<PulseRPC.Server.TransportChannelConfiguration!>! Transports, System.Action<PulseRPC.Server.ServerOptions!>? ServerConfig)
-PulseRPC.Server.ServerConfigurationBuilder.ConfigureServer(System.Action<PulseRPC.Server.ServerOptions!>! configure) -> PulseRPC.Server.ServerConfigurationBuilder!
-PulseRPC.Server.ServerConfigurationBuilder.ServerConfigurationBuilder() -> void
-PulseRPC.Server.ServerConnectionState
-PulseRPC.Server.ServerConnectionState.Active = 2 -> PulseRPC.Server.ServerConnectionState
-PulseRPC.Server.ServerConnectionState.Closed = 4 -> PulseRPC.Server.ServerConnectionState
-PulseRPC.Server.ServerConnectionState.Closing = 3 -> PulseRPC.Server.ServerConnectionState
-PulseRPC.Server.ServerConnectionState.Connecting = 1 -> PulseRPC.Server.ServerConnectionState
-PulseRPC.Server.ServerOptions
-PulseRPC.Server.ServerOptions.AppName.get -> string!
-PulseRPC.Server.ServerOptions.AppName.set -> void
-PulseRPC.Server.ServerOptions.AppVersion.get -> string!
-PulseRPC.Server.ServerOptions.AppVersion.set -> void
-PulseRPC.Server.ServerOptions.AutoDetectAddress.get -> bool
-PulseRPC.Server.ServerOptions.AutoDetectAddress.set -> void
-PulseRPC.Server.ServerOptions.BacklogSize.get -> int
-PulseRPC.Server.ServerOptions.BacklogSize.set -> void
-PulseRPC.Server.ServerOptions.CompressionThreshold.get -> int
-PulseRPC.Server.ServerOptions.CompressionThreshold.set -> void
-PulseRPC.Server.ServerOptions.EnableServiceRegistry.get -> bool
-PulseRPC.Server.ServerOptions.EnableServiceRegistry.set -> void
-PulseRPC.Server.ServerOptions.HeartbeatInterval.get -> System.TimeSpan
-PulseRPC.Server.ServerOptions.HeartbeatInterval.set -> void
-PulseRPC.Server.ServerOptions.IdleTimeout.get -> System.TimeSpan
-PulseRPC.Server.ServerOptions.IdleTimeout.set -> void
-PulseRPC.Server.ServerOptions.IPAddress.get -> string!
-PulseRPC.Server.ServerOptions.IPAddress.set -> void
-PulseRPC.Server.ServerOptions.MaxConnections.get -> int
-PulseRPC.Server.ServerOptions.MaxConnections.set -> void
-PulseRPC.Server.ServerOptions.MaxPacketSize.get -> int
-PulseRPC.Server.ServerOptions.MaxPacketSize.set -> void
-PulseRPC.Server.ServerOptions.NoDelay.get -> bool
-PulseRPC.Server.ServerOptions.NoDelay.set -> void
-PulseRPC.Server.ServerOptions.Port.get -> int
-PulseRPC.Server.ServerOptions.Port.set -> void
-PulseRPC.Server.ServerOptions.ReceiveBufferSize.get -> int
-PulseRPC.Server.ServerOptions.ReceiveBufferSize.set -> void
-PulseRPC.Server.ServerOptions.SendBufferSize.get -> int
-PulseRPC.Server.ServerOptions.SendBufferSize.set -> void
-PulseRPC.Server.ServerOptions.SendTimeout.get -> System.TimeSpan
-PulseRPC.Server.ServerOptions.SendTimeout.set -> void
-PulseRPC.Server.ServerOptions.ServerOptions() -> void
-PulseRPC.Server.ServerOptions.ServiceAddress.get -> string?
-PulseRPC.Server.ServerOptions.ServiceAddress.set -> void
-PulseRPC.Server.ServerOptions.ServiceMetadata.get -> System.Collections.Generic.Dictionary<string!, object!>!
-PulseRPC.Server.ServerOptions.ServiceMetadata.set -> void
-PulseRPC.Server.ServerOptions.ServiceTags.get -> System.Collections.Generic.Dictionary<string!, string!>!
-PulseRPC.Server.ServerOptions.ServiceTags.set -> void
-PulseRPC.Server.ServerOptions.ServiceWeight.get -> int
-PulseRPC.Server.ServerOptions.ServiceWeight.set -> void
-PulseRPC.Server.ServerOptions.UseEncryption.get -> bool
-PulseRPC.Server.ServerOptions.UseEncryption.set -> void
 PulseRPC.Server.ServerPerformanceMetrics
 PulseRPC.Server.ServerPerformanceMetrics.ActiveConnections.get -> int
 PulseRPC.Server.ServerPerformanceMetrics.ActiveConnections.init -> void
@@ -1847,41 +1097,6 @@ PulseRPC.Server.ServiceParameterInfo.ServiceParameterInfo() -> void
 PulseRPC.Server.ServiceParameterInfo.TypeName.get -> string!
 PulseRPC.Server.ServiceParameterInfo.TypeName.init -> void
 PulseRPC.Server.ServiceRoutingTableRegistry
-PulseRPC.Server.Services.BackpressureDecision
-PulseRPC.Server.Services.BackpressureDecision.Accept.get -> bool
-PulseRPC.Server.Services.BackpressureDecision.Accept.init -> void
-PulseRPC.Server.Services.BackpressureDecision.BackpressureDecision() -> void
-PulseRPC.Server.Services.BackpressureDecision.Level.get -> PulseRPC.Server.Services.BackpressureLevel
-PulseRPC.Server.Services.BackpressureDecision.Level.init -> void
-PulseRPC.Server.Services.BackpressureDecision.Reason.get -> string?
-PulseRPC.Server.Services.BackpressureDecision.Reason.init -> void
-PulseRPC.Server.Services.BackpressureLevel
-PulseRPC.Server.Services.BackpressureLevel.None = 0 -> PulseRPC.Server.Services.BackpressureLevel
-PulseRPC.Server.Services.BackpressureLevel.Reject = 2 -> PulseRPC.Server.Services.BackpressureLevel
-PulseRPC.Server.Services.BackpressureLevel.Throttle = 1 -> PulseRPC.Server.Services.BackpressureLevel
-PulseRPC.Server.Services.BackpressurePolicy
-PulseRPC.Server.Services.BackpressurePolicy.BackpressurePolicy(PulseRPC.Server.Services.BackpressurePolicyOptions? options = null) -> void
-PulseRPC.Server.Services.BackpressurePolicy.CurrentLevel.get -> PulseRPC.Server.Services.BackpressureLevel
-PulseRPC.Server.Services.BackpressurePolicy.CurrentQueueDepth.get -> long
-PulseRPC.Server.Services.BackpressurePolicy.GetStatistics() -> PulseRPC.Server.Services.BackpressureStatistics!
-PulseRPC.Server.Services.BackpressurePolicy.ShouldAcceptRequest() -> PulseRPC.Server.Services.BackpressureDecision!
-PulseRPC.Server.Services.BackpressurePolicy.UpdateQueueDepth(long queueDepth, long maxQueueCapacity) -> PulseRPC.Server.Services.BackpressureLevel
-PulseRPC.Server.Services.BackpressurePolicyOptions
-PulseRPC.Server.Services.BackpressurePolicyOptions.BackpressurePolicyOptions() -> void
-PulseRPC.Server.Services.BackpressurePolicyOptions.Hysteresis.get -> double
-PulseRPC.Server.Services.BackpressurePolicyOptions.Hysteresis.set -> void
-PulseRPC.Server.Services.BackpressurePolicyOptions.RejectThreshold.get -> double
-PulseRPC.Server.Services.BackpressurePolicyOptions.RejectThreshold.set -> void
-PulseRPC.Server.Services.BackpressurePolicyOptions.ThrottleRate.get -> double
-PulseRPC.Server.Services.BackpressurePolicyOptions.ThrottleRate.set -> void
-PulseRPC.Server.Services.BackpressurePolicyOptions.ThrottleThreshold.get -> double
-PulseRPC.Server.Services.BackpressurePolicyOptions.ThrottleThreshold.set -> void
-PulseRPC.Server.Services.BackpressureStatistics
-PulseRPC.Server.Services.BackpressureStatistics.BackpressureStatistics() -> void
-PulseRPC.Server.Services.BackpressureStatistics.CurrentLevel.get -> PulseRPC.Server.Services.BackpressureLevel
-PulseRPC.Server.Services.BackpressureStatistics.CurrentLevel.init -> void
-PulseRPC.Server.Services.BackpressureStatistics.CurrentQueueDepth.get -> long
-PulseRPC.Server.Services.BackpressureStatistics.CurrentQueueDepth.init -> void
 PulseRPC.Server.Services.GroupManager
 PulseRPC.Server.Services.GroupManager.AddToGroupAsync(string! connectionId, string! groupName, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 PulseRPC.Server.Services.GroupManager.GetConnectionGroups(string! connectionId) -> System.Collections.Generic.IReadOnlyCollection<string!>!
@@ -1914,14 +1129,6 @@ PulseRPC.Server.Services.IPulseService.ServiceType.get -> string!
 PulseRPC.Server.Services.IPulseService.StartAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 PulseRPC.Server.Services.IPulseService.State.get -> PulseRPC.Server.Services.ServiceLifecycleState
 PulseRPC.Server.Services.IPulseService.StopAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
-PulseRPC.Server.Services.IPulseServiceFactoryMetrics
-PulseRPC.Server.Services.IPulseServiceFactoryMetrics.ActiveInstances.get -> int
-PulseRPC.Server.Services.IPulseServiceFactoryMetrics.CacheHitRate.get -> double
-PulseRPC.Server.Services.IPulseServiceFactoryMetrics.CacheHits.get -> long
-PulseRPC.Server.Services.IPulseServiceFactoryMetrics.CacheMisses.get -> long
-PulseRPC.Server.Services.IPulseServiceFactoryMetrics.EvictionCount.get -> long
-PulseRPC.Server.Services.IPulseServiceFactoryMetrics.TotalCreated.get -> long
-PulseRPC.Server.Services.IPulseServiceFactoryMetrics.TotalRemoved.get -> long
 PulseRPC.Server.Services.IPulseServiceHealthCheck
 PulseRPC.Server.Services.IPulseServiceHealthCheck.CheckHealthAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PulseRPC.Server.Services.ServiceHealthCheckResult!>!
 PulseRPC.Server.Services.IPulseServiceLifecycle
@@ -1990,20 +1197,6 @@ PulseRPC.Server.Services.Management.ParameterSource
 PulseRPC.Server.Services.Management.ParameterSource.DependencyInjection = 2 -> PulseRPC.Server.Services.Management.ParameterSource
 PulseRPC.Server.Services.Management.ParameterSource.ServiceId = 0 -> PulseRPC.Server.Services.Management.ParameterSource
 PulseRPC.Server.Services.Management.ParameterSource.ServiceProvider = 1 -> PulseRPC.Server.Services.Management.ParameterSource
-PulseRPC.Server.Services.Management.PulseServiceFactoryOptions
-PulseRPC.Server.Services.Management.PulseServiceFactoryOptions.CleanupInterval.get -> System.TimeSpan
-PulseRPC.Server.Services.Management.PulseServiceFactoryOptions.CleanupInterval.set -> void
-PulseRPC.Server.Services.Management.PulseServiceFactoryOptions.EnableHealthCheck.get -> bool
-PulseRPC.Server.Services.Management.PulseServiceFactoryOptions.EnableHealthCheck.set -> void
-PulseRPC.Server.Services.Management.PulseServiceFactoryOptions.EnableMetrics.get -> bool
-PulseRPC.Server.Services.Management.PulseServiceFactoryOptions.EnableMetrics.set -> void
-PulseRPC.Server.Services.Management.PulseServiceFactoryOptions.HealthCheckInterval.get -> System.TimeSpan
-PulseRPC.Server.Services.Management.PulseServiceFactoryOptions.HealthCheckInterval.set -> void
-PulseRPC.Server.Services.Management.PulseServiceFactoryOptions.IdleTimeout.get -> System.TimeSpan
-PulseRPC.Server.Services.Management.PulseServiceFactoryOptions.IdleTimeout.set -> void
-PulseRPC.Server.Services.Management.PulseServiceFactoryOptions.MaxCachedInstances.get -> int
-PulseRPC.Server.Services.Management.PulseServiceFactoryOptions.MaxCachedInstances.set -> void
-PulseRPC.Server.Services.Management.PulseServiceFactoryOptions.PulseServiceFactoryOptions() -> void
 PulseRPC.Server.Services.Management.PulseServiceManager
 PulseRPC.Server.Services.Management.PulseServiceManager.DisposeAsync() -> System.Threading.Tasks.ValueTask
 PulseRPC.Server.Services.Management.PulseServiceManager.GetAllServices() -> System.Collections.Generic.IEnumerable<PulseRPC.Server.Services.IPulseService!>!
@@ -2120,7 +1313,6 @@ PulseRPC.Server.Services.PulseServiceAttribute.SchedulingMode.set -> void
 PulseRPC.Server.Services.PulseServiceAttribute.StartupType.get -> PulseRPC.Server.Services.ServiceStartupType
 PulseRPC.Server.Services.PulseServiceAttribute.StartupType.set -> void
 PulseRPC.Server.Services.PulseServiceBase
-PulseRPC.Server.Services.PulseServiceBase.Configuration.get -> PulseRPC.Server.Services.ServiceExecutionOptions!
 PulseRPC.Server.Services.PulseServiceBase.CreatedAt.get -> System.DateTime
 PulseRPC.Server.Services.PulseServiceBase.EnqueueAsync(System.Func<System.Threading.Tasks.Task!>! work, bool reentrant, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 PulseRPC.Server.Services.PulseServiceBase.EnqueueAsync(System.Func<System.Threading.Tasks.Task!>! work, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
@@ -2139,10 +1331,6 @@ PulseRPC.Server.Services.PulseServiceBase.StartAsync(System.Threading.Cancellati
 PulseRPC.Server.Services.PulseServiceBase.State.get -> PulseRPC.Server.Services.ServiceLifecycleState
 PulseRPC.Server.Services.PulseServiceBase.StopAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 PulseRPC.Server.Services.PulseServiceBase.TotalAccessCount.get -> long
-PulseRPC.Server.Services.PulseServiceHostedService<TService>
-PulseRPC.Server.Services.PulseServiceHostedService<TService>.PulseServiceHostedService(TService! service, Microsoft.Extensions.Logging.ILogger<PulseRPC.Server.Services.PulseServiceHostedService<TService!>!>! logger) -> void
-PulseRPC.Server.Services.PulseServiceHostedService<TService>.StartAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
-PulseRPC.Server.Services.PulseServiceHostedService<TService>.StopAsync(System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.Task!
 PulseRPC.Server.Services.Scheduling.CircuitBreakerPolicy
 PulseRPC.Server.Services.Scheduling.CircuitBreakerPolicy.CircuitBreakerPolicy(Microsoft.Extensions.Options.IOptions<PulseRPC.Server.Configuration.HealthMonitorOptions!>! options) -> void
 PulseRPC.Server.Services.Scheduling.CircuitBreakerPolicy.EvaluateTransition(PulseRPC.Server.Health.ServiceInstanceHealth! health, bool requestSucceeded, System.DateTime now) -> bool
@@ -2269,15 +1457,6 @@ PulseRPC.Server.Services.Scheduling.ServiceThreadPool.GetThreadForKey(PulseRPC.S
 PulseRPC.Server.Services.Scheduling.ServiceThreadPool.InitializeAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 PulseRPC.Server.Services.Scheduling.ServiceThreadPool.ServiceThreadPool(PulseRPC.Server.Services.Scheduling.SchedulerConfiguration! configuration, Microsoft.Extensions.Logging.ILogger? logger = null) -> void
 PulseRPC.Server.Services.Scheduling.ServiceThreadPool.ThreadCount.get -> int
-PulseRPC.Server.Services.Scheduling.ServiceThreadScheduler
-PulseRPC.Server.Services.Scheduling.ServiceThreadScheduler.DisposeAsync() -> System.Threading.Tasks.ValueTask
-PulseRPC.Server.Services.Scheduling.ServiceThreadScheduler.GetMetrics() -> PulseRPC.Scheduling.SchedulerMetrics!
-PulseRPC.Server.Services.Scheduling.ServiceThreadScheduler.HealthMonitor.get -> PulseRPC.Server.Health.ServiceHealthMonitor?
-PulseRPC.Server.Services.Scheduling.ServiceThreadScheduler.IsRunning.get -> bool
-PulseRPC.Server.Services.Scheduling.ServiceThreadScheduler.ScheduleAsync(PulseRPC.Scheduling.ServiceSchedulingKey key, System.Func<System.Threading.Tasks.Task!>! work, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
-PulseRPC.Server.Services.Scheduling.ServiceThreadScheduler.ServiceThreadScheduler(PulseRPC.Server.Services.Scheduling.SchedulerConfiguration! configuration, Microsoft.Extensions.Logging.ILogger<PulseRPC.Server.Services.Scheduling.ServiceThreadScheduler!>? logger = null, PulseRPC.Server.Health.ServiceHealthMonitor? healthMonitor = null) -> void
-PulseRPC.Server.Services.Scheduling.ServiceThreadScheduler.StartAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
-PulseRPC.Server.Services.Scheduling.ServiceThreadScheduler.StopAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 PulseRPC.Server.Services.Scheduling.SystemLoadMetrics
 PulseRPC.Server.Services.Scheduling.SystemLoadMetrics.CpuUsage.get -> double
 PulseRPC.Server.Services.Scheduling.SystemLoadMetrics.CpuUsage.init -> void
@@ -2367,26 +1546,11 @@ PulseRPC.Server.Services.Scheduling.WorkItem.Priority.get -> PulseRPC.MessagePri
 PulseRPC.Server.Services.Scheduling.WorkItem.Work.get -> System.Func<System.Threading.Tasks.Task!>!
 PulseRPC.Server.Services.Scheduling.WorkItem.WorkItem() -> void
 PulseRPC.Server.Services.Scheduling.WorkItem.WorkItem(PulseRPC.Scheduling.ServiceSchedulingKey key, System.Func<System.Threading.Tasks.Task!>! work, PulseRPC.MessagePriority priority = PulseRPC.MessagePriority.Normal) -> void
-PulseRPC.Server.Services.ServiceActivationException
-PulseRPC.Server.Services.ServiceActivationException.ServiceActivationException(string! serviceId, string! message, System.Exception? innerException = null) -> void
-PulseRPC.Server.Services.ServiceActivationException.ServiceId.get -> string!
 PulseRPC.Server.Services.ServiceBackpressureMode
 PulseRPC.Server.Services.ServiceBackpressureMode.Block = 0 -> PulseRPC.Server.Services.ServiceBackpressureMode
 PulseRPC.Server.Services.ServiceBackpressureMode.DropNewest = 1 -> PulseRPC.Server.Services.ServiceBackpressureMode
 PulseRPC.Server.Services.ServiceBackpressureMode.DropOldest = 2 -> PulseRPC.Server.Services.ServiceBackpressureMode
 PulseRPC.Server.Services.ServiceBackpressureMode.ThrowException = 3 -> PulseRPC.Server.Services.ServiceBackpressureMode
-PulseRPC.Server.Services.ServiceConfiguration
-PulseRPC.Server.Services.ServiceConfiguration.BackpressureMode.get -> PulseRPC.Server.Services.ServiceBackpressureMode
-PulseRPC.Server.Services.ServiceConfiguration.BackpressureMode.init -> void
-PulseRPC.Server.Services.ServiceConfiguration.QueueCapacity.get -> int
-PulseRPC.Server.Services.ServiceConfiguration.QueueCapacity.init -> void
-PulseRPC.Server.Services.ServiceConfiguration.SchedulingMode.get -> PulseRPC.Server.Services.ServiceSchedulingMode
-PulseRPC.Server.Services.ServiceConfiguration.SchedulingMode.init -> void
-PulseRPC.Server.Services.ServiceConfiguration.ServiceConfiguration() -> void
-PulseRPC.Server.Services.ServiceConfiguration.ToExecutionOptions() -> PulseRPC.Server.Services.ServiceExecutionOptions!
-PulseRPC.Server.Services.ServiceCreationException
-PulseRPC.Server.Services.ServiceCreationException.ServiceCreationException(string! serviceId, string! message, System.Exception? innerException = null) -> void
-PulseRPC.Server.Services.ServiceCreationException.ServiceId.get -> string!
 PulseRPC.Server.Services.ServiceExecutionOptions
 PulseRPC.Server.Services.ServiceExecutionOptions.BackpressureMode.get -> PulseRPC.Server.Services.ServiceBackpressureMode
 PulseRPC.Server.Services.ServiceExecutionOptions.BackpressureMode.init -> void
@@ -2701,65 +1865,16 @@ PulseRPC.Server.TransportInfo.Port.init -> void
 PulseRPC.Server.TransportInfo.TransportInfo() -> void
 PulseRPC.Server.TransportInfo.Type.get -> PulseRPC.Shared.TransportType
 PulseRPC.Server.TransportInfo.Type.init -> void
-PulseRPC.Server.YieldingQueueMetrics
-PulseRPC.Server.YieldingQueueMetrics.AverageContinuationsPerMessage.get -> double
-PulseRPC.Server.YieldingQueueMetrics.ContinuationsProcessed.get -> long
-PulseRPC.Server.YieldingQueueMetrics.ContinuationsProcessed.init -> void
-PulseRPC.Server.YieldingQueueMetrics.CurrentQueueDepth.get -> int
-PulseRPC.Server.YieldingQueueMetrics.CurrentQueueDepth.init -> void
-PulseRPC.Server.YieldingQueueMetrics.MessagesProcessed.get -> long
-PulseRPC.Server.YieldingQueueMetrics.MessagesProcessed.init -> void
-PulseRPC.Server.YieldingQueueMetrics.TotalContinuations.get -> long
-PulseRPC.Server.YieldingQueueMetrics.TotalContinuations.init -> void
-PulseRPC.Server.YieldingQueueMetrics.TotalMessages.get -> long
-PulseRPC.Server.YieldingQueueMetrics.TotalMessages.init -> void
-PulseRPC.Server.YieldingQueueMetrics.YieldingQueueMetrics() -> void
-PulseRPC.Server.YieldingServiceMessageQueue
-PulseRPC.Server.YieldingServiceMessageQueue.DisposeAsync() -> System.Threading.Tasks.ValueTask
-PulseRPC.Server.YieldingServiceMessageQueue.GetCurrentQueueDepth() -> int
-PulseRPC.Server.YieldingServiceMessageQueue.GetMetrics() -> PulseRPC.Server.YieldingQueueMetrics!
-PulseRPC.Server.YieldingServiceMessageQueue.SendMessageAsync(PulseRPC.Server.ServiceMessage! message, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<bool>
-PulseRPC.Server.YieldingServiceMessageQueue.Start(System.Func<PulseRPC.Server.ServiceMessage!, System.Threading.Tasks.Task!>! messageHandler) -> void
-PulseRPC.Server.YieldingServiceMessageQueue.YieldingServiceMessageQueue(string! serviceType, string! serviceId, Microsoft.Extensions.Logging.ILogger! logger, int capacity = -1) -> void
-readonly PulseRPC.Server.Processing.Engine.EngineMetrics.ActiveConnections -> PulseRPC.Server.Processing.Engine.Gauge<int>!
-readonly PulseRPC.Server.Processing.Engine.EngineMetrics.BackpressureBlocks -> PulseRPC.Server.Processing.Engine.Counter<long>!
 readonly PulseRPC.Server.Processing.Engine.EngineMetrics.BackpressureEvents -> PulseRPC.Server.Processing.Engine.Counter<long>!
-readonly PulseRPC.Server.Processing.Engine.EngineMetrics.BatchesErrored -> PulseRPC.Server.Processing.Engine.Counter<long>!
-readonly PulseRPC.Server.Processing.Engine.EngineMetrics.BatchesProcessed -> PulseRPC.Server.Processing.Engine.Counter<long>!
 readonly PulseRPC.Server.Processing.Engine.EngineMetrics.EnqueueErrors -> PulseRPC.Server.Processing.Engine.Counter<long>!
-readonly PulseRPC.Server.Processing.Engine.EngineMetrics.FallbackProcessed -> PulseRPC.Server.Processing.Engine.Counter<long>!
-readonly PulseRPC.Server.Processing.Engine.EngineMetrics.ForcedEnqueues -> PulseRPC.Server.Processing.Engine.Counter<long>!
-readonly PulseRPC.Server.Processing.Engine.EngineMetrics.L1MessagesEnqueued -> PulseRPC.Server.Processing.Engine.Counter<long>!
 readonly PulseRPC.Server.Processing.Engine.EngineMetrics.MessagesDropped -> PulseRPC.Server.Processing.Engine.Counter<long>!
 readonly PulseRPC.Server.Processing.Engine.EngineMetrics.MessagesErrored -> PulseRPC.Server.Processing.Engine.Counter<long>!
 readonly PulseRPC.Server.Processing.Engine.EngineMetrics.MessagesProcessed -> PulseRPC.Server.Processing.Engine.Counter<long>!
-readonly PulseRPC.Server.Processing.Engine.EngineMetrics.ResponseBatchesSent -> PulseRPC.Server.Processing.Engine.Counter<long>!
-readonly PulseRPC.Server.Processing.Engine.EngineMetrics.ResponseErrors -> PulseRPC.Server.Processing.Engine.Counter<long>!
-readonly PulseRPC.Server.Processing.Engine.EngineMetrics.ResponsesSent -> PulseRPC.Server.Processing.Engine.Counter<long>!
-readonly PulseRPC.Server.Processing.Engine.EngineMetrics.RetrySuccesses -> PulseRPC.Server.Processing.Engine.Counter<long>?
-readonly PulseRPC.Server.Processing.Engine.SimdBatchProcessor.BatchProcessResult.ConsumedBytes -> int
-readonly PulseRPC.Server.Processing.Engine.SimdBatchProcessor.BatchProcessResult.ErrorType -> string?
-readonly PulseRPC.Server.Processing.Engine.SimdBatchProcessor.BatchProcessResult.FirstErrorIndex -> int
-readonly PulseRPC.Server.Processing.Engine.SimdBatchProcessor.BatchProcessResult.ProcessedCount -> int
-readonly PulseRPC.Server.Processing.Engine.SimdBatchProcessor.MessageScanResult.Count -> int
-readonly PulseRPC.Server.Processing.Engine.SimdBatchProcessor.MessageScanResult.HasIncomplete -> bool
-readonly PulseRPC.Server.Processing.Engine.SimdBatchProcessor.MessageScanResult.IncompleteOffset -> int
-readonly PulseRPC.Server.Processing.Engine.SimdBatchProcessor.MessageScanResult.Lengths -> int[]!
-readonly PulseRPC.Server.Processing.Engine.SimdBatchProcessor.MessageScanResult.Offsets -> int[]!
 static PulseRPC.Server.Clustering.HashPlacementStrategy.BuildIdentity(string! hub, string! key) -> string!
 static PulseRPC.Server.Clustering.NodeConnectionGate.Require() -> void
-static PulseRPC.Server.Configuration.ServerPresets.ApplyPreset(PulseRPC.Server.Configuration.PulseServerOptions! options, PulseRPC.Server.Configuration.ServerPreset preset) -> void
-static PulseRPC.Server.Configuration.ServiceLifecycleOptions.ChatRoom.get -> PulseRPC.Server.Configuration.ServiceLifecycleOptions!
-static PulseRPC.Server.Configuration.ServiceLifecycleOptions.Default.get -> PulseRPC.Server.Configuration.ServiceLifecycleOptions!
-static PulseRPC.Server.Configuration.ServiceLifecycleOptions.GameRoom.get -> PulseRPC.Server.Configuration.ServiceLifecycleOptions!
-static PulseRPC.Server.Configuration.ServiceLifecycleOptions.LongRunning.get -> PulseRPC.Server.Configuration.ServiceLifecycleOptions!
-static PulseRPC.Server.Configuration.ServiceLifecycleOptions.ShortLived.get -> PulseRPC.Server.Configuration.ServiceLifecycleOptions!
 static PulseRPC.Server.Configuration.ServiceSchedulerExtensions.AddServiceHealthMonitor(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration, string! sectionName = "HealthMonitor") -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Configuration.ServiceSchedulerExtensions.AddServiceHealthMonitor(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<PulseRPC.Server.Health.BasicHealthMonitorOptions!>! configureOptions) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Configuration.ServiceSchedulerExtensions.AddServiceHealthMonitor(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static PulseRPC.Server.Configuration.ServiceSchedulerExtensions.AddServiceScheduler(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration, string! sectionName = "Scheduler") -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static PulseRPC.Server.Configuration.ServiceSchedulerExtensions.AddServiceScheduler(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<PulseRPC.Server.Services.Scheduling.SchedulerConfiguration!>! configureOptions) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static PulseRPC.Server.Configuration.ServiceSchedulerExtensions.AddServiceScheduler(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Contexts.PulseContext.Clear() -> void
 static PulseRPC.Server.Contexts.PulseContext.Current.get -> PulseRPC.Server.Contexts.IPulseContext?
 static PulseRPC.Server.Contexts.PulseContext.CurrentCallerId.get -> string?
@@ -2775,8 +1890,6 @@ static PulseRPC.Server.Contexts.PulseContextData.CreateServiceContext(string! se
 static PulseRPC.Server.Contexts.PulseContextData.CreateSystemContext(string! taskName = "SystemTask") -> PulseRPC.Server.Contexts.PulseContextData!
 static PulseRPC.Server.Contexts.PulseContextData.CreateUserContext(string! userId, string? connectionId = null, System.Collections.Generic.IReadOnlySet<string!>? permissions = null, System.Collections.Generic.IReadOnlySet<string!>? roles = null, string? token = null, System.DateTime? expiresAt = null, PulseRPC.Shared.IServerTransport? transport = null) -> PulseRPC.Server.Contexts.PulseContextData!
 static PulseRPC.Server.Contexts.PulseContextData.FromAuthenticationContext(PulseRPC.Authentication.IAuthenticationContext! authContext, PulseRPC.Shared.IServerTransport? transport = null) -> PulseRPC.Server.Contexts.PulseContextData!
-static PulseRPC.Server.DockerEnvironmentDetector.GetServerOptionsFromEnv() -> PulseRPC.Server.ServerOptions!
-static PulseRPC.Server.DockerEnvironmentDetector.IsRunningInContainer() -> bool
 static PulseRPC.Server.Extensions.DistributedTracingIntegration.CompleteMessageActivity(System.Diagnostics.Activity? activity, PulseRPC.Server.Processing.ResponseEnvelope! response) -> void
 static PulseRPC.Server.Extensions.DistributedTracingIntegration.Current.get -> System.Diagnostics.Activity?
 static PulseRPC.Server.Extensions.DistributedTracingIntegration.ExtractTraceContext(System.Collections.Generic.IReadOnlyDictionary<string!, string!>? metadata) -> System.Diagnostics.ActivityContext
@@ -2787,48 +1900,24 @@ static PulseRPC.Server.Extensions.DistributedTracingIntegration.RecordEvent(Syst
 static PulseRPC.Server.Extensions.DistributedTracingIntegration.SetBaggage(System.Diagnostics.Activity? activity, System.Collections.Generic.IReadOnlyDictionary<string!, string!>? metadata) -> void
 static PulseRPC.Server.Extensions.DistributedTracingIntegration.StartInvocationActivity(string! serviceName, string! methodName, bool enabled) -> System.Diagnostics.Activity?
 static PulseRPC.Server.Extensions.DistributedTracingIntegration.StartMessageActivity(PulseRPC.Server.Processing.RpcMessage! message, bool enabled) -> System.Diagnostics.Activity?
-static PulseRPC.Server.Extensions.IPulseServiceExtensions.AddIPulseServiceInfrastructure(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration, string! schedulingSectionName = "ServiceScheduling", string! healthMonitoringSectionName = "HealthMonitoring") -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static PulseRPC.Server.Extensions.IPulseServiceExtensions.AddIPulseServiceInfrastructure(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<PulseRPC.Server.Configuration.ServiceSchedulingOptions!>? configureScheduling, System.Action<PulseRPC.Server.Configuration.HealthMonitorOptions!>? configureHealthMonitoring) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static PulseRPC.Server.Extensions.IPulseServiceExtensions.AddIPulseServiceInfrastructure(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Extensions.IPulseServiceExtensions.AddIPulseServiceScheduling(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration, string! schedulingSectionName = "ServiceScheduling", string! healthMonitorSectionName = "HealthMonitor") -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Extensions.IPulseServiceExtensions.AddIPulseServiceScheduling(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<PulseRPC.Server.Configuration.ServiceSchedulingOptions!>? configureScheduling, System.Action<PulseRPC.Server.Configuration.HealthMonitorOptions!>? configureHealthMonitor) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Extensions.IPulseServiceExtensions.AddIPulseServiceScheduling(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Extensions.NamedPulseServerServiceCollectionExtensions.AddNamedPulseServer(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! serverName, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Extensions.NamedPulseServerServiceCollectionExtensions.AddNamedPulseServer(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! serverName, System.Action<PulseRPC.Server.Configuration.PulseServerOptions!>! configureOptions) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static PulseRPC.Server.Extensions.PipelineLogging.BeginRequestScope(this Microsoft.Extensions.Logging.ILogger! logger, PulseRPC.Server.Contexts.IPulseContext! context) -> System.IDisposable?
-static PulseRPC.Server.Extensions.PipelineLogging.LogBackpressureActivated(this Microsoft.Extensions.Logging.ILogger! logger, PulseRPC.Server.Services.BackpressureLevel level, double queueSaturation) -> void
-static PulseRPC.Server.Extensions.PipelineLogging.LogBackpressureReleased(this Microsoft.Extensions.Logging.ILogger! logger, double queueSaturation) -> void
-static PulseRPC.Server.Extensions.PipelineLogging.LogConnectionAccepted(this Microsoft.Extensions.Logging.ILogger! logger, PulseRPC.Server.Channels.ServerConnection! connection) -> void
-static PulseRPC.Server.Extensions.PipelineLogging.LogConnectionClosed(this Microsoft.Extensions.Logging.ILogger! logger, PulseRPC.Server.Channels.ServerConnection! connection, string! reason) -> void
-static PulseRPC.Server.Extensions.PipelineLogging.LogMessageFailed(this Microsoft.Extensions.Logging.ILogger! logger, System.Guid requestId, string! serviceName, string! methodName, System.Exception! exception, double durationMs) -> void
-static PulseRPC.Server.Extensions.PipelineLogging.LogMessageProcessed(this Microsoft.Extensions.Logging.ILogger! logger, System.Guid requestId, string! serviceName, string! methodName, double durationMs) -> void
-static PulseRPC.Server.Extensions.PipelineLogging.LogMessageReceived(this Microsoft.Extensions.Logging.ILogger! logger, PulseRPC.Server.Processing.RpcMessage! message, PulseRPC.Server.Channels.ServerConnection! connection) -> void
-static PulseRPC.Server.Extensions.PipelineLogging.LogPipelineStarted(this Microsoft.Extensions.Logging.ILogger! logger, int maxConcurrentRequests, System.TimeSpan defaultTimeout) -> void
-static PulseRPC.Server.Extensions.PipelineLogging.LogPipelineStopped(this Microsoft.Extensions.Logging.ILogger! logger, long totalProcessed, long totalErrors) -> void
-static PulseRPC.Server.Extensions.PipelineLogging.LogResponseFailed(this Microsoft.Extensions.Logging.ILogger! logger, System.Guid requestId, string! connectionId, System.Exception! exception) -> void
-static PulseRPC.Server.Extensions.PipelineLogging.LogResponseSent(this Microsoft.Extensions.Logging.ILogger! logger, System.Guid requestId, string! connectionId, int responseSize, bool isSuccess) -> void
-static PulseRPC.Server.Extensions.PipelineLogging.LogServiceError(this Microsoft.Extensions.Logging.ILogger! logger, string! serviceName, string! methodName, System.Guid requestId, System.Exception! exception) -> void
-static PulseRPC.Server.Extensions.PipelineLogging.LogServiceInvoked(this Microsoft.Extensions.Logging.ILogger! logger, string! serviceName, string! methodName, System.Guid requestId) -> void
-static PulseRPC.Server.Extensions.PipelineLogging.LogServiceTimeout(this Microsoft.Extensions.Logging.ILogger! logger, string! serviceName, string! methodName, System.Guid requestId, double timeoutMs) -> void
 static PulseRPC.Server.Extensions.PulseClusteringServiceExtensions.AddPulseClustering(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<PulseRPC.Server.Clustering.ClusterTopologyOptions!>! configureTopology, System.Action<PulseRPC.Server.Clustering.SharedSecretNodeAuthenticatorOptions!>! configureAuthenticator, System.Action<PulseRPC.Server.Clustering.LeaseActorDirectoryOptions!>? configureLeaseDirectory = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Extensions.PulseClusteringServiceExtensions.UseCertificateNodeAuthentication(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<PulseRPC.Server.Clustering.CertificateNodeAuthenticatorOptions!>! configure) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Extensions.PulseGatewayServiceExtensions.AddPulseGateway(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static PulseRPC.Server.Extensions.PulseHubFactoryExtensions.AddPulseHubFactory<THub, TService>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, TService, THub!>! hubFactory) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static PulseRPC.Server.Extensions.PulseHubFactoryExtensions.AddPulseHubFactory<THub, TService>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<TService, THub!>! hubFactory) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static PulseRPC.Server.Extensions.PulseHubFactoryExtensions.AddPulseHubFactory<THub, TService>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Extensions.PulseReceiverServiceExtensions.AddPulseReceiverServices(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, PulseRPC.Server.IUserConnectionMapping!>? userMappingFactory = null, System.Func<System.IServiceProvider!, PulseRPC.Server.IGroupManager!>? groupManagerFactory = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Extensions.PulseReceiverServiceExtensions.AddPulseReceiverServices(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Extensions.PulseReceiverServiceExtensions.AddPulseReceiverServices<TUserMapping, TGroupManager>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Extensions.PulseRoutingServiceExtensions.AddPulseRouting(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Extensions.PulseServerServiceCollectionExtensions.AddPulseServer(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, int port) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Extensions.PulseServerServiceCollectionExtensions.AddPulseServer(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Microsoft.Extensions.Configuration.IConfiguration! configuration) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static PulseRPC.Server.Extensions.PulseServerServiceCollectionExtensions.AddPulseServer(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, PulseRPC.Server.Configuration.ServerPreset preset, int port) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Extensions.PulseServerServiceCollectionExtensions.AddPulseServer(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<PulseRPC.Server.Configuration.PulseServerOptions!>! configureOptions) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Extensions.PulseServerServiceCollectionExtensions.AddPulseServerBuilder(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> PulseRPC.Server.Extensions.IPulseServerBuilder!
 static PulseRPC.Server.Extensions.PulseServiceExtensions.AddPulseService<TService>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, string!, TService!>? factory = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Extensions.PulseServiceExtensions.AddPulseServiceManagement(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<PulseRPC.Server.Services.Management.PulseServiceManagerOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static PulseRPC.Server.Extensions.PulseServiceFactoryExtensions.AddPulseServiceFactory<TService>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<PulseRPC.Server.Services.Management.PulseServiceFactoryOptions!>? configureOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static PulseRPC.Server.Extensions.PulseServiceFactoryExtensions.AddPulseServiceFactory<TService>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<System.IServiceProvider!, string!, TService>! serviceFactory, System.Action<PulseRPC.Server.Services.Management.PulseServiceFactoryOptions!>? configureOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Extensions.ServiceMetricsExtensions.AddPulseServiceMetrics(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Gateway.GatewayRelayContext.Current.get -> PulseRPC.Server.Gateway.GatewayRelayInfo?
 static PulseRPC.Server.Gateway.GatewayRelayContext.SetScope(string! gatewayNodeId, string! clientConnectionId) -> System.IDisposable!
@@ -2842,18 +1931,7 @@ static PulseRPC.Server.Hubs.PulseHubBase.RequireConnectionId.get -> string!
 static PulseRPC.Server.Hubs.PulseHubBase.Transport.get -> PulseRPC.Shared.IServerTransport?
 static PulseRPC.Server.Hubs.PulseHubBase.TryGetUserId(out string! userId) -> bool
 static PulseRPC.Server.Hubs.PulseHubBase.UserId.get -> string!
-static PulseRPC.Server.Processing.Engine.SchedulerIntegrationExtensions.InvokeWithSchedulerAsync(this PulseRPC.Scheduling.IServiceScheduler? scheduler, PulseRPC.Scheduling.IServiceContext? serviceContext, string! serviceName, System.Func<System.Threading.Tasks.Task!>! serviceInvocation, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
-static PulseRPC.Server.Processing.Engine.SimdBatchProcessor.BatchProcessResult.Error(int processedCount, int consumedBytes, int errorIndex, string! errorType) -> PulseRPC.Server.Processing.Engine.SimdBatchProcessor.BatchProcessResult
-static PulseRPC.Server.Processing.Engine.SimdBatchProcessor.BatchProcessResult.Success(int count, int bytes) -> PulseRPC.Server.Processing.Engine.SimdBatchProcessor.BatchProcessResult
-static PulseRPC.Server.Processing.Engine.SimdBatchProcessor.ExtractProtocolIds(System.ReadOnlySpan<byte> buffer, in PulseRPC.Server.Processing.Engine.SimdBatchProcessor.MessageScanResult scanResult, int protocolIdOffset = 1) -> ushort[]!
-static PulseRPC.Server.Processing.Engine.SimdBatchProcessor.PreprocessBatch(System.ReadOnlySpan<byte> buffer, byte expectedVersion = 1, int protocolIdOffset = 1) -> (PulseRPC.Server.Processing.Engine.SimdBatchProcessor.BatchProcessResult Result, ushort[]! ProtocolIds)
-static PulseRPC.Server.Processing.Engine.SimdBatchProcessor.ScanMessageBoundaries(System.ReadOnlySpan<byte> buffer, int maxMessages = 64) -> PulseRPC.Server.Processing.Engine.SimdBatchProcessor.MessageScanResult
-static PulseRPC.Server.Processing.Engine.SimdBatchProcessor.ValidateProtocolIdsBatch(System.ReadOnlySpan<ushort> protocolIds, ushort maxValidId) -> bool
-static PulseRPC.Server.Processing.Engine.SimdBatchProcessor.ValidateProtocolVersions(System.ReadOnlySpan<byte> buffer, in PulseRPC.Server.Processing.Engine.SimdBatchProcessor.MessageScanResult scanResult, byte expectedVersion) -> int
-static PulseRPC.Server.Processing.Engine.TieredMessageEngineServiceExtensions.AddTieredMessageEngine(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<PulseRPC.Server.Processing.Engine.TieredEngineManagerOptions!>? configureManagerOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
-static PulseRPC.Server.Processing.Engine.TieredMessageEngineServiceExtensions.AddTieredMessageEngineMonitoring(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<PulseRPC.Server.Processing.Engine.MonitoringOptions!>? configureOptions = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static PulseRPC.Server.Processing.ExceptionData.FromException(System.Exception! exception) -> PulseRPC.Server.Processing.ExceptionData!
-static PulseRPC.Server.Processing.Memory.TieredMemoryPool.Instance.get -> PulseRPC.Server.Processing.Memory.TieredMemoryPool!
 static PulseRPC.Server.Processing.Pipeline.ErrorResponseFactory.CreateMethodNotFoundError(System.Guid requestId, string! serviceName, string! methodName) -> PulseRPC.Server.Processing.ResponseEnvelope!
 static PulseRPC.Server.Processing.Pipeline.ErrorResponseFactory.CreateProtocolError(System.Guid requestId, string! errorMessage) -> PulseRPC.Server.Processing.ResponseEnvelope!
 static PulseRPC.Server.Processing.Pipeline.ErrorResponseFactory.CreateServiceNotFoundError(System.Guid requestId, string! serviceName) -> PulseRPC.Server.Processing.ResponseEnvelope!
@@ -2866,19 +1944,10 @@ static PulseRPC.Server.Processing.Pipeline.ResponseSerializerRegistry.Register(P
 static PulseRPC.Server.Processing.ResponseEnvelope.CreateError(System.Guid requestId, PulseRPC.Server.Processing.ExceptionData! exceptionDetails, double durationMs) -> PulseRPC.Server.Processing.ResponseEnvelope!
 static PulseRPC.Server.Processing.ResponseEnvelope.CreateSuccess(System.Guid requestId, System.ReadOnlyMemory<byte> payload, double durationMs) -> PulseRPC.Server.Processing.ResponseEnvelope!
 static PulseRPC.Server.Processing.RpcMessage.Create(System.Guid requestId, string! serviceName, string! methodName, System.ReadOnlyMemory<byte> payload, PulseRPC.Messaging.MessageType messageType = PulseRPC.Messaging.MessageType.Request, System.Collections.Generic.IReadOnlyDictionary<string!, string!>? metadata = null) -> PulseRPC.Server.Processing.RpcMessage!
-static PulseRPC.Server.PulseServerFactory.Create(PulseRPC.Server.Configuration.ServerPreset preset, int port, Microsoft.Extensions.Logging.ILoggerFactory! loggerFactory) -> PulseRPC.Server.IPulseServer!
-static PulseRPC.Server.PulseServerFactory.Create(PulseRPC.Server.Configuration.ServerPreset preset, int port) -> PulseRPC.Server.IPulseServer!
-static PulseRPC.Server.PulseServerFactory.Create(System.Action<PulseRPC.Server.Configuration.PulseServerOptions!>! configure, Microsoft.Extensions.Logging.ILoggerFactory? loggerFactory) -> PulseRPC.Server.IPulseServer!
-static PulseRPC.Server.PulseServerFactory.Create(System.Action<PulseRPC.Server.Configuration.PulseServerOptions!>! configure) -> PulseRPC.Server.IPulseServer!
-static PulseRPC.Server.PulseServerFactory.CreateDefault(int port, Microsoft.Extensions.Logging.ILoggerFactory! loggerFactory) -> PulseRPC.Server.IPulseServer!
-static PulseRPC.Server.PulseServerFactory.CreateDefault(int port) -> PulseRPC.Server.IPulseServer!
 static PulseRPC.Server.Routing.DeliveryRetryExecutor.ExecuteAsync(PulseRPC.DeliveryMode delivery, PulseRPC.Server.Routing.DeliveryRetryOptions! options, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! action, Microsoft.Extensions.Logging.ILogger! logger, string! operationDescription, System.Threading.CancellationToken cancellationToken) -> System.Threading.Tasks.ValueTask
 static PulseRPC.Server.Security.AuthorizationDescriptor.None.get -> PulseRPC.Server.Security.AuthorizationDescriptor!
 static PulseRPC.Server.Security.AuthorizationGate.Enforce(System.IServiceProvider! serviceProvider, PulseRPC.Server.Security.AuthorizationDescriptor! descriptor, ushort protocolId, string! methodDisplayName) -> void
-static PulseRPC.Server.Security.ClientFacingGate.Enforce(bool isClientFacing, ushort protocolId, string! methodDisplayName) -> void
 static PulseRPC.Server.Security.ClientFacingGate.Enforce(System.IServiceProvider! serviceProvider, bool isClientFacing, ushort protocolId, string! methodDisplayName) -> void
-static PulseRPC.Server.Security.ClientFacingGate.EnforcementEnabled.get -> bool
-static PulseRPC.Server.Security.ClientFacingGate.EnforcementEnabled.set -> void
 static PulseRPC.Server.ServiceManifestRegistry.Instance.get -> PulseRPC.Server.IServiceManifest?
 static PulseRPC.Server.ServiceManifestRegistry.Register(PulseRPC.Server.IServiceManifest! manifest) -> void
 static PulseRPC.Server.ServiceRoutingTableRegistry.Instance.get -> PulseRPC.Server.IServiceRoutingTable?
@@ -2909,8 +1978,6 @@ static PulseRPC.Server.Services.PulseServiceBase.CurrentCallerId.get -> string?
 static PulseRPC.Server.Services.PulseServiceBase.CurrentTransport.get -> PulseRPC.Shared.IServerTransport?
 static PulseRPC.Server.Services.PulseServiceBase.CurrentUserId.get -> string?
 static PulseRPC.Server.Services.PulseServiceBase.GetCurrentContext() -> PulseRPC.Server.Contexts.IPulseContext?
-static PulseRPC.Server.Services.ServiceConfiguration.Default.get -> PulseRPC.Server.Services.ServiceConfiguration!
-static PulseRPC.Server.Services.ServiceConfiguration.FromAttribute(PulseRPC.Server.Services.PulseServiceAttribute? attribute) -> PulseRPC.Server.Services.ServiceConfiguration!
 static PulseRPC.Server.Services.ServiceExecutionOptions.Actor.get -> PulseRPC.Server.Services.ServiceExecutionOptions!
 static PulseRPC.Server.Services.ServiceExecutionOptions.Critical.get -> PulseRPC.Server.Services.ServiceExecutionOptions!
 static PulseRPC.Server.Services.ServiceExecutionOptions.Default.get -> PulseRPC.Server.Services.ServiceExecutionOptions!
@@ -2932,10 +1999,6 @@ static PulseRPC.Server.Transport.TransportValidationResult.Valid() -> PulseRPC.S
 static PulseRPC.Server.Transport.TransportValidationResult.ValidWithWarnings(params string![]! warnings) -> PulseRPC.Server.Transport.TransportValidationResult!
 static PulseRPC.Server.TransportChannelConfiguration.Kcp(string! name, int port, PulseRPC.Shared.TransportOptions? options = null, bool isDefault = false) -> PulseRPC.Server.TransportChannelConfiguration!
 static PulseRPC.Server.TransportChannelConfiguration.Tcp(string! name, int port, PulseRPC.Shared.TransportOptions? options = null, bool isDefault = false) -> PulseRPC.Server.TransportChannelConfiguration!
-static readonly PulseRPC.Server.Processing.Memory.TieredMemoryPool.BUFFER_SIZES -> int[]!
-virtual PulseRPC.Server.PulseReceiverHub<TReceiver>.Dispose(bool disposing) -> void
-virtual PulseRPC.Server.PulseReceiverHub<TReceiver>.OnConnectedAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
-virtual PulseRPC.Server.PulseReceiverHub<TReceiver>.OnDisconnectedAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 virtual PulseRPC.Server.Services.PulseServiceBase.CheckHealthAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<PulseRPC.Server.Services.ServiceHealthCheckResult!>!
 virtual PulseRPC.Server.Services.PulseServiceBase.DisposeAsync() -> System.Threading.Tasks.ValueTask
 virtual PulseRPC.Server.Services.PulseServiceBase.OnStartingAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!

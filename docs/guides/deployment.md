@@ -59,7 +59,7 @@ services.Configure<TcpNodeTransportOptions>(options =>
 });
 ```
 
-`TcpNodeTransportOptions.SecurityMode` 未设置时节点传输拒绝构造；`InsecureDevelopment` 只允许 loopback 测试。`ClusterNodeWireOptions.AllowLegacyActorProtocol` 默认关闭。只有滚动升级窗口可以短期开启；所有节点升级到 wire v2 后应立即关闭。`ActorLeaseHeartbeatOptions.Interval` 必须明显短于 `LeaseActorDirectoryOptions.LeaseDuration`，并为 Redis 抖动保留余量。
+`TcpNodeTransportOptions.SecurityMode` 未设置时节点传输拒绝构造；`InsecureDevelopment` 只允许 loopback 测试。部署前确保所有集群节点都支持 wire v2。`ActorLeaseHeartbeatOptions.Interval` 必须明显短于 `LeaseActorDirectoryOptions.LeaseDuration`，并为 Redis 抖动保留余量。
 
 ### 本地多容器调试
 

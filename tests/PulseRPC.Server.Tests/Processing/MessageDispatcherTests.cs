@@ -18,6 +18,87 @@ namespace PulseRPC.Server.Tests.Processing;
 public class MessageDispatcherTests
 {
     [Fact]
+    public async Task RegistryLookup_MustPreserveMissingAndAmbiguousRouteErrors()
+    {
+        ServiceRoutingTableRegistry.Clear();
+        try
+        {
+            var first = new HubRoutingTable("FirstHub", 0x3011, "first");
+            ServiceRoutingTableRegistry.Register(first);
+            ServiceRoutingTableRegistry.Register(first);
+            ServiceRoutingTableRegistry.Register(new HubRoutingTable("SecondHub", 0x3011, "second"));
+            var routes = ServiceRoutingTableRegistry.Instance!;
+            using var provider = new ServiceCollection().BuildServiceProvider();
+            Assert.Equal("first", await routes.RouteByProtocolIdAsync(provider, "FirstHub", 0x3011, ReadOnlyMemory<byte>.Empty));
+            var duplicate = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                routes.RouteByProtocolIdAsync(provider, 0x3011, ReadOnlyMemory<byte>.Empty).AsTask());
+            Assert.Contains("protocol ID 0x3011", duplicate.Message);
+            await Assert.ThrowsAsync<PulseRPC.Server.Services.ProtocolIdNotFoundException>(() =>
+                routes.RouteByProtocolIdAsync(provider, "MissingHub", 0x3011, ReadOnlyMemory<byte>.Empty).AsTask());
+            ServiceRoutingTableRegistry.Register(new HubRoutingTable("FirstHub", 0x3011, "duplicate"));
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                routes.RouteByProtocolIdAsync(provider, "FirstHub", 0x3011, ReadOnlyMemory<byte>.Empty).AsTask());
+        }
+        finally { ServiceRoutingTableRegistry.Clear(); }
+    }
+
+    [Fact]
+    public void SerializerRegistry_DuplicateRegistrationMustLeaveTheOriginalSnapshotUsable()
+    {
+        ResponseSerializerRegistry.Clear();
+        try
+        {
+            var serializer = new TestResponseSerializer(0x3012);
+            var registry = new TestResponseSerializerRegistry(serializer);
+            ResponseSerializerRegistry.Register(registry);
+            ResponseSerializerRegistry.Register(registry);
+            var composite = ResponseSerializerRegistry.Instance!;
+            Assert.Throws<InvalidOperationException>(() => ResponseSerializerRegistry.Register(
+                new TestResponseSerializerRegistry(new TestResponseSerializer(0x3012))));
+            Assert.True(composite.TryGetSerializer(0x3012, out var found));
+            Assert.Same(serializer, found);
+            Assert.Single(composite.EnumerateSerializers().ToArray());
+        }
+        finally { ResponseSerializerRegistry.Clear(); }
+    }
+
+    [Fact]
+    public async Task SuccessfulRegistryLookups_MustNotAllocatePerRequest()
+    {
+        ServiceRoutingTableRegistry.Clear();
+        ResponseSerializerRegistry.Clear();
+        try
+        {
+            ServiceRoutingTableRegistry.Register(new HubRoutingTable("HotHub", 0x3010, "result"));
+            ResponseSerializerRegistry.Register(new TestResponseSerializerRegistry(new TestResponseSerializer(0x3010)));
+            using var provider = new ServiceCollection().BuildServiceProvider();
+            var routes = ServiceRoutingTableRegistry.Instance!;
+            var serializers = ResponseSerializerRegistry.Instance!;
+            async ValueTask LookupBatch()
+            {
+                for (var i = 0; i < 10_000; i++)
+                {
+                    if (!routes.IsProtocolIdValid("HotHub", 0x3010) || !serializers.TryGetSerializer(0x3010, out _))
+                        throw new InvalidOperationException("Registered protocol was not found.");
+                    var result = routes.RouteByProtocolIdAsync(provider, "HotHub", 0x3010, ReadOnlyMemory<byte>.Empty);
+                    if (!result.IsCompletedSuccessfully || !Equals("result", await result))
+                        throw new InvalidOperationException("Wrong routing result.");
+                }
+            }
+            await LookupBatch();
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            await LookupBatch();
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.True(allocated <= 1024, $"Registry lookups allocated {allocated} bytes for 10,000 requests.");
+        }
+        finally
+        {
+            ServiceRoutingTableRegistry.Clear();
+            ResponseSerializerRegistry.Clear();
+        }
+    }
+
+    [Fact]
     public async Task ServiceRoutingTableRegistry_Register_MustComposeAllAssemblies()
     {
         var first = new HubRoutingTable("FirstHub", 0x1001, "first");
@@ -341,8 +422,14 @@ public class MessageDispatcherTests
     {
         public bool TryGetSerializer(ushort protocolId, [NotNullWhen(true)] out IResponseSerializer? serializer)
         {
-            serializer = serializers.FirstOrDefault(candidate => candidate.ProtocolId == protocolId);
-            return serializer is not null;
+            foreach (var candidate in serializers)
+            {
+                if (candidate.ProtocolId != protocolId) continue;
+                serializer = candidate;
+                return true;
+            }
+            serializer = null;
+            return false;
         }
 
         public ReadOnlySpan<IResponseSerializer> EnumerateSerializers() => serializers;

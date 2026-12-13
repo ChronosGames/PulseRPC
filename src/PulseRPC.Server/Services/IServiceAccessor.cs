@@ -61,7 +61,7 @@ public interface IServiceAccessor<TService> where TService : class, IPulseServic
     IEnumerable<TService> GetAll();
 
     // ═══════════════════════════════════════════════════════════════════════
-    // 生命周期管理（合并自 IPulseServiceFactory）
+    // 生命周期管理
     // ═══════════════════════════════════════════════════════════════════════
 
     /// <summary>

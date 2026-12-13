@@ -48,13 +48,15 @@ claims 快照建立在“已认证节点可代表其入口认证结果”的集�
 
 `TcpNodeTransportOptions.SecurityMode` 必须显式设置。生产只允许声明 `ExternalMutualTls`，表示节点端口已由外部 mTLS 层保护；`InsecureDevelopment` 只接受 loopback 端点。应用层节点凭据仍有有限有效窗口，不能替代 mTLS 的机密性、完整性与防中间人保护。
 
-历史 `AskActor` / `SendActor` wire 默认关闭。滚动升级期间可暂时设置 `ClusterNodeWireOptions.AllowLegacyActorProtocol`，但 legacy 不携带 claims 或 lease id，不应作为长期生产配置。
+Actor 调用要求节点之间完成 wire v2 协商，并携带目标 Actor 的租约。自定义传输使用 `TransportBackedNodeLink` 时，应实现 `IVersionedNodeTransport`。
 
 ## 可靠性边界
 
 集群路由解决“消息发往哪里”，不自动提供业务强一致。需要 exactly-once 效果的业务仍需业务幂等、持久化、去重窗口和补偿策略。
 
 `AtMostOnce` 发送和 `Ask` 遇到网络失败或确认丢失时直接报告失败，不自动换属主重投；缺少应答不能证明远端业务未执行。`ClusterTopologyOptions.CallTimeout` 默认 30 秒，限制一次路由调用的总等待，包含目录查询、节点调用、退避和租约交接。业务主动重试仍需处理重复效果。
+
+节点 RPC 的超时或调用方取消也会结束发送阶段的等待。已经开始写入的帧继续由连接级期限管理，并持有写入名额和缓冲直至实际 I/O 结束；单次 RPC 取消不会因此关闭共用连接。调用方结束等待后，远端仍可能收到并执行该请求。
 
 默认 `IActorLeaseStore` 仍是供单进程开发使用的 `InMemoryActorLeaseStore`，但多成员拓扑会在解析 `IActorDirectory` 时 fail closed，除非测试显式设置 `AllowInMemoryStoreForMultiNode=true`。生产多节点应调用 `AddRedisActorLeases(...)`；`RedisActorLeaseStore` 以单键 Lua 脚本原子完成 owner/lease compare-and-set、TTL、续租和 compare-and-delete。也可以提供等价的 Etcd/数据库实现。
 

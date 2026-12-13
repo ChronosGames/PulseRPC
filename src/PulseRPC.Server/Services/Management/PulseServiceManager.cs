@@ -588,6 +588,10 @@ public sealed class PulseServiceManager : IAsyncDisposable
                     // Activation failure may have retained an instance whose Dispose failed.
                     // Continue into the pending-cleanup lookup before deciding there is no owner.
                 }
+
+                // A retry must not join this completed creation after its instance is retired.
+                _pendingCreations.TryRemove(
+                    new KeyValuePair<string, Lazy<Task<IPulseService>>>(serviceAddress, pendingCreation));
             }
 
             if (expected is not null

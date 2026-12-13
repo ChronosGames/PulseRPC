@@ -496,7 +496,7 @@ public sealed class RoomService : PulseServiceBase, IActorStateSnapshot
 
 ```csharp
 services.AddSingleton<ActorMigrationCoordinator>();
-services.AddSingleton<IActorStateTransport, MyActorStateTransport>();
+services.AddSingleton<IActorMigrationTransport, MyActorMigrationTransport>();
 
 var actor = await roomAccessor.GetAsync("room-42");
 await migrationCoordinator.MigrateOutAsync(
@@ -513,7 +513,7 @@ L3 实践建议：
 - 快照只包含业务状态，不包含连接、logger、DI 服务、线程同步对象等进程内资源。
 - `CaptureStateAsync` / `RestoreStateAsync` 保持幂等和版本兼容。
 - 迁移前 `MigrateOutAsync` 会先 `StopAsync` 静默排空在途消息；不要在业务外部绕过协调器直接复制状态。
-- `IActorStateTransport` 需要由业务或基础设施注册具体实现；不要假设 `AddPulseClustering()` 会自动迁移所有 Actor。
+- 在 DI 中注册 `IActorMigrationTransport` 的具体实现，通过经过节点认证的 RPC 执行准备、确认和中止。
 
 ## 认证与安全边界
 

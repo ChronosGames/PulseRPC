@@ -20,7 +20,6 @@ using PulseRPC.Server.Security;
 using PulseRPC.Server.Transport;
 using PulseRPC.Shared;
 using PulseRPC.Diagnostics;
-using MessageStatus = PulseRPC.Server.Processing.Memory.MessageStatus;
 using MessageParsedEventArgs = PulseRPC.Server.Transport.MessageParsedEventArgs;
 using MessageProcessedEventArgs = PulseRPC.Server.Processing.Engine.MessageProcessedEventArgs;
 
@@ -31,7 +30,7 @@ namespace PulseRPC.Server.Processing.Engine;
 /// 每个 shard 使用有界队列和连接轮询并发调度，队列满时立即拒绝，不创建每连接 worker，
 /// 也不运行 adaptive 或 L3 调度循环。
 /// </summary>
-internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
+internal sealed class MessageEngine : IAsyncDisposable, IMessageEngine
 {
     #region 核心组件和字段
 
@@ -43,7 +42,7 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
     private readonly int _maxRequestTimeoutMs;
     private readonly ConcurrentDictionary<Guid, RequestCancellation> _requestCancellations = new();
 
-    // 固定 shard：连接只保存轻量 generation/lease，不再按连接创建 worker、队列和调度器。
+    // 固定 shard：连接只保存轻量连接租约，不再按连接创建 worker、队列和调度器。
     private readonly MessageWorkerShard[] _workerShards;
     private readonly ConcurrentDictionary<string, MessageConnectionLease> _connections = new();
     private int _nextShardIndex = -1;
@@ -192,7 +191,7 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
     /// <summary>
     /// 创建消息处理委托
     /// </summary>
-    private Func<MessageSlot, CancellationToken, ValueTask<ProcessingResult>> CreateMessageHandler()
+    private Func<MessageSlot, CancellationToken, ValueTask> CreateMessageHandler()
     {
         return async (messageSlot, cancellationToken) =>
         {
@@ -208,26 +207,21 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
                     ConnectionId = messageSlot.ConnectionId, // 使用真实连接ID
                     Header = messageSlot.Header, // 保留完整消息头
                     Payload = messageSlot.Payload, // 零拷贝传递
-                    Priority = messageSlot.Priority,
                     EnqueueTime = messageSlot.EnqueueTime,
-                    Status = messageSlot.Status,
                     ConnectionLease = messageSlot.ConnectionLease
                 };
 
                 // 使用现有的消息处理逻辑
-                var response = await ProcessSingleMessage(envelope, cancellationToken);
+                await ProcessSingleMessage(envelope, cancellationToken);
 
                 var processingTime = Stopwatch.GetElapsedTime(startTime);
                 _metrics.MessagesProcessed.Add(1);
-                _metrics.RecordBatchProcessingTime(processingTime);
-
-                return ProcessingResult.SuccessResult(response);
+                _metrics.RecordMessageProcessingTime(processingTime);
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "处理消息时发生错误: MessageId={MessageId}, ConnectionId={ConnectionId}",
                     messageSlot.MessageId, messageSlot.ConnectionId);
-                return ProcessingResult.FailResult(ex.Message);
             }
         };
     }
@@ -334,42 +328,12 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
         }
     }
 
-    /// <summary>
-    /// 高性能消息入队 - L1快速路径（接受完整消息包）
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool TryEnqueueMessage(
-        string connectionId,
-        MessagePacketHolder messagePacket,
-        MessagePriority priority = MessagePriority.Normal)
-        => TryEnqueueMessageCore(
-            connectionId,
-            messagePacket,
-            priority,
-            sourceChannel: null,
-            requireLogicalConnection: true);
-
     public bool TryEnqueueMessage(
         IServerChannel sourceChannel,
-        MessagePacketHolder messagePacket,
-        MessagePriority priority = MessagePriority.Normal)
+        MessagePacketHolder messagePacket)
     {
         ArgumentNullException.ThrowIfNull(sourceChannel);
-        return TryEnqueueMessageCore(
-            sourceChannel.ConnectionId,
-            messagePacket,
-            priority,
-            sourceChannel,
-            requireLogicalConnection: false);
-    }
-
-    private bool TryEnqueueMessageCore(
-        string connectionId,
-        MessagePacketHolder messagePacket,
-        MessagePriority priority,
-        IServerChannel? sourceChannel,
-        bool requireLogicalConnection = false)
-    {
+        var connectionId = sourceChannel.ConnectionId;
         var startTicks = Stopwatch.GetTimestamp();
         MessageConnectionLease? connectionLease = null;
         RequestCancellation? requestCancellation = null;
@@ -379,8 +343,7 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
         try
         {
             if (!_connections.TryGetValue(connectionId, out connectionLease) ||
-                (requireLogicalConnection && connectionLease.Channel is not null) ||
-                (sourceChannel is not null && !ReferenceEquals(connectionLease.Channel, sourceChannel)) ||
+                !ReferenceEquals(connectionLease.Channel, sourceChannel) ||
                 !connectionLease.TryAcquire())
             {
                 return RejectSlot(messagePacket);
@@ -423,9 +386,7 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
                 Header = messagePacket.Header,
                 Payload = messagePacket.Payload, // 零拷贝（指向 holder 池化缓冲）
                 PayloadOwner = messagePacket,    // 所有权移交给 slot
-                Priority = priority,
                 EnqueueTime = startTicks,
-                Status = MessageStatus.Pending,
                 ConnectionLease = connectionLease
             };
 
@@ -441,8 +402,7 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
 
             ownershipTransferred = true;
             leaseAcquired = false;
-            _metrics.L1MessagesEnqueued.Add(1);
-            _metrics.RecordEnqueueLatency(Stopwatch.GetTimestamp() - startTicks);
+            _metrics.MessagesEnqueued.Add(1);
 
             return true;
         }
@@ -531,28 +491,16 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
 
         // The response queue is bounded too. Do not allocate a background waiter for
         // every rejected frame: terminate this physical generation so callers fail fast.
-        if (lease.Channel is { } channel)
-        {
-            UnregisterConnection(channel);
-            try { channel.Dispose(); }
-            catch (Exception ex) { SafeLog(() => _logger.LogWarning(ex, "Could not close overloaded connection")); }
-        }
+        var channel = lease.Channel;
+        UnregisterConnection(channel);
+        try { channel.Dispose(); }
+        catch (Exception ex) { SafeLog(() => _logger.LogWarning(ex, "Could not close overloaded connection")); }
     }
-
-    /// <summary>
-    /// 注册连接上下文
-    /// </summary>
-    public void RegisterConnection(string connectionId)
-        => RegisterConnection(connectionId, channel: null);
 
     public void RegisterConnection(IServerChannel channel)
     {
         ArgumentNullException.ThrowIfNull(channel);
-        RegisterConnection(channel.ConnectionId, channel);
-    }
-
-    private void RegisterConnection(string connectionId, IServerChannel? channel)
-    {
+        var connectionId = channel.ConnectionId;
         lock (_lifecycleLock)
         {
             if (!_acceptingConnections)
@@ -563,7 +511,7 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
 
             if (_connections.TryGetValue(connectionId, out var existingLease))
             {
-                if (channel is null || ReferenceEquals(existingLease.Channel, channel))
+                if (ReferenceEquals(existingLease.Channel, channel))
                 {
                     return;
                 }
@@ -575,45 +523,28 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
 
             var shardIndex = (int)((uint)Interlocked.Increment(ref _nextShardIndex) % (uint)_workerShards.Length);
             var connectionLease = new MessageConnectionLease(
-                connectionId,
+                channel,
                 shardIndex,
                 _workerShards[shardIndex].ShutdownToken,
-                _logger,
-                channel);
+                _logger);
             _connections[connectionId] = connectionLease;
-            _metrics.ActiveConnections.Set(_connections.Count);
         }
 
         _logger.LogDebug("连接已注册: ConnectionId={ConnectionId}", connectionId);
     }
 
-    /// <summary>
-    /// 注销连接
-    /// </summary>
-    public void UnregisterConnection(string connectionId)
-        => UnregisterConnection(connectionId, channel: null, requireLogicalConnection: true);
-
     public void UnregisterConnection(IServerChannel channel)
     {
         ArgumentNullException.ThrowIfNull(channel);
-        UnregisterConnection(channel.ConnectionId, channel, requireLogicalConnection: false);
-    }
-
-    private void UnregisterConnection(
-        string connectionId,
-        IServerChannel? channel,
-        bool requireLogicalConnection = false)
-    {
+        var connectionId = channel.ConnectionId;
         lock (_lifecycleLock)
         {
             if (_connections.TryGetValue(connectionId, out var connectionLease) &&
-                (!requireLogicalConnection || connectionLease.Channel is null) &&
-                (channel is null || ReferenceEquals(connectionLease.Channel, channel)) &&
+                ReferenceEquals(connectionLease.Channel, channel) &&
                 _connections.TryRemove(
                     new KeyValuePair<string, MessageConnectionLease>(connectionId, connectionLease)))
             {
                 TrackConnectionDeactivationLocked(connectionLease);
-                _metrics.ActiveConnections.Set(_connections.Count);
                 _logger.LogDebug("连接已注销: ConnectionId={ConnectionId}", connectionId);
             }
         }
@@ -628,15 +559,18 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
         => UnregisterConnection(e.Channel);
 
     private void OnChannelMessageParsed(object? sender, PulseRPC.Server.Transport.MessageParsedEventArgs eventArgs)
-        => RouteParsedMessage(eventArgs.ConnectionId, eventArgs.MessagePacket,
-            DetermineMessagePriority(eventArgs.MessagePacket.Header), sender as IServerChannel);
+    {
+        if (sender is IServerChannel channel)
+            RouteParsedMessage(channel, eventArgs.MessagePacket);
+        else
+            eventArgs.MessagePacket.Dispose();
+    }
 
     private void OnOwnedChannelMessageParsed(IServerChannel channel, ref MessagePacketHolder? holder)
     {
         var message = holder!;
-        var priority = DetermineMessagePriority(message.Header);
         holder = null;
-        RouteParsedMessage(channel.ConnectionId, message, priority, channel);
+        RouteParsedMessage(channel, message);
     }
 
     private void UnsubscribeMessageReceiver()
@@ -647,18 +581,11 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
             _channelManager.ChannelMessageParsed -= OnChannelMessageParsed;
     }
 
-    private void RouteParsedMessage(string connectionId, MessagePacketHolder message,
-        MessagePriority priority, IServerChannel? sourceChannel)
+    private void RouteParsedMessage(IServerChannel channel, MessagePacketHolder message)
     {
-        // 将消息路由到引擎
-        // 传递完整消息包而非仅 Payload
         var header = message.Header;
-
-        var success = TryEnqueueMessageCore(
-            connectionId,
-            message, // 传递完整结构
-            priority,
-            sourceChannel);
+        var connectionId = channel.ConnectionId;
+        var success = TryEnqueueMessage(channel, message);
 
         if (success)
         {
@@ -691,22 +618,6 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
         }
     }
 
-    /// <summary>
-    /// 根据消息头确定消息优先级
-    /// </summary>
-    private static MessagePriority DetermineMessagePriority(MessageHeader header)
-    {
-        // 可以根据服务名、方法名或其他头信息确定优先级
-        // 这里使用简单的策略
-        return header.Type switch
-        {
-            MessageType.Request => MessagePriority.Normal,
-            MessageType.Response => MessagePriority.High,
-            MessageType.Event => MessagePriority.Low,
-            _ => MessagePriority.Normal
-        };
-    }
-
     #endregion
 
     #region 核心处理逻辑
@@ -714,14 +625,13 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
     /// <summary>
     /// 处理单个消息
     /// </summary>
-    private async Task<MessageResponse?> ProcessSingleMessage(MessageEnvelope envelope, CancellationToken cancellationToken)
+    private async Task ProcessSingleMessage(MessageEnvelope envelope, CancellationToken cancellationToken)
     {
         RequestCancellation? requestCancellation = null;
         CancellationTokenSource? linkedRequestCts = null;
 
         try
         {
-            envelope.Status = MessageStatus.Processing;
             var dispatchToken = cancellationToken;
 
             if (envelope.Header.Type == MessageType.Request &&
@@ -754,8 +664,7 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
                 // A queued request belongs to one exact connection generation. Looking the
                 // channel up by ID here can expose a late old request to a newly reconnected
                 // client's authentication context.
-                var channel = envelope.ConnectionLease?.Channel
-                    ?? _channelManager.GetChannel(envelope.ConnectionId);
+                var channel = envelope.ConnectionLease!.Channel;
                 PulseContext.ContextScope contextScope = default;
                 var hasContext = false;
 
@@ -807,38 +716,16 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
 
                 // 如果分发失败（例如 Hub 方法抛出业务异常），仍需通知 ResponseProcessor
                 // 把 Error 响应回传给客户端；否则客户端会一直等待直到请求超时（见 §11 回归发现）。
-                envelope.Status = MessageStatus.Failed;
                 await TriggerMessageProcessedEventAsync(envelope, null, dispatchEx);
 
-                return new MessageResponse
-                {
-                    MessageId = envelope.MessageId.ToString(),
-                    ConnectionId = envelope.ConnectionId ?? string.Empty,
-                    Success = false,
-                    ErrorMessage = $"消息分发失败: {dispatchEx.Message}",
-                    ProcessingTime = TimeSpan.FromTicks(Stopwatch.GetTimestamp() - envelope.EnqueueTime)
-                };
+                return;
             }
 
-            envelope.Status = MessageStatus.Completed;
-
-            var response = new MessageResponse
-            {
-                MessageId = envelope.MessageId.ToString(),
-                ConnectionId = envelope.ConnectionId ?? string.Empty,
-                Success = true,
-                Data = result,
-                ProcessingTime = TimeSpan.FromTicks(Stopwatch.GetTimestamp() - envelope.EnqueueTime)
-            };
-
             await TriggerMessageProcessedEventAsync(envelope, result, null);
-
-            return response;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested ||
                                                 requestCancellation?.IsCancellationRequested == true)
         {
-            envelope.Status = MessageStatus.Failed;
             _metrics.MessagesDropped.Add(1);
             _logger.LogDebug("消息处理被取消: MessageId={MessageId}, ConnectionId={ConnectionId}",
                 envelope.MessageId, envelope.ConnectionId);
@@ -849,36 +736,15 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
                 envelope.ConnectionLease is { IsActive: true })
                 await TriggerMessageProcessedEventAsync(envelope, null,
                     new TimeoutException("Request deadline expired during execution."));
-
-            return new MessageResponse
-            {
-                MessageId = envelope.MessageId.ToString(),
-                ConnectionId = envelope.ConnectionId,
-                Success = false,
-                ErrorMessage = "消息处理被取消。",
-                ProcessingTime = TimeSpan.FromTicks(Stopwatch.GetTimestamp() - envelope.EnqueueTime)
-            };
         }
         catch (Exception ex)
         {
-            envelope.Status = MessageStatus.Failed;
             _metrics.MessagesErrored.Add(1);
 
             _logger.LogWarning(ex, "消息处理失败: MessageId={MessageId}, ConnectionId={ConnectionId}",
                 envelope.MessageId, envelope.ConnectionId);
 
-            var response = new MessageResponse
-            {
-                MessageId = envelope.MessageId.ToString(),
-                ConnectionId = envelope.ConnectionId,
-                Success = false,
-                ErrorMessage = ex.Message,
-                ProcessingTime = TimeSpan.FromTicks(Stopwatch.GetTimestamp() - envelope.EnqueueTime)
-            };
-
             await TriggerMessageProcessedEventAsync(envelope, null, ex);
-
-            return response;
         }
         finally
         {
@@ -911,7 +777,7 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
 
         if (!ReferenceEquals(requestCancellation.ConnectionLease, connectionLease))
         {
-            _logger.LogWarning("拒绝跨 connection generation 取消请求: ConnectionId={ConnectionId}, MessageId={MessageId}",
+            _logger.LogWarning("拒绝跨连接实例取消请求: ConnectionId={ConnectionId}, MessageId={MessageId}",
                 connectionLease.ConnectionId,
                 messageId);
             return;
@@ -961,7 +827,7 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
              !ReferenceEquals(currentLease, connectionLease)))
         {
             _logger.LogDebug(
-                "跳过旧 connection generation 的响应: ConnectionId={ConnectionId}, MessageId={MessageId}",
+                "跳过已断开连接的响应: ConnectionId={ConnectionId}, MessageId={MessageId}",
                 envelope.ConnectionId,
                 envelope.MessageId);
             return;
@@ -1017,22 +883,20 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
     public EngineStatistics GetStatistics()
     {
         var queueUtilization = _workerShards.Average(shard => shard.Utilization);
-        _metrics.SetCurrentL1Utilization(queueUtilization);
         var latency = _metrics.GetLatencySnapshot();
 
         return new EngineStatistics
         {
             UpTime = DateTime.UtcNow - _metrics.EngineStartTime,
 
-            // L1统计
-            L1BufferUtilization = queueUtilization,
-            L1MessagesEnqueued = _metrics.L1MessagesEnqueued.Value,
-            L1BackpressureEvents = _metrics.BackpressureEvents.Value,
+            // 队列统计
+            QueueUtilization = queueUtilization,
+            MessagesEnqueued = _metrics.MessagesEnqueued.Value,
+            BackpressureEvents = _metrics.BackpressureEvents.Value,
 
             // 处理统计
             TotalMessagesProcessed = _metrics.MessagesProcessed.Value,
             TotalMessagesDropped = _metrics.MessagesDropped.Value,
-            TotalBatchesProcessed = _metrics.BatchesProcessed.Value,
 
             // 性能指标
             CurrentThroughput = _metrics.GetCurrentThroughput(),
@@ -1044,10 +908,7 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
             LatencySampleCount = latency.Count,
 
             // 连接统计
-            ActiveConnections = _connections.Count,
-
-            // 内存统计
-            MemoryPoolStatistics = null
+            ActiveConnections = _connections.Count
         };
     }
 
@@ -1081,7 +942,6 @@ internal sealed class MessageEngine : IAsyncDisposable, ITieredMessageEngine
         }
 
         _connections.Clear();
-        _metrics.ActiveConnections.Set(0);
 
         var cancellations = _connectionDeactivationTasks.Values.Concat(_requestCancellationTasks).ToArray();
         _stopTask = StopCoreAsync(cancellations, _startTask);
@@ -1428,19 +1288,9 @@ public struct MessageEnvelope
     public ReadOnlyMemory<byte> Payload { get; set; }
 
     /// <summary>
-    /// 消息优先级
-    /// </summary>
-    public MessagePriority Priority { get; set; }
-
-    /// <summary>
     /// 入队时间戳
     /// </summary>
     public long EnqueueTime { get; set; }
-
-    /// <summary>
-    /// 消息状态
-    /// </summary>
-    public MessageStatus Status { get; set; }
 
     /// <summary>
     /// 接收时间
@@ -1456,54 +1306,6 @@ public struct MessageEnvelope
 }
 
 /// <summary>
-/// 消息批次 - L2处理的基本单位
-/// </summary>
-[Obsolete("The fixed-shard message engine does not create L2 message batches.", false)]
-public struct MessageBatch
-{
-    public string BatchId { get; set; }
-    public MessageEnvelope[] Messages { get; set; }
-    public long CreateTime { get; set; }
-}
-
-/// <summary>
-/// 响应批次 - L3处理的基本单位
-/// </summary>
-[Obsolete("The fixed-shard message engine does not create L3 response batches.", false)]
-public struct ResponseBatch
-{
-    public string BatchId { get; set; }
-    public MessageResponse[] Responses { get; set; }
-    public TimeSpan ProcessingTime { get; set; }
-}
-
-/// <summary>
-/// 消息响应
-/// </summary>
-public class MessageResponse
-{
-    public string MessageId { get; set; } = "";
-    public string ConnectionId { get; set; } = "";
-    public bool Success { get; set; }
-    public object? Data { get; set; }
-    public string? ErrorMessage { get; set; }
-    public TimeSpan ProcessingTime { get; set; }
-}
-
-/// <summary>
-/// 连接上下文
-/// </summary>
-[Obsolete("This context model is not connected to the runtime. Use PulseContext and IPulseServer connection queries.", false)]
-public class ConnectionContext
-{
-    public string ConnectionId { get; set; } = "";
-    public object? TransportChannel { get; set; }
-    public DateTime ConnectedAt { get; set; }
-    public DateTime LastActivity { get; set; }
-    public IServiceContext? ServiceContext { get; set; }
-}
-
-/// <summary>
 /// 引擎统计信息
 /// </summary>
 public class EngineStatistics
@@ -1511,15 +1313,14 @@ public class EngineStatistics
     public string EngineId { get; set; } = "";
     public TimeSpan UpTime { get; set; }
 
-    // L1统计
-    public double L1BufferUtilization { get; set; }
-    public long L1MessagesEnqueued { get; set; }
-    public long L1BackpressureEvents { get; set; }
+    // 队列统计
+    public double QueueUtilization { get; set; }
+    public long MessagesEnqueued { get; set; }
+    public long BackpressureEvents { get; set; }
 
     // 处理统计
     public long TotalMessagesProcessed { get; set; }
     public long TotalMessagesDropped { get; set; }
-    public long TotalBatchesProcessed { get; set; }
 
     // 性能指标
     public double CurrentThroughput { get; set; }
@@ -1532,9 +1333,6 @@ public class EngineStatistics
 
     // 连接统计
     public int ActiveConnections { get; set; }
-
-    // 内存统计
-    public object? MemoryPoolStatistics { get; set; }
 }
 
 /// <summary>
@@ -1543,37 +1341,18 @@ public class EngineStatistics
 public class EngineMetrics
 {
     private readonly LatencyHistogram _latencyHistogram = new();
-    private long _enqueueLatencyTicks;
-    private long _enqueueLatencySamples;
-    private double _currentL1Utilization;
 
     public DateTime EngineStartTime { get; set; } = DateTime.UtcNow;
 
     // 计数器
-    public readonly Counter<long> L1MessagesEnqueued = new();
+    public readonly Counter<long> MessagesEnqueued = new();
     public readonly Counter<long> MessagesProcessed = new();
     public readonly Counter<long> MessagesDropped = new();
     public readonly Counter<long> MessagesErrored = new();
-    public readonly Counter<long> BatchesProcessed = new();
-    public readonly Counter<long> BatchesErrored = new();
     public readonly Counter<long> BackpressureEvents = new();
-    public readonly Counter<long> ForcedEnqueues = new();
-    public readonly Counter<long> ResponseBatchesSent = new();
-    public readonly Counter<long> ResponsesSent = new();
-    public readonly Counter<long> ResponseErrors = new();
     public readonly Counter<long> EnqueueErrors = new();
 
-    // 新增指标
-    public readonly Counter<long>? RetrySuccesses = new();
-    public readonly Counter<long> BackpressureBlocks = new();
-    public readonly Counter<long> FallbackProcessed = new();
-
-    // 指标
-    public readonly Gauge<int> ActiveConnections = new();
-
     // 性能指标方法
-    public double GetCurrentL1Utilization() => Volatile.Read(ref _currentL1Utilization);
-
     public double GetCurrentThroughput()
     {
         var elapsedSeconds = (DateTime.UtcNow - EngineStartTime).TotalSeconds;
@@ -1601,18 +1380,7 @@ public class EngineMetrics
     internal LatencyHistogramSnapshot GetLatencySnapshot()
         => _latencyHistogram.GetSnapshot();
 
-    public void RecordEnqueueLatency(long ticks)
-    {
-        if (ticks < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(ticks));
-        }
-
-        Interlocked.Add(ref _enqueueLatencyTicks, ticks);
-        Interlocked.Increment(ref _enqueueLatencySamples);
-    }
-
-    public void RecordBatchProcessingTime(TimeSpan time)
+    public void RecordMessageProcessingTime(TimeSpan time)
     {
         if (time < TimeSpan.Zero)
         {
@@ -1622,10 +1390,6 @@ public class EngineMetrics
         _latencyHistogram.Record(time);
     }
 
-    internal void SetCurrentL1Utilization(double utilization)
-    {
-        Volatile.Write(ref _currentL1Utilization, Math.Clamp(utilization, 0, 1));
-    }
 }
 
 /// <summary>
@@ -1672,53 +1436,5 @@ public class Gauge<T> where T : struct, IConvertible
     }
 }
 
-/// <summary>
-/// 负载均衡策略
-/// </summary>
-[Obsolete("Server message workers use fixed round-robin shard assignment. This type has no runtime behavior.", false)]
-public class LoadBalancingStrategy(LoadBalancingMode mode)
-{
-    private readonly LoadBalancingMode _mode = mode;
-}
-
-
-/// <summary>
-/// 性能监控器
-/// </summary>
-[Obsolete("This monitor is not connected to MessageEngine. Use EngineStatistics and RuntimeQueueMetrics.", false)]
-public class PerformanceMonitor
-{
-    private readonly EngineMetrics _metrics;
-    private readonly ILogger _logger;
-
-    public PerformanceMonitor(EngineMetrics metrics, ILogger logger)
-    {
-        _metrics = metrics;
-        _logger = logger;
-    }
-
-    public PerformanceSnapshot TakeSnapshot()
-    {
-        return new PerformanceSnapshot
-        {
-            Timestamp = DateTime.UtcNow,
-            CurrentThroughput = _metrics.GetCurrentThroughput(),
-            P99LatencyMs = _metrics.GetP99LatencyMs(),
-            P95LatencyMs = _metrics.GetAverageLatencyMs() // 临时
-        };
-    }
-}
-
-/// <summary>
-/// 性能快照
-/// </summary>
-[Obsolete("This snapshot is not produced by MessageEngine. Use EngineStatistics.", false)]
-public class PerformanceSnapshot
-{
-    public DateTime Timestamp { get; set; }
-    public double CurrentThroughput { get; set; }
-    public double P99LatencyMs { get; set; }
-    public double P95LatencyMs { get; set; }
-}
 
 #endregion

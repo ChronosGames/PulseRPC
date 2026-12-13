@@ -112,6 +112,24 @@ public sealed class KcpServerTransportTests
     }
 
     [Fact]
+    public async Task SendAsync_NewMessage_MustNotWaitForTheNextPeriodicUpdate()
+    {
+        using var server = CreateBoundUdpSocket();
+        using var client = CreateBoundUdpSocket();
+        using var transport = new KcpServerTransport("send-without-timer", server,
+            (IPEndPoint)client.LocalEndPoint!, ConversationId, new KcpTransportOptions { Interval = 5000 });
+
+        Assert.True(await transport.SendAsync(new byte[] { 1 }));
+        Assert.True(await transport.SendAsync(new byte[] { 2 }));
+
+        foreach (var value in new byte[] { 1, 2 })
+        {
+            Assert.True(client.Poll(500_000, SelectMode.SelectRead), "New sends must not require the periodic worker.");
+            Assert.Equal(new byte[] { 0, value }, ReceiveDatagram(client)[KcpSegmentHeader.HeaderSize..]);
+        }
+    }
+
+    [Fact]
     public async Task SendAsync_ExceedingFragmentLimit_ReturnsFalseWithoutBlockingNextMessage()
     {
         using var fixture = new TransportFixture(maxPacketSize: 4 * 1024 * 1024);

@@ -13,66 +13,55 @@ using Xunit;
 
 namespace PulseRPC.Server.Tests.Processing;
 
-[Collection(ClientFacingGateTestCollection.Name)]
 public sealed class MessageEngineClientFacingGateScopeTests
 {
     [Fact]
     public async Task ParallelNamedDispatch_MustFlowHostPolicyIntoNestedRootProviderRoutes()
     {
-        var previous = ClientFacingGate.EnforcementEnabled;
-        ClientFacingGate.EnforcementEnabled = false;
+        var rootProvider = EmptyServiceProvider.Instance;
+        var parallelGate = new ParallelDispatchGate(participantCount: 2);
+        var enabledDispatcher = new NestedRootGateDispatcher(rootProvider, parallelGate);
+        var disabledDispatcher = new NestedRootGateDispatcher(rootProvider, parallelGate);
 
-        try
+        var (enabledEngine, enabledChannel) = CreateEngine(
+            "enabled-connection",
+            enabledDispatcher,
+            new ClientFacingGateServiceProvider(
+                rootProvider,
+                new ClientFacingGatePolicy(enforcementEnabled: true)));
+        var (disabledEngine, disabledChannel) = CreateEngine(
+            "disabled-connection",
+            disabledDispatcher,
+            new ClientFacingGateServiceProvider(
+                rootProvider,
+                new ClientFacingGatePolicy(enforcementEnabled: false)));
+
+        await using (enabledEngine)
+        await using (disabledEngine)
+        using (enabledChannel)
+        using (disabledChannel)
         {
-            var rootProvider = EmptyServiceProvider.Instance;
-            var parallelGate = new ParallelDispatchGate(participantCount: 2);
-            var enabledDispatcher = new NestedRootGateDispatcher(rootProvider, parallelGate);
-            var disabledDispatcher = new NestedRootGateDispatcher(rootProvider, parallelGate);
+            await enabledEngine.StartAsync();
+            await disabledEngine.StartAsync();
+            enabledEngine.RegisterConnection(enabledChannel);
+            disabledEngine.RegisterConnection(disabledChannel);
 
-            var (enabledEngine, enabledChannel) = CreateEngine(
-                "enabled-connection",
-                enabledDispatcher,
-                new ClientFacingGateServiceProvider(
-                    rootProvider,
-                    new ClientFacingGatePolicy(enforcementEnabled: true)));
-            var (disabledEngine, disabledChannel) = CreateEngine(
-                "disabled-connection",
-                disabledDispatcher,
-                new ClientFacingGateServiceProvider(
-                    rootProvider,
-                    new ClientFacingGatePolicy(enforcementEnabled: false)));
+            enabledEngine.TryEnqueueMessage(
+                    enabledChannel,
+                    CreatePacket("enabled-connection"))
+                .Should().BeTrue();
+            disabledEngine.TryEnqueueMessage(
+                    disabledChannel,
+                    CreatePacket("disabled-connection"))
+                .Should().BeTrue();
 
-            await using (enabledEngine)
-            await using (disabledEngine)
-            using (enabledChannel)
-            using (disabledChannel)
-            {
-                await enabledEngine.StartAsync();
-                await disabledEngine.StartAsync();
-                enabledEngine.RegisterConnection("enabled-connection");
-                disabledEngine.RegisterConnection("disabled-connection");
+            var enabledDenied = await enabledDispatcher.Denied.Task
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            var disabledDenied = await disabledDispatcher.Denied.Task
+                .WaitAsync(TimeSpan.FromSeconds(5));
 
-                enabledEngine.TryEnqueueMessage(
-                        "enabled-connection",
-                        CreatePacket("enabled-connection"))
-                    .Should().BeTrue();
-                disabledEngine.TryEnqueueMessage(
-                        "disabled-connection",
-                        CreatePacket("disabled-connection"))
-                    .Should().BeTrue();
-
-                var enabledDenied = await enabledDispatcher.Denied.Task
-                    .WaitAsync(TimeSpan.FromSeconds(5));
-                var disabledDenied = await disabledDispatcher.Denied.Task
-                    .WaitAsync(TimeSpan.FromSeconds(5));
-
-                enabledDenied.Should().BeTrue();
-                disabledDenied.Should().BeFalse();
-            }
-        }
-        finally
-        {
-            ClientFacingGate.EnforcementEnabled = previous;
+            enabledDenied.Should().BeTrue();
+            disabledDenied.Should().BeFalse();
         }
     }
 

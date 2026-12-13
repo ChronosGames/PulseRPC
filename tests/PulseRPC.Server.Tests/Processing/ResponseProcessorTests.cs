@@ -680,7 +680,7 @@ public class ResponseProcessorTests
             .GetField("_responses", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(processor)!).Count;
 
     [Fact]
-    public async Task DirectSend_WithPerConnectionLimitOne_MustKeepASingleActiveSenderPerConnection()
+    public async Task Response_WithPerConnectionLimitOne_MustKeepASingleActiveSenderPerConnection()
     {
         // 网关玩家画像：MaxConcurrentMessagesPerConnection=1 时，同一连接任意时刻只有一次在飞写出，
         // 第二条响应必须排队、等前一条 CompleteSend 之后才发出（与今日单活跃发送者等价）。
@@ -709,31 +709,39 @@ public class ResponseProcessorTests
         }
     }
 
-    [Fact]
-    public async Task DirectSend_WithPerConnectionLimit16_MustPipelineUpToLimitAndQueueBeyond()
+    [Theory]
+    [InlineData(2)]
+    [InlineData(16)]
+    public async Task DirectSend_MustRespectConnectionLimitWhileSerializingActualWrites(int limit)
     {
-        // 节点多路复用画像：MaxConcurrentMessagesPerConnection=16 时，同一连接允许最多 16 个在飞
-        // SendSerializedAsync；第 17 个超过名额，走容量等待（排队），不直送。
+        // 在途响应可流水；实际 TCP 写出仍由单一发送循环串行执行。
         const ushort protocolId = 0x2321;
         await using var fixture = await ResponseTcpFixture.CreateAsync();
         using var manager = new ServerChannelManager(NullLogger<ServerChannelManager>.Instance);
         var channel = manager.AddChannel(fixture.Transport);
         using var processor = new ResponseProcessor(manager,
-            options: new ResponseProcessorSettings { ProcessorThreadCount = 1, ChannelCapacity = 256, MaxConcurrentMessagesPerConnection = 16 },
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 1, ChannelCapacity = 256, MaxConcurrentMessagesPerConnection = limit },
             responseSerializerRegistry: new TestResponseSerializerRegistry(new BufferProbeSerializer(protocolId)),
             routingTable: new TestRoutingTable(protocolId));
         await processor.StartAsync();
         try
         {
-            for (var i = 0; i < 16; i++)
+            for (var i = 0; i < limit; i++)
                 Assert.True(processor.TryProcessMessageResult(BufferResponse(channel.Id, protocolId, new BufferProbePayload((byte)i, 64))));
             await fixture.Stream.FirstWrite.Task.WaitAsync(TimeSpan.FromSeconds(3));
-            await SpinUntilAsync(() => ActiveSends(processor) == 16);
-            Assert.Equal(16, ActiveSends(processor));
+            await SpinUntilAsync(() => ActiveSends(processor) == limit);
+            Assert.Equal(limit, ActiveSends(processor));
 
             Assert.True(processor.TryProcessMessageResult(BufferResponse(channel.Id, protocolId, new BufferProbePayload(0xFF, 64))));
-            Assert.Equal(16, ActiveSends(processor));
-            Assert.Equal(17, ResponsesCount(processor));
+            Assert.Equal(limit, ActiveSends(processor));
+            Assert.Equal(limit + 1, ResponsesCount(processor));
+            Assert.Equal(1, fixture.Stream.WriteCalls);
+            fixture.Stream.Release();
+            await SpinUntilAsync(() => fixture.Stream.Frames.Count == limit + 1 &&
+                ActiveSends(processor) == 0 && ResponsesCount(processor) == 0);
+            Assert.Equal(0, ActiveSends(processor));
+            Assert.Equal(0, ResponsesCount(processor));
+            Assert.Equal(1, fixture.Stream.MaxConcurrentWrites);
         }
         finally
         {
@@ -742,21 +750,31 @@ public class ResponseProcessorTests
         }
     }
 
-    [Fact]
-    public async Task DirectSend_TcpResponse_MustReachTheWireWithoutThePumpRunning()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(16)]
+    public async Task TcpResponse_OnlyMultiplexedConnectionsMustBypassThePump(int limit)
     {
-        // 直送不依赖泵：处理器未 StartAsync（无泵线程）时，TCP 响应仍由 worker 直接写出。
+        // 串行连接用泵释放消息 worker；多路复用连接的直送不依赖泵启动。
         const ushort protocolId = 0x2325;
         await using var fixture = await ResponseTcpFixture.CreateAsync();
         using var manager = new ServerChannelManager(NullLogger<ServerChannelManager>.Instance);
         var channel = manager.AddChannel(fixture.Transport);
         using var processor = new ResponseProcessor(manager,
-            options: new ResponseProcessorSettings { ProcessorThreadCount = 1, ChannelCapacity = 64, MaxConcurrentMessagesPerConnection = 16 },
+            options: new ResponseProcessorSettings { ProcessorThreadCount = 1, ChannelCapacity = 64, MaxConcurrentMessagesPerConnection = limit },
             responseSerializerRegistry: new TestResponseSerializerRegistry(new BufferProbeSerializer(protocolId)),
             routingTable: new TestRoutingTable(protocolId));
         try
         {
             Assert.True(processor.TryProcessMessageResult(BufferResponse(channel.Id, protocolId, new BufferProbePayload(0xA1, 64))));
+            if (limit == 1)
+            {
+                Assert.Equal(0, ActiveSends(processor));
+                Assert.Equal(1, ResponsesCount(processor));
+                Assert.False(fixture.Stream.FirstWrite.Task.IsCompleted);
+                await processor.StartAsync();
+            }
             var frame = await fixture.Stream.FirstWrite.Task.WaitAsync(TimeSpan.FromSeconds(3));
             Assert.True(MessagePacket.TryReadFrom(frame.Span[FrameHeader.Size..], out var packet));
             Assert.Equal(protocolId, packet.Header.ProtocolId);
@@ -764,6 +782,7 @@ public class ResponseProcessorTests
         finally
         {
             fixture.Stream.Release();
+            await processor.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
         }
     }
 
@@ -1076,6 +1095,9 @@ public class ResponseProcessorTests
 
     private sealed class ResponseWriteStream(Socket socket) : NetworkStream(socket, ownsSocket: false)
     {
+        private int _writeCalls, _activeWrites, _maxConcurrentWrites;
+        public int WriteCalls => Volatile.Read(ref _writeCalls);
+        public int MaxConcurrentWrites => Volatile.Read(ref _maxConcurrentWrites);
         private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<ReadOnlyMemory<byte>> FirstWrite { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource CancellationObserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1088,11 +1110,32 @@ public class ResponseProcessorTests
 
         public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            using var registration = cancellationToken.Register(() => CancellationObserved.TrySetResult());
-            FirstWrite.TrySetResult(buffer);
-            await _release.Task;
-            Frames.Enqueue(buffer.ToArray());
-            FirstWriteCompleted.TrySetResult();
+            Interlocked.Increment(ref _writeCalls);
+            var active = Interlocked.Increment(ref _activeWrites);
+            var maximum = Volatile.Read(ref _maxConcurrentWrites);
+            while (active > maximum)
+            {
+                var observed = Interlocked.CompareExchange(ref _maxConcurrentWrites, active, maximum);
+                if (observed == maximum) break;
+                maximum = observed;
+            }
+            try
+            {
+                using var registration = cancellationToken.Register(() => CancellationObserved.TrySetResult());
+                FirstWrite.TrySetResult(buffer);
+                await _release.Task;
+                for (var offset = 0; offset < buffer.Length;)
+                {
+                    Assert.Equal(ProtocolConstants.ProtocolMagic,
+                        BinaryPrimitives.ReadUInt16LittleEndian(buffer.Span.Slice(offset)));
+                    var length = BinaryPrimitives.ReadInt32LittleEndian(buffer.Span.Slice(offset + 2));
+                    Assert.InRange(length, 1, buffer.Length - offset - FrameHeader.Size);
+                    Frames.Enqueue(buffer.Slice(offset, FrameHeader.Size + length).ToArray());
+                    offset += FrameHeader.Size + length;
+                }
+                FirstWriteCompleted.TrySetResult();
+            }
+            finally { Interlocked.Decrement(ref _activeWrites); }
         }
     }
 

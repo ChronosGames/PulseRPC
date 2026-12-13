@@ -53,6 +53,7 @@
 
 ## 协议和传输事实
 
+- 发送完成、准入、取消、编码顺序与资源所有权的逐项测试映射见[发送契约与验证映射](send-contracts.md)。
 - TCP/KCP 实现位于 `PulseRPC.Shared`。
 - `TcpTransportOptions.MaxSendPacketSize/MaxReceivePacketSize` 分别限制发送/接收原文，未设置时沿用 `MaxPacketSize`；`ReceiveBufferSize` 为独立托管读取块，未设置时沿用 socket 的 `RecvBufferSize`。
 - TCP 和节点 TCP 的 `MaxBufferedSendBytes/MaxBufferedReceiveBytes` 是 owner 内共享的活跃暂存容量配额（默认 `0`）；`ReceiveBodyTimeout` 默认 30 秒，只限制完整合法帧头之后的包体读取。预算与公开数据所有权边界见[传输模型](../concepts/transport-model.md#tcp-与-kcp)。
@@ -80,8 +81,7 @@
 - 每个 shard 有一个长期调度循环、连接轮询队列和配置的在途上限。队列满时本次入队立即失败，载荷所有权和请求取消状态在拒绝路径释放。单连接并发大于 `1` 时不保证跨请求顺序。
 - 连接断开会停用 generation-scoped lease 并取消在途 handler；旧队列项不会在同 ID 重连后进入新连接。
 - 停机会停止新连接和新入队，等待连接停用及所有固定 worker 完成积压终结清理，再停止 dispatcher 和响应处理器。
-- 当前消息引擎不使用每连接 L1/L2/L3、adaptive batching 或 `TieredMemoryPool`。对应已发布 API 只作兼容保留，并带有 `[Obsolete]`。
-- 队列事实通过 `RuntimeQueueMetrics` 的 `message-engine.shard` 实例报告；不要把旧 tiered monitoring DTO 当作当前指标源。
+- 队列事实通过 `RuntimeQueueMetrics` 的 `message-engine.shard` 实例报告。
 
 ## 集群租约事实
 

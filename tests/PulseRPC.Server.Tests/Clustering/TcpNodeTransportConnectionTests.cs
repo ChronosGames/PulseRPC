@@ -1,8 +1,10 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Threading.Channels;
 using FluentAssertions;
 using MemoryPack;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -18,6 +20,58 @@ namespace PulseRPC.Server.Tests.Clustering;
 
 public sealed class TcpNodeTransportConnectionTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AskFrameAsync_CancelledResponseWait_MustIgnoreLateReplyAndPreserveNextRequest(bool requestTimeout)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var endpoint = (IPEndPoint)listener.LocalEndpoint;
+        using var client = CreateClient(TimeSpan.FromSeconds(3));
+        using var connection = new TcpNodeTransportConnection(client,
+            requestTimeout ? TimeSpan.FromMilliseconds(300) : TimeSpan.FromSeconds(3), 1, NullLogger.Instance);
+        using var caller = new CancellationTokenSource();
+        var connect = client.ConnectAsync(endpoint.Address.ToString(), endpoint.Port, CancellationToken.None);
+        using var accepted = await listener.AcceptTcpClientAsync();
+        using var stream = accepted.GetStream();
+        await CompleteServerHandshakeAsync(stream);
+        await connect;
+
+        var first = NodeWireProtocol.BuildFrame(MessageType.Request, "Test", 1,
+            ReadOnlyMemory<byte>.Empty, MessageFlags.RequireResponse);
+        var pending = connection.AskFrameAsync(first, caller.Token).AsTask();
+        Assert.True(MessagePacket.TryReadFrom(await ReadWirePayloadAsync(stream), out var firstPacket));
+        var firstId = firstPacket.Header.MessageId;
+        if (!requestTimeout) caller.Cancel();
+        var error = await Record.ExceptionAsync(() => pending.WaitAsync(TimeSpan.FromSeconds(3)));
+        if (requestTimeout) Assert.IsType<TimeoutException>(error);
+        else Assert.Equal(caller.Token, Assert.IsAssignableFrom<OperationCanceledException>(error).CancellationToken);
+
+        var lateReplyObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.DataReceived += (_, args) =>
+        {
+            if (MessagePacket.TryReadFrom(args.Data.Span, out var packet) && packet.Header.MessageId == firstId)
+                lateReplyObserved.TrySetResult();
+        };
+        var second = NodeWireProtocol.BuildFrame(MessageType.Request, "Test", 1,
+            ReadOnlyMemory<byte>.Empty, MessageFlags.RequireResponse);
+        var next = connection.AskFrameAsync(second, CancellationToken.None).AsTask();
+        Assert.True(MessagePacket.TryReadFrom(await ReadWirePayloadAsync(stream), out var secondPacket));
+        var secondId = secondPacket.Header.MessageId;
+        var late = new MessageHeader(MessageType.Response, "Test", "Call") { MessageId = firstId };
+        await WriteFrameAsync(stream, EnvelopeRelay.WriteFrame(ReadOnlyEnvelopeHeader.FromHeader(late), new byte[] { 1 }));
+        await lateReplyObserved.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.False(next.IsCompleted);
+
+        var response = new MessageHeader(MessageType.Response, "Test", "Call") { MessageId = secondId };
+        await WriteFrameAsync(stream, EnvelopeRelay.WriteFrame(ReadOnlyEnvelopeHeader.FromHeader(response), new byte[] { 42 }));
+        Assert.Equal(new byte[] { 42 }, (await next.WaitAsync(TimeSpan.FromSeconds(3))).ToArray());
+        caller.Cancel();
+        Assert.True(connection.IsConnected);
+        await connection.CloseAsync().WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
     [Theory]
     [InlineData("TIMEOUT", "origin type\norigin stack")]
     [InlineData("GAME_CUSTOM_FAILURE", "opaque details")]
@@ -170,14 +224,15 @@ public sealed class TcpNodeTransportConnectionTests
         first.ToArray().Should().OnlyContain(value => value == 0x11);
     }
 
-    private static TcpNodeClient CreateClient(TimeSpan connectTimeout, int receiveBufferSize = 1024, TimeSpan? sendTimeout = null)
+    private static TcpNodeClient CreateClient(TimeSpan connectTimeout, int receiveBufferSize = 1024,
+        TimeSpan? sendTimeout = null, int sendQueueCapacity = 4)
         => new(
             $"test-{Guid.NewGuid():N}",
             new TcpTransportOptions
             {
                 RecvBufferSize = receiveBufferSize,
                 SendBufferSize = 1024,
-                SendQueueCapacity = 4,
+                SendQueueCapacity = sendQueueCapacity,
                 MaxPacketSize = 4096,
                 NoDelay = true,
                 SendTimeout = sendTimeout ?? TimeSpan.FromSeconds(10),
@@ -245,12 +300,12 @@ public sealed class TcpNodeTransportConnectionTests
     }
 
     private static async Task<(TcpNodeClient, TcpClient, NetworkStream, BlockedWriteStream)>
-        CreateBlockedWriterAsync(TimeSpan? sendTimeout = null)
+        CreateBlockedWriterAsync(TimeSpan? sendTimeout = null, int sendQueueCapacity = 4)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var endpoint = (IPEndPoint)listener.LocalEndpoint;
-        var client = CreateClient(TimeSpan.FromSeconds(2), sendTimeout: sendTimeout);
+        var client = CreateClient(TimeSpan.FromSeconds(2), sendTimeout: sendTimeout, sendQueueCapacity: sendQueueCapacity);
         var connect = client.ConnectAsync(endpoint.Address.ToString(), endpoint.Port, CancellationToken.None);
         var peer = await listener.AcceptTcpClientAsync();
         await CompleteServerHandshakeAsync(peer.GetStream());
@@ -459,9 +514,9 @@ public sealed class TcpNodeTransportConnectionTests
         using (originalStream)
         using (blockedStream)
         {
-            var writeLock = (SemaphoreSlim)typeof(TcpNodeClient)
-                .GetField("_writeLock", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(client)!;
-            await writeLock.WaitAsync();
+            var writePermit = (Channel<byte>)typeof(TcpNodeClient)
+                .GetField("_writePermit", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(client)!;
+            await writePermit.Reader.ReadAsync();
             try
             {
                 var failure = await Record.ExceptionAsync(async () =>
@@ -472,7 +527,7 @@ public sealed class TcpNodeTransportConnectionTests
             }
             finally
             {
-                writeLock.Release();
+                Assert.True(writePermit.Writer.TryWrite(0));
             }
             blockedStream.Completion.SetResult();
             (await client.SendAsync(new byte[] { 2 }).WaitAsync(TimeSpan.FromSeconds(2))).Should().BeTrue();
@@ -498,6 +553,107 @@ public sealed class TcpNodeTransportConnectionTests
             blockedStream.Completion.SetResult();
             (await active.WaitAsync(TimeSpan.FromSeconds(2))).Should().BeTrue();
             await client.CloseAsync().WaitAsync(TimeSpan.FromSeconds(2));
+        }
+    }
+
+    [Theory]
+    [InlineData(100, 5000, false)]
+    [InlineData(100, 5000, true)]
+    [InlineData(5000, 100, false)]
+    [InlineData(5000, 100, true)]
+    [InlineData(0, 100, false)]
+    [InlineData(0, 100, true)]
+    public async Task AskFrameAsync_QueuedWrite_UsesEarlierDeadlineWithoutLeakingPermit(
+        int requestTimeoutMs, int sendTimeoutMs, bool serialized)
+    {
+        var (client, peer, originalStream, blockedStream) =
+            await CreateBlockedWriterAsync(TimeSpan.FromMilliseconds(sendTimeoutMs));
+        using (client)
+        using (peer)
+        using (originalStream)
+        using (blockedStream)
+        using (var connection = new TcpNodeTransportConnection(client,
+            TimeSpan.FromMilliseconds(requestTimeoutMs), 1, NullLogger.Instance))
+        {
+            var writePermit = (Channel<byte>)typeof(TcpNodeClient)
+                .GetField("_writePermit", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(client)!;
+            await writePermit.Reader.ReadAsync();
+            try
+            {
+                var frame = NodeWireProtocol.BuildFrame(MessageType.Request, "Test", 1,
+                    ReadOnlyMemory<byte>.Empty, MessageFlags.RequireResponse);
+                Assert.True(MessagePacket.TryReadFrom(frame, out var request));
+                var header = new MessageHeader { Type = MessageType.Request, MessageId = request.Header.MessageId };
+                var pending = serialized
+                    ? connection.AskSerializedFrameAsync(header, (writer, _) => writer.Write(frame), CancellationToken.None).AsTask()
+                    : connection.AskFrameAsync(frame, CancellationToken.None).AsTask();
+                Assert.Same(pending, await Task.WhenAny(pending, Task.Delay(TimeSpan.FromSeconds(2))));
+                Assert.IsType<TimeoutException>(await Record.ExceptionAsync(() => pending));
+                Assert.False(blockedStream.Entered.Task.IsCompleted);
+                Assert.True(connection.IsConnected);
+            }
+            finally
+            {
+                Assert.True(writePermit.Writer.TryWrite(0));
+            }
+            blockedStream.Completion.TrySetResult();
+            Assert.True(await client.SendAsync(new byte[] { 2 }).WaitAsync(TimeSpan.FromSeconds(2)));
+            await connection.CloseAsync().WaitAsync(TimeSpan.FromSeconds(2));
+            Assert.Equal(0, client.SendMemoryBudget.UsedBytes);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task AskFrameAsync_DeadlineMustNotWaitForAnActiveWriteToFinish(bool requestTimeout, bool serialized)
+    {
+        var (client, peer, originalStream, blockedStream) = await CreateBlockedWriterAsync();
+        using (client)
+        using (peer)
+        using (originalStream)
+        using (blockedStream)
+        using (var cancellation = new CancellationTokenSource())
+        using (var connection = new TcpNodeTransportConnection(client,
+            requestTimeout ? TimeSpan.FromMilliseconds(100) : TimeSpan.FromSeconds(5), 1, NullLogger.Instance))
+        {
+            var frame = NodeWireProtocol.BuildFrame(MessageType.Request, "Test", 1,
+                ReadOnlyMemory<byte>.Empty, MessageFlags.RequireResponse);
+            Assert.True(MessagePacket.TryReadFrom(frame, out var request));
+            var header = new MessageHeader(MessageType.Request, "Test", "Call") { MessageId = request.Header.MessageId };
+            var pending = serialized
+                ? connection.AskSerializedFrameAsync(header, (writer, _) => writer.Write(frame), cancellation.Token).AsTask()
+                : connection.AskFrameAsync(frame, cancellation.Token).AsTask();
+            try
+            {
+                await blockedStream.Entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                if (!requestTimeout) cancellation.Cancel();
+                Assert.Same(pending, await Task.WhenAny(pending, Task.Delay(TimeSpan.FromSeconds(1))));
+                var failure = await Record.ExceptionAsync(() => pending);
+                if (requestTimeout) Assert.IsType<TimeoutException>(failure);
+                else Assert.Equal(cancellation.Token, Assert.IsAssignableFrom<OperationCanceledException>(failure).CancellationToken);
+                Assert.False(blockedStream.Completion.Task.IsCompleted);
+                Assert.True(connection.IsConnected);
+                var heldFrame = blockedStream.Buffer.ToArray();
+                frame.AsSpan().Fill(0xEE);
+                Assert.Equal(heldFrame, blockedStream.Buffer.ToArray());
+            }
+            finally
+            {
+                blockedStream.Completion.TrySetResult();
+                await Record.ExceptionAsync(() => pending.WaitAsync(TimeSpan.FromSeconds(2)));
+            }
+
+            var nextFrame = NodeWireProtocol.BuildFrame(MessageType.Request, "Test", 1,
+                ReadOnlyMemory<byte>.Empty, MessageFlags.RequireResponse);
+            Assert.True(MessagePacket.TryReadFrom(nextFrame, out var packet));
+            var response = new MessageHeader(MessageType.Response, "Test", "Call") { MessageId = packet.Header.MessageId };
+            var next = connection.AskFrameAsync(nextFrame, CancellationToken.None).AsTask();
+            await WriteFrameAsync(peer.GetStream(), EnvelopeRelay.WriteFrame(ReadOnlyEnvelopeHeader.FromHeader(response), new byte[] { 42 }));
+            Assert.Equal(new byte[] { 42 }, (await next.WaitAsync(TimeSpan.FromSeconds(2))).ToArray());
+            await connection.CloseAsync().WaitAsync(TimeSpan.FromSeconds(2));
         }
     }
 
@@ -529,13 +685,99 @@ public sealed class TcpNodeTransportConnectionTests
             .Should().Be("replacement|node-a>node-b>node-c");
     }
 
+    [Fact]
+    public async Task SendAsync_CompletedWrite_MustNotWaitForTheNextWriter()
+    {
+        var (client, peer, originalStream, blockedStream) = await CreateBlockedWriterAsync();
+        using (client)
+        using (peer)
+        using (originalStream)
+        using (blockedStream)
+        using (var releaseNextWrite = new ManualResetEventSlim())
+        {
+            var nextWriteEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            blockedStream.OnWrite = count =>
+            {
+                if (count != 2) return;
+                nextWriteEntered.TrySetResult();
+                releaseNextWrite.Wait();
+            };
+            var first = client.SendAsync(new byte[] { 1 });
+            await blockedStream.Entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            var second = client.SendAsync(new byte[] { 2 });
+            try
+            {
+                blockedStream.Completion.SetResult();
+                await nextWriteEntered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                Assert.True(await first.WaitAsync(TimeSpan.FromSeconds(1)));
+            }
+            finally
+            {
+                releaseNextWrite.Set();
+                await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(2));
+                await client.CloseAsync().WaitAsync(TimeSpan.FromSeconds(2));
+            }
+        }
+    }
+
+    [Fact]
+    public async Task SendAsync_QueuedBurstWithCancellation_MustDrainEachSurvivorOnceAndReturnOwnership()
+    {
+        const int count = 1024;
+        var (client, peer, originalStream, blockedStream) = await CreateBlockedWriterAsync(sendQueueCapacity: count);
+        using (client)
+        using (peer)
+        using (originalStream)
+        using (blockedStream)
+        using (var cancellation = new CancellationTokenSource())
+        {
+            var sends = new Task<bool>[count];
+            sends[0] = client.SendAsync(BitConverter.GetBytes(0));
+            await blockedStream.Entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            try
+            {
+                for (var index = 1; index < count; index++)
+                    sends[index] = client.SendAsync(BitConverter.GetBytes(index),
+                        index % 2 == 0 ? cancellation.Token : CancellationToken.None);
+                cancellation.Cancel();
+                for (var index = 2; index < count; index += 2)
+                {
+                    var failure = await Record.ExceptionAsync(() => sends[index].WaitAsync(TimeSpan.FromSeconds(2)));
+                    Assert.Equal(cancellation.Token, Assert.IsAssignableFrom<OperationCanceledException>(failure).CancellationToken);
+                }
+                Assert.Single(blockedStream.Frames);
+                blockedStream.Completion.SetResult();
+                Assert.True(await sends[0].WaitAsync(TimeSpan.FromSeconds(5)));
+                for (var index = 1; index < count; index += 2)
+                    Assert.True(await sends[index].WaitAsync(TimeSpan.FromSeconds(5)));
+                Assert.Equal(Enumerable.Range(0, count).Where(index => index == 0 || index % 2 != 0),
+                    blockedStream.Frames.Select(frame => BitConverter.ToInt32(frame, FrameHeader.Size)).Order());
+                Assert.Equal(0, client.SendMemoryBudget.UsedBytes);
+                Assert.Equal(count, typeof(TcpNodeClient)
+                    .GetField("_availableWriteSlots", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(client));
+                Assert.True(await client.SendAsync(new byte[] { 42 }).WaitAsync(TimeSpan.FromSeconds(2)));
+            }
+            finally
+            {
+                blockedStream.Completion.TrySetResult();
+                await client.CloseAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            }
+        }
+    }
+
     private sealed class BlockedWriteStream(Socket socket) : NetworkStream(socket, ownsSocket: false)
     {
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ReadOnlyMemory<byte> Buffer { get; private set; }
+        public List<byte[]> Frames { get; } = new();
+        public Action<int>? OnWrite { get; set; }
 
         public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         {
+            Buffer = buffer;
+            Frames.Add(buffer.ToArray());
+            OnWrite?.Invoke(Frames.Count);
             Entered.TrySetResult();
             return new ValueTask(Completion.Task);
         }

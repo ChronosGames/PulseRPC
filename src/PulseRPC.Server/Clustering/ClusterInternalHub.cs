@@ -217,41 +217,6 @@ public sealed class ClusterInternalHub : IClusterInternalHub
     }
 
     /// <inheritdoc/>
-    public async Task<byte[]> AskActorAsync(string hub, string key, ushort protocolId, byte[] body, string sourceNodeId = "", string replyTo = "")
-    {
-        NodeConnectionGate.Require();
-        RequireLegacyActorProtocol();
-
-        var routingTable = RequireRoutingTable();
-        ValidateHubProtocol(routingTable, hub, protocolId);
-        using var virtualScope = EnterVirtualConnectionScopeIfNeeded(hub, key, sourceNodeId, replyTo);
-
-        var result = await routingTable.RouteByProtocolIdAsync(
-            _serviceProvider,
-            hub,
-            protocolId,
-            key,
-            body,
-            PulseContext.Current?.CancellationToken ?? default).ConfigureAwait(false);
-
-        var registry = _responseSerializerRegistry ?? ResponseSerializerRegistry.Instance;
-        if (registry != null &&
-            registry.TryGetSerializer(protocolId, out var serializer) &&
-            (result is not null || serializer is INullResponseSerializer))
-        {
-            return SerializeResponse(result!, serializer);
-        }
-
-        if (result is null)
-        {
-            return Array.Empty<byte>();
-        }
-
-        throw new InvalidOperationException(
-            $"未找到协议号 0x{protocolId:X4} 对应的响应序列化器（IResponseSerializerRegistry），无法完成跨节点 Actor Ask 调用的结果序列化。");
-    }
-
-    /// <inheritdoc/>
     public async Task<byte[]> AskActorV2Async(byte[] envelope)
     {
         NodeConnectionGate.Require();
@@ -310,48 +275,6 @@ public sealed class ClusterInternalHub : IClusterInternalHub
                     }
                 }
             }
-        }
-    }
-
-    /// <inheritdoc/>
-    public async Task SendActorAsync(string hub, string key, ushort protocolId, byte[] body, string sourceNodeId = "", string replyTo = "", Guid messageId = default)
-    {
-        NodeConnectionGate.Require();
-        RequireLegacyActorProtocol();
-
-        var routingTable = RequireRoutingTable();
-        ValidateHubProtocol(routingTable, hub, protocolId);
-
-        // messageId 非空即代表调用方要求本跳去重（对应 ClusterPulseRouter 在 ExactlyOnce 时的转发）：
-        // 与本地 LocalPulseRouter.SendToLocalActorAsync 一致，按 (hub,key,messageId) 在本节点去重。
-        var scopeKey = $"{hub}:{key}";
-        if (messageId != Guid.Empty && !_deduplicationCache.TryReserve(scopeKey, messageId))
-        {
-            _logger.LogDebug("跨节点 Actor '{ScopeKey}' 收到重复消息 MessageId={MessageId}，按精确一次语义跳过执行。", scopeKey, messageId);
-            return;
-        }
-
-        using var virtualScope = EnterVirtualConnectionScopeIfNeeded(hub, key, sourceNodeId, replyTo);
-
-        try
-        {
-            await routingTable.RouteByProtocolIdAsync(
-                _serviceProvider,
-                hub,
-                protocolId,
-                key,
-                body,
-                PulseContext.Current?.CancellationToken ?? default).ConfigureAwait(false);
-        }
-        catch
-        {
-            if (messageId != Guid.Empty)
-            {
-                // 执行失败：释放去重预占，使发起端后续携带同一 messageId 的合法重试不会被永久性地误判为重复。
-                _deduplicationCache.Release(scopeKey, messageId);
-            }
-
-            throw;
         }
     }
 
@@ -434,15 +357,6 @@ public sealed class ClusterInternalHub : IClusterInternalHub
         if (channel.AuthenticationContext is { } authentication)
         {
             Record(authentication.Properties, nodeId, wireVersion, capabilities);
-        }
-    }
-
-    private void RequireLegacyActorProtocol()
-    {
-        if (!_wireOptions.AllowLegacyActorProtocol)
-        {
-            throw new NotSupportedException(
-                "Legacy node Actor protocol is disabled. Complete node wire negotiation and use AskActorV2/SendActorV2.");
         }
     }
 
@@ -861,48 +775,6 @@ public sealed class ClusterInternalHub : IClusterInternalHub
         }
 
         return identity;
-    }
-
-    /// <summary>
-    /// 当 <paramref name="replyTo"/> 非空（本次调用经网关中转）时：为 <c>(sourceNodeId, replyTo)</c>
-    /// 惰性注册一个 <see cref="GatewayVirtualChannel"/>（幂等），并建立一个把
-    /// <see cref="PulseContext.CurrentConnectionId"/> 覆盖为该虚拟连接标识的嵌套上下文作用域，
-    /// 使被调 Actor 方法之后可以经 <c>Clients.Client(PulseContext.CurrentConnectionId)</c> 等寻址方式
-    /// 把消息推回真实客户端（§10 多跳回执）。非网关中转时返回 <c>null</c>，不改变环境上下文。
-    /// </summary>
-    private IDisposable? EnterVirtualConnectionScopeIfNeeded(
-        string hub,
-        string key,
-        string sourceNodeId,
-        string replyTo)
-    {
-        if (string.IsNullOrEmpty(replyTo) || string.IsNullOrEmpty(sourceNodeId))
-        {
-            return null;
-        }
-
-        var virtualConnectionId = GatewayVirtualChannel.ComposeId(sourceNodeId, replyTo);
-        _channelManager.GetOrRegisterVirtualChannel(
-            virtualConnectionId,
-            id => new GatewayVirtualChannel(sourceNodeId, replyTo, _nodeLink));
-
-        var ambient = PulseContext.Current;
-        // 这是仅供显式兼容窗口使用的 legacy wire；它不携带 caller snapshot，因此远程 Gateway
-        // 调用恢复为最小权限的匿名 ExternalUser。wire v2 使用 EnterInvocationScope 恢复完整 caller：
-        // ClientFacingGate 仍会生效，依赖 UserId/角色/权限的业务则自然 fail closed。
-        var virtualContext = PulseContextData.CreateAnonymousClientContext(
-            virtualConnectionId,
-            transport: null,
-            ambient?.CancellationToken ?? default) with
-        {
-            RequestId = ambient?.RequestId ?? Guid.Empty,
-            ServiceName = hub,
-            ServiceKey = key,
-            MethodName = ambient?.MethodName ?? string.Empty,
-            TraceContext = ambient?.TraceContext ?? default,
-        };
-
-        return PulseContext.SetContext(virtualContext);
     }
 
     private IServiceRoutingTable RequireRoutingTable()

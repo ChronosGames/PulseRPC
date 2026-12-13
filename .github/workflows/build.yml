@@ -30,6 +30,16 @@ jobs:
           dotnet run --project ./perf/BenchmarkApp/PulseRPC.Benchmark/PulseRPC.Benchmark.csproj
           -c Release --no-build -- architecture-baseline --smoke
           --output ./architecture-smoke.json
+      - name: Verify P1 measurement scripts and fixed probe smoke
+        shell: pwsh
+        run: |
+          ./scripts/tests/compare-rpc-soak.tests.ps1
+          ./scripts/tests/p1-workflow.tests.ps1
+          $runtime = (Resolve-Path ./perf/BenchmarkApp/PulseRPC.Benchmark/bin/Release/net10.0).Path
+          dotnet build ./perf/BenchmarkApp/FixedProbe/FixedProbe.csproj -c Release "-p:PulseOutput=$runtime" -o ./artifacts/p1-probe --warnaserror
+          if ($LASTEXITCODE -ne 0) { throw 'P1 probe build failed' }
+          dotnet ./artifacts/p1-probe/FixedProbe.dll 2 ./artifacts/p1-probe-smoke.json
+          if ($LASTEXITCODE -ne 0) { throw 'P1 probe smoke failed' }
       # 收集构建产物供 Unity 使用
       - name: Collect build outputs
         run: |
@@ -290,6 +300,15 @@ jobs:
           cp ./build-output/PulseRPC.Shared.dll "$plugins/"
           cp ./build-output/PulseRPC.Client.dll "$plugins/"
           cp ./build-output/PulseRPC.Client.SourceGenerator.dll "$plugins/"
+
+      - name: Install the Unity Editor and iOS support
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install --cask unity-cli
+          unity install 2022.3.62f3 --changeset 96770f904ca7 --architecture arm64 --module ios \
+            --download-directory /Applications/Unity/Hub/Editor --non-interactive --yes --accept-eula
+          test -x /Applications/Unity/Hub/Editor/2022.3.62f3/Unity.app/Contents/MacOS/Unity
 
       - name: Build Unity iOS player with IL2CPP and high stripping
         uses: game-ci/unity-builder@v6

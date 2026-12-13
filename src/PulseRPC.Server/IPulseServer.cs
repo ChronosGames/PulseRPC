@@ -87,12 +87,6 @@ public interface IPulseServer : IAsyncDisposable, IDisposable
     /// <returns>所有活动通道的只读列表</returns>
     IReadOnlyList<ITransportChannel> GetAllChannels();
 
-    /// <summary>
-    /// 获取运行时 Channel Registry 的只读兼容视图。
-    /// </summary>
-    [Obsolete("Use GetChannel/GetAllChannels. Runtime channels are owned by IPulseServer; pool mutation is not supported.", false)]
-    ITransportChannelPool ChannelPool { get; }
-
     // === 服务管理 ===
     /// <summary>
     /// 获取已注册的服务列表

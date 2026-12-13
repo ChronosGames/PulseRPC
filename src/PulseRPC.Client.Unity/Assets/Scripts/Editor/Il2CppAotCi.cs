@@ -14,9 +14,9 @@ public static class Il2CppAotCi
             throw new FileNotFoundException("IL2CPP AOT CI scene was not found.", ScenePath);
         }
 
-        if (!EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.iOS, BuildTarget.iOS))
+        if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.iOS)
         {
-            throw new InvalidOperationException("Unable to switch the Unity project to the iOS build target.");
+            throw new InvalidOperationException("Start Unity with -buildTarget iOS for the IL2CPP smoke build.");
         }
 
         PlayerSettings.SetScriptingBackend(BuildTargetGroup.iOS, ScriptingImplementation.IL2CPP);

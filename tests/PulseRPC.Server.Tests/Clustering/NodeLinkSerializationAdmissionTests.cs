@@ -41,7 +41,7 @@ public sealed class NodeLinkSerializationAdmissionTests
         BufferBudget? previousBudget = null;
         TcpTransportOptions? options = null;
         int? previousLimit = null;
-        SemaphoreSlim? slots = null;
+        Action<int>? releaseWrites = null;
         var reserved = 0;
         try
         {
@@ -53,10 +53,14 @@ public sealed class NodeLinkSerializationAdmissionTests
             previousBudget = client.SendMemoryBudget;
             options = (TcpTransportOptions)typeof(TcpTransport).GetField("_options", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(client)!;
             previousLimit = options.MaxSendPacketSize;
-            slots = GetField<SemaphoreSlim>(client, "_writeSlots");
             if (limit == "budget") client.ConfigureMemoryBudgets(new BufferBudget(1), client.ReceiveMemoryBudget);
             else if (limit == "size") options.MaxSendPacketSize = 64;
-            else if (limit == "write") while (slots.Wait(0)) reserved++;
+            else if (limit == "write")
+            {
+                var capacity = GetWriteCapacity(client);
+                releaseWrites = capacity.Release;
+                while (capacity.TryAcquire()) reserved++;
+            }
             var payload = new byte[128 * 1024];
             Exception? preparationFailure = limit switch
             {
@@ -102,7 +106,7 @@ public sealed class NodeLinkSerializationAdmissionTests
         {
             if (reserved != 0)
             {
-                try { slots!.Release(reserved); }
+                try { releaseWrites!(reserved); }
                 catch (ObjectDisposedException) { }
                 reserved = 0;
             }
@@ -131,23 +135,38 @@ public sealed class NodeLinkSerializationAdmissionTests
         streamField.SetValue(client, stream);
         var initialBudget = client.SendMemoryBudget.UsedBytes;
         var requestSlots = GetField<SemaphoreSlim>(connection, "_requestSlots");
-        var writeSlots = GetField<SemaphoreSlim>(client, "_writeSlots");
         var initialRequests = requestSlots.CurrentCount;
-        var initialWrites = writeSlots.CurrentCount;
+        var initialWrites = GetField<int>(client, "_availableWriteSlots");
         var send = InvokeAsync(new TransportBackedNodeLink(transport), operation, new byte[128 * 1024], caller.Token);
         try
         {
             await stream.Entered.Task.WaitAsync(timeout.Token);
             var expected = stream.Buffer.ToArray();
             caller.Cancel();
-            send.IsCompleted.Should().BeFalse("caller cancellation cannot end a write that still owns the bytes");
+            if (operation == "gateway-send")
+                send.IsCompleted.Should().BeFalse("a one-way send still waits for its actual write");
+            else
+            {
+                Assert.Same(send, await Task.WhenAny(send, Task.Delay(TimeSpan.FromSeconds(1))));
+                var failure = await Record.ExceptionAsync(async () => await send.WaitAsync(timeout.Token));
+                var cancelled = Assert.IsAssignableFrom<OperationCanceledException>(failure);
+                // The gateway relay adds its own linked deadline token.
+                cancelled.CancellationToken.IsCancellationRequested.Should().BeTrue();
+                if (operation != "gateway-ask") cancelled.CancellationToken.Should().Be(caller.Token);
+                requestSlots.CurrentCount.Should().Be(initialRequests);
+            }
             client.SendMemoryBudget.UsedBytes.Should().BeGreaterThan(initialBudget);
+            GetField<int>(client, "_availableWriteSlots").Should().Be(initialWrites - 1);
             stream.Buffer.ToArray().Should().Equal(expected);
             stream.Fail(new IOException("Controlled actual write failure."));
-            (await Record.ExceptionAsync(async () => await send.WaitAsync(timeout.Token))).Should().BeOfType<IOException>();
+            if (operation == "gateway-send")
+                (await Record.ExceptionAsync(async () => await send.WaitAsync(timeout.Token))).Should().BeOfType<IOException>();
+            // RPC cancellation ends the caller's wait, while close must still drain
+            // the original write before its slot and frame can be reclaimed.
+            await connection.CloseAsync().WaitAsync(timeout.Token);
             client.SendMemoryBudget.UsedBytes.Should().Be(initialBudget);
             requestSlots.CurrentCount.Should().Be(initialRequests);
-            writeSlots.CurrentCount.Should().Be(initialWrites);
+            GetField<int>(client, "_availableWriteSlots").Should().Be(initialWrites);
         }
         finally
         {
@@ -175,15 +194,16 @@ public sealed class NodeLinkSerializationAdmissionTests
         await using var topology = await ThreeNodeTcpTopology.StartAsync(cancellationToken: timeout.Token);
         var transport = (TcpNodeTransport)topology.GetNodeTransport(ThreeNodeTcpTopology.NodeB);
         var (connection, client) = await AcquireConnectionAsync(transport, timeout.Token);
-        var slots = limit == "request"
-            ? GetField<SemaphoreSlim>(connection, "_requestSlots")
-            : GetField<SemaphoreSlim>(client, "_writeSlots");
+        var requestSlots = GetField<SemaphoreSlim>(connection, "_requestSlots");
+        var capacity = limit == "request"
+            ? (TryAcquire: (Func<bool>)(() => requestSlots.Wait(0)), Release: (Action<int>)(count => requestSlots.Release(count)))
+            : GetWriteCapacity(client);
         var reserved = 0;
         var previousBudget = client.SendMemoryBudget;
         if (limit == "budget")
             client.ConfigureMemoryBudgets(new BufferBudget(1), client.ReceiveMemoryBudget);
         else
-            while (slots.Wait(0)) reserved++;
+            while (capacity.TryAcquire()) reserved++;
         using var payload = new ObservedMemory(128 * 1024);
         try
         {
@@ -202,11 +222,20 @@ public sealed class NodeLinkSerializationAdmissionTests
             {
                 // A rejected write may already retire and dispose this connection.
                 // Cleanup must not hide the payload-admission assertion above.
-                try { slots.Release(reserved); }
+                try { capacity.Release(reserved); }
                 catch (ObjectDisposedException) { }
             }
             client.ConfigureMemoryBudgets(previousBudget, client.ReceiveMemoryBudget);
         }
+    }
+
+    private static (Func<bool> TryAcquire, Action<int> Release) GetWriteCapacity(TcpNodeClient client)
+    {
+        var acquire = typeof(TcpNodeClient).GetMethod("TryAcquireWriteSlot", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .CreateDelegate<Func<bool>>(client);
+        var release = typeof(TcpNodeClient).GetMethod("ReleaseWriteSlot", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .CreateDelegate<Action>(client);
+        return (acquire, count => { for (var index = 0; index < count; index++) release(); });
     }
 
     private static async Task InvokeAsync(TransportBackedNodeLink link, string operation,

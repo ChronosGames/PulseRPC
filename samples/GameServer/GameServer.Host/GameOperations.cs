@@ -124,7 +124,7 @@ internal sealed class DrainDirectory(IConnectionMultiplexer redis, GameAdmission
 // The admin listener is strictly loopback. Put it behind an authenticated control
 // plane for remote operations; it is never part of the public player listener.
 internal sealed class GameOperations(int port, string node, GameAdmission admission, DrainDirectory directory,
-    PulseServiceManager services, ITieredMessageEngine engine, GameDispatcher dispatcher,
+    PulseServiceManager services, IMessageEngine engine, GameDispatcher dispatcher,
     NpgsqlDataSource source, IConnectionMultiplexer redis, ILogger<GameOperations> logger) : BackgroundService
 {
     private readonly HttpListener _listener = new();

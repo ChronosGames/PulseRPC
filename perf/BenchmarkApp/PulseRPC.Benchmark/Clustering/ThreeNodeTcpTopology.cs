@@ -486,9 +486,7 @@ internal sealed class ThreeHopRoutingTable : IServiceRoutingTable
     {
         NodeWireProtocol.AuthenticateProtocolId,
         NodeWireProtocol.NegotiateProtocolId,
-        NodeWireProtocol.AskActorProtocolId,
         NodeWireProtocol.AskActorV2ProtocolId,
-        NodeWireProtocol.SendActorProtocolId,
         NodeWireProtocol.SendActorV2ProtocolId,
         ThreeNodeTcpTopology.EntryProtocolId,
         ThreeNodeTcpTopology.TerminalProtocolId,
@@ -513,9 +511,7 @@ internal sealed class ThreeHopRoutingTable : IServiceRoutingTable
         => (string.Equals(hub, "ClusterInternalHub", StringComparison.Ordinal)
             && protocolId is NodeWireProtocol.AuthenticateProtocolId
                 or NodeWireProtocol.NegotiateProtocolId
-                or NodeWireProtocol.AskActorProtocolId
                 or NodeWireProtocol.AskActorV2ProtocolId
-                or NodeWireProtocol.SendActorProtocolId
                 or NodeWireProtocol.SendActorV2ProtocolId)
            || (string.Equals(hub, ThreeNodeTcpTopology.EntryHub, StringComparison.Ordinal)
             && protocolId is ThreeNodeTcpTopology.EntryProtocolId or ThreeNodeTcpTopology.HealthyProtocolId)
@@ -571,9 +567,7 @@ internal sealed class ThreeHopRoutingTable : IServiceRoutingTable
         {
             NodeWireProtocol.AuthenticateProtocolId => RouteAuthenticateAsync(serviceProvider, data),
             NodeWireProtocol.NegotiateProtocolId => RouteNegotiateAsync(serviceProvider, data),
-            NodeWireProtocol.AskActorProtocolId => RouteAskActorAsync(serviceProvider, data),
             NodeWireProtocol.AskActorV2ProtocolId => RouteAskActorV2Async(serviceProvider, data),
-            NodeWireProtocol.SendActorProtocolId => RouteSendActorAsync(serviceProvider, data),
             NodeWireProtocol.SendActorV2ProtocolId => RouteSendActorV2Async(serviceProvider, data),
             ThreeNodeTcpTopology.EntryProtocolId => RouteEntryAsync(serviceProvider, data, cancellationToken),
             ThreeNodeTcpTopology.TerminalProtocolId => RouteTerminalAsync(data),
@@ -600,27 +594,6 @@ internal sealed class ThreeHopRoutingTable : IServiceRoutingTable
             .NegotiateAsync(request).ConfigureAwait(false);
     }
 
-    private static async ValueTask<object?> RouteAskActorAsync(
-        IServiceProvider serviceProvider,
-        ReadOnlyMemory<byte> data)
-    {
-        var request = MemoryPackSerializer.Deserialize<(
-            string Hub,
-            string Key,
-            ushort ProtocolId,
-            byte[] Body,
-            string SourceNodeId,
-            string ReplyTo)>(data.Span);
-        return await serviceProvider.GetRequiredService<IClusterInternalHub>()
-            .AskActorAsync(
-                request.Hub,
-                request.Key,
-                request.ProtocolId,
-                request.Body,
-                request.SourceNodeId,
-                request.ReplyTo).ConfigureAwait(false);
-    }
-
     private static async ValueTask<object?> RouteAskActorV2Async(
         IServiceProvider serviceProvider,
         ReadOnlyMemory<byte> data)
@@ -628,30 +601,6 @@ internal sealed class ThreeHopRoutingTable : IServiceRoutingTable
         var request = MemoryPackSerializer.Deserialize<byte[]>(data.Span) ?? Array.Empty<byte>();
         return await serviceProvider.GetRequiredService<IClusterInternalHub>()
             .AskActorV2Async(request).ConfigureAwait(false);
-    }
-
-    private static async ValueTask<object?> RouteSendActorAsync(
-        IServiceProvider serviceProvider,
-        ReadOnlyMemory<byte> data)
-    {
-        var request = MemoryPackSerializer.Deserialize<(
-            string Hub,
-            string Key,
-            ushort ProtocolId,
-            byte[] Body,
-            string SourceNodeId,
-            string ReplyTo,
-            Guid MessageId)>(data.Span);
-        await serviceProvider.GetRequiredService<IClusterInternalHub>()
-            .SendActorAsync(
-                request.Hub,
-                request.Key,
-                request.ProtocolId,
-                request.Body,
-                request.SourceNodeId,
-                request.ReplyTo,
-                request.MessageId).ConfigureAwait(false);
-        return null;
     }
 
     private static async ValueTask<object?> RouteSendActorV2Async(
@@ -760,9 +709,7 @@ internal sealed class ThreeHopResponseSerializerRegistry : IResponseSerializerRe
     {
         new MemoryPackResponseSerializer<bool>(NodeWireProtocol.AuthenticateProtocolId),
         new MemoryPackResponseSerializer<byte[]>(NodeWireProtocol.NegotiateProtocolId),
-        new MemoryPackResponseSerializer<byte[]>(NodeWireProtocol.AskActorProtocolId),
         new MemoryPackResponseSerializer<byte[]>(NodeWireProtocol.AskActorV2ProtocolId),
-        new MemoryPackResponseSerializer<byte[]>(NodeWireProtocol.SendActorProtocolId),
         new MemoryPackResponseSerializer<byte[]>(NodeWireProtocol.SendActorV2ProtocolId),
         new MemoryPackResponseSerializer<string>(ThreeNodeTcpTopology.EntryProtocolId),
         new MemoryPackResponseSerializer<string>(ThreeNodeTcpTopology.TerminalProtocolId),

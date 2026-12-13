@@ -47,6 +47,7 @@ Unity 客户端开发者：
 7. [架构优化清单](reference/architecture-optimization-checklist.md)
 8. [游戏服务端第一阶段验收数据](reference/game-server-validation-results.json)
 9. [游戏服务端第二阶段验收数据](reference/game-server-production-results.json)
+10. [发送契约与验证映射](reference/send-contracts.md)
 
 AI Agent 或自动化维护任务请阅读仓库根目录下的 `.agent/README.md`。
 

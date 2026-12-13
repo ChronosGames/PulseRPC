@@ -150,7 +150,7 @@ var host = Host.CreateDefaultBuilder(args)
 await host.RunAsync();
 ```
 
-`MessageWorkerShardCount` 默认等于逻辑处理器数，控制固定的消息 worker 数和最大在途分发并发；`MessageQueueCapacityPerShard` 默认是 `1024`。连接注册后会在其生命周期内固定绑定一个 shard。队列满时新消息立即被拒绝，不会通过同步等待或 adaptive batching 隐式吸收压力。生产调优前先观察 `RuntimeQueueMetrics` 的深度、饱和和拒绝计数，不要使用已废弃的 L1/L2/L3、`MessageEngineConfiguration` 或 `ServerPreset` 配置。
+`MessageWorkerShardCount` 默认等于逻辑处理器数，控制固定的消息 worker 数和最大在途分发并发；`MessageQueueCapacityPerShard` 默认是 `1024`。连接注册后会在其生命周期内固定绑定一个 shard。队列满时立即拒绝新消息。生产调优时查看 `RuntimeQueueMetrics` 的深度、饱和和拒绝计数。
 
 如果不启动 Host，只想手动控制 `IPulseServer` 生命周期，可以像示例项目一样从 DI 取出 `IPulseServer` 后调用 `StartAsync()` / `StopAsync()`。
 
@@ -672,7 +672,7 @@ public sealed class RoomService : PulseServiceBase, IActorStateSnapshot
 
 ```csharp
 services.AddSingleton<ActorMigrationCoordinator>();
-services.AddSingleton<IActorStateTransport, MyActorMigrationTransport>();
+services.AddSingleton<IActorMigrationTransport, MyActorMigrationTransport>();
 
 var actor = await serviceManager.GetOrCreateServiceAsync("Room", "room-42");
 await migrationCoordinator.MigrateOutAsync(
@@ -687,7 +687,7 @@ await migrationCoordinator.MigrateOutAsync(
 
 - `MigrateOutAsync` 先预留源地址及共享租约，再 `StopAsync` 排空并捕获快照；目标准备成功、源实例彻底释放后才原子转移租约。
 - 只有实现 `IActorStateSnapshot` 的 Actor 会迁移状态；未实现时迁入后等价于 L2 空状态重新激活。
-- 传输的 Prepare / Complete / Abort 分别调用目标协调器的 `PrepareMigrationInAsync` / `CompleteMigrationInAsync` / `AbortMigrationInAsync`，必须经过已认证的内部节点 RPC。只实现旧 `SendSnapshotAsync` 不足以安全迁移，会在源实例停止前明确拒绝。
+- 传输的 Prepare / Complete / Abort 分别调用目标协调器的 `PrepareMigrationInAsync` / `CompleteMigrationInAsync` / `AbortMigrationInAsync`，必须经过已认证的内部节点 RPC。
 - 共享目录及存储须实现 `IActorLeaseMigration`；内置内存存储适合单进程测试，多进程使用 Redis 或提供等价的原子实现。协调器必须注入 `PulseServiceManager`，恢复后的同一实例供正常路由使用。
 - 迁移预留期间普通路由明确拒绝；不会静默重投扣费、发奖等调用。确认丢失时只允许对同一迁移幂等确认，确认目标停止后才回滚源实例。无法确认时保留预留并报错，可用同一协调器和源引用重试；进程崩溃后的状态恢复需结合业务持久化人工处置，不能删除预留后直接激活空实例。
 - 每个协调器最多保留 16 个迁出和 16 个迁入任务，每份快照最多 4 MiB。旧 `MigrateInAsync` 保留签名但拒绝绕过管理器的直接导入。

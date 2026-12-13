@@ -4,11 +4,12 @@ using System.Runtime.CompilerServices;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using PulseRPC.Diagnostics;
+using PulseRPC.Server.Transport;
+using NSubstitute;
 using PulseRPC.Messaging;
 using PulseRPC.Server.Processing.Engine;
 using PulseRPC.Shared;
 using Xunit;
-using MessageStatus = PulseRPC.Server.Processing.Memory.MessageStatus;
 
 namespace PulseRPC.Server.Tests.Processing;
 
@@ -39,7 +40,7 @@ public sealed class MessageWorkerShardLifecycleTests
             (slot, _) =>
             {
                 processed.Enqueue(slot.MessageId);
-                return ValueTask.FromResult(ProcessingResult.SuccessResult(null));
+                return ValueTask.CompletedTask;
             },
             slot => finalized.AddOrUpdate(slot.MessageId, 1, (_, count) => count + 1),
             NullLogger.Instance);
@@ -86,7 +87,6 @@ public sealed class MessageWorkerShardLifecycleTests
                 Interlocked.Increment(ref handlerCalls);
                 entered.TrySetResult(true);
                 await release.Task;
-                return ProcessingResult.SuccessResult(null);
             },
             _ => { },
             NullLogger.Instance);
@@ -148,7 +148,6 @@ public sealed class MessageWorkerShardLifecycleTests
                 });
                 entered.TrySetResult(true);
                 await release.Task;
-                return ProcessingResult.SuccessResult(null);
             },
             _ => { },
             NullLogger.Instance);
@@ -191,7 +190,7 @@ public sealed class MessageWorkerShardLifecycleTests
         var callbackEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var releaseCallback = new ManualResetEventSlim();
         var lease = new MessageConnectionLease(
-            "connection-lease",
+            Substitute.For<IServerChannel>(),
             shardIndex: 0,
             CancellationToken.None,
             NullLogger.Instance);
@@ -227,7 +226,7 @@ public sealed class MessageWorkerShardLifecycleTests
         await using var shard = new MessageWorkerShard(
             $"retention-{Guid.NewGuid():N}",
             capacity: 1,
-            (_, _) => ValueTask.FromResult(ProcessingResult.SuccessResult(null)),
+            (_, _) => ValueTask.CompletedTask,
             _ => finalized.TrySetResult(),
             NullLogger.Instance);
 
@@ -250,9 +249,7 @@ public sealed class MessageWorkerShardLifecycleTests
             Header = new MessageHeader(MessageType.Request, "svc", "method") { MessageId = messageId },
             Payload = payload,
             PayloadOwner = owner,
-            Priority = MessagePriority.Normal,
-            EnqueueTime = Stopwatch.GetTimestamp(),
-            Status = MessageStatus.Pending
+            EnqueueTime = Stopwatch.GetTimestamp()
         };
     }
 

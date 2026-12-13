@@ -15,7 +15,7 @@ namespace PulseRPC.Server.Gateway;
 /// <see cref="GatewayFrontHub"/> 实现注入 <see cref="PulseRPC.Routing.IPulseRouter"/>（在 Gateway 节点上
 /// 通常是集群感知的 <c>ClusterPulseRouter</c>），按 <see cref="PulseRPC.Routing.PulseAddress.Actor"/>
 /// 寻址：属主在本地则本地执行，属主在远端则经 <c>INodeLink</c> 转发给拥有该实例的后端节点
-/// （见 <see cref="PulseRPC.Server.Clustering.ClusterInternalHub.AskActorAsync"/>）。
+/// （见 <see cref="PulseRPC.Server.Clustering.ClusterInternalHub.AskActorV2Async"/>）。
 /// </para>
 /// <para>
 /// 与 <see cref="PulseRPC.Server.Clustering.IClusterInternalHub"/>（节点↔节点内部契约，手写调用桩）不同，

@@ -80,7 +80,7 @@ await clients.Single(connectionId).OnMessageAsync(message, cancellationToken);
 
 ## 迁移服务端消息引擎配置
 
-服务端消息引擎已收敛为固定数量 worker shard、每 shard 有界队列与可配置的在途并发。新代码只通过 `PulseServerOptions` 配置：
+.NET 10 服务端通过 `AddPulseServer` 配置固定数量的 worker shard、每 shard 有界队列和在途并发。
 
 ```csharp
 services.AddPulseServer(options =>
@@ -91,26 +91,16 @@ services.AddPulseServer(options =>
 });
 ```
 
-连接会在当前生命周期内绑定一个 shard；队列满时立即拒绝新消息。断开连接会取消该 connection generation 的在途工作，旧积压不会被同 ID 的新连接继续处理。运行时不再创建每连接处理器、L1/L2/L3 管线、adaptive scheduler 或分层内存池。
+服务端升级时，使用 Generic Host 和 `AddPulseServer` 取代静态服务器工厂、预设与独立消息调度注册。用 `GetChannel` 或 `GetAllChannels` 查询当前连接。实现自定义消息引擎时改用 `IMessageEngine`，向注册、入队、注销方法传递实际的 `IServerChannel` 实例。
 
-以下已发布 API 仅为兼容保留，并已标记 `[Obsolete]`：
+有状态服务改用 `AddPulseService<T>` 和 `IServiceAccessor<T>`，Hub 由标准 DI 管理。使用 `PulseServiceBase`、`ServiceExecutionOptions` 和 `PulseHubBase<TReceiver>` 配置服务执行及 receiver。通过 `PulseServerOptions.EnableClientFacingGate` 配置每个宿主，并重新生成服务端路由。
+
+`EngineStatistics` 通过 `QueueUtilization`、`MessagesEnqueued` 和 `BackpressureEvents` 报告引擎队列，逐 shard 指标见 `RuntimeQueueMetrics`。
+
+### 客户端配置迁移
 
 | 旧 API | 迁移方式 |
 | --- | --- |
-| `MessageEngineConfiguration` | 使用 `PulseServerOptions.MessageWorkerShardCount` 和 `MessageQueueCapacityPerShard` |
-| `TieredEngineManagerOptions` / `TieredMessageProcessorOptions` | 不再配置每连接队列、batch 或 L1/L2/L3；改用两个 shard 选项 |
-| `AddTieredMessageEngine(...)` / tiered monitoring options | 使用 `AddPulseServer(...)`；指标读取 `EngineStatistics` 与 `RuntimeQueueMetrics` |
-| `AdaptiveBatchScheduler` 及其 batch 参数 | 不再接入服务端运行时；通过固定 shard 数和有界容量控制并发与背压 |
-| `AddServiceScheduler(...)` / `InvokeWithSchedulerAsync(...)` | 该独立 scheduler 不被 `MessageEngine` 消费；删除注册，使用固定 shard 配置 |
-| `ServerPreset` / `ServerPresets` / `PulseServerOptions.UsePreset(...)` | 显式调用 `AddTcp` / `AddKcp` 并设置两个 shard 选项 |
-| `PulseServerOptions.BackpressurePolicy` / `DefaultOperationTimeout` / `MaxConcurrentOperations` / `EnableDetailedLogging` | 背压使用有界 shard 队列及连接/载荷预算；并发使用 shard 数与每 shard 并发；日志使用 `Microsoft.Extensions.Logging` |
-| `BackpressureStrategy` | 未接入固定 shard 引擎；队列满固定为立即拒绝，通过队列容量和拒绝指标调优 |
-| `ServerOptions` / `ServerConfigurationBuilder` | 使用 `PulseServerOptions` 和 `AddPulseServer(...)` |
-| `ResponseProcessorOptions` | 不再作为 `AddPulseServer` 配置入口；响应处理由内部运行时组合 |
-| `IPulseServer.ChannelPool` mutation | 使用 `GetChannel` / `GetAllChannels` 查询；连接由 runtime 独占，停止服务器时统一释放 |
-| `AddPulseServiceFactory<T>` / `PulseServiceFactoryOptions` / `IPulseServiceFactoryMetrics` | 使用 `AddPulseService<T>`、`PulseServiceManagerOptions` 与 `IServiceAccessor<T>` |
-| `ServiceLifecycleOptions` | 未被统一管理器消费；使用 `PulseServiceManagerOptions` 配置回收与缓存生命周期 |
-| `AddPulseHubFactory<THub,TService>` / `IPulseHubFactory<THub,TService>` | Hub 保持无状态并使用标准 DI；通过 `IServiceAccessor<TService>` 访问有状态实例 |
 | `WithAuthentication` / `WithConnectionPooling` / `WithRetryPolicy` | 已移除；删除这些配置，认证、池化与重试需要在业务层或未来已接线 API 中显式建模 |
 | `ClientPresets` / `UseGameClientPreset` 等 | 已移除；改为显式配置连接 transport，并通过 `ClientOptions.LoadBalancing` 配置有效负载均衡输入 |
 | `ClientOptions.DefaultTimeout` / `MaxConcurrentConnections` / `EnableDebugMode` / `EnableStatistics` / `AutoCleanupInterval` / `Settings` | 已移除；RPC 超时使用生成方法的 `CancellationToken`，连接/握手参数放到各 `ConnectionDescriptor.TransportOptions`，日志使用 `Microsoft.Extensions.Logging` |
@@ -145,7 +135,7 @@ services.AddPulseServer(options =>
 
 - 重新生成客户端代理；新代理要求通道实现 `IHubAddressedClientChannel` 并始终发送 canonical Hub，不再静默回退为空 Hub 调用。
 - 手写 `IClientChannel.InvokeRawAsync` / `SendCommandAsync` 调用无法提供 Hub，现已标记为 `[Obsolete]` 并给出迁移诊断。需要进入严格网络入口的代码应改用 `IHubAddressedClientChannel.InvokeHubRawAsync` / `SendHubCommandAsync`。
-- 所有集群节点先部署支持能力协商的版本，再保持 `ClusterNodeWireOptions.AllowLegacyActorProtocol=false`。如滚动升级必须短期开启 legacy，应接受该窗口没有 claims 传播与 lease fencing，并在升级完成后关闭。
+- 升级集群前，确认所有节点都支持 wire v2。使用 `TransportBackedNodeLink` 的自定义传输须实现 `IVersionedNodeTransport`，协商 Actor envelope、租约校验及 Hub 协议校验能力。
 - 多节点环境注册共享 `IActorLeaseStore`；默认进程内实现不再被多成员拓扑接受。
 - 显式设置 `TcpNodeTransportOptions.SecurityMode`。生产选择 `ExternalMutualTls` 前必须先让节点端口实际处于 mTLS 保护层之后；本机测试才可使用 `InsecureDevelopment`。
 - wire v2 的 Send 现在等待远端执行 ACK。容量规划应重新测量延迟/吞吐；跨进程 exactly-once 仍需持久 inbox 或业务幂等，不能只依赖进程内去重窗口。

@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Reflection;
 using System.Text;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -17,6 +19,17 @@ public sealed class ManagedActorMigrationTests
 {
     private const string Hub = "MigrationRoom";
     private const string Key = "one";
+
+    [Fact]
+    public async Task MigrateOut_ToLocalNode_Throws()
+    {
+        await using var cluster = await Cluster.CreateAsync();
+        var action = () => cluster.Source.MigrateOutAsync(Hub, Key, "a", cluster.Actor);
+
+        await action.Should().ThrowAsync<InvalidOperationException>();
+        cluster.Actor.Captures.Should().Be(0);
+        cluster.Actor.Disposed.Should().BeFalse();
+    }
 
     [Fact]
     public async Task ReserveAppliedThenReplyLost_RetryKeepsSameMigrationAndSource()
@@ -149,6 +162,36 @@ public sealed class ManagedActorMigrationTests
     }
 
     [Fact]
+    public async Task Retirement_ClearsCompletedCreationBeforeMigrationRetry()
+    {
+        await using var manager = new PulseServiceManager(
+            Substitute.For<IServiceProvider>(), NullLogger<PulseServiceManager>.Instance);
+        manager.Register<Actor>((_, _) => new Actor());
+        const string migrationId = "retry";
+        await manager.ReserveMigrationAsync(Hub, Key, migrationId, null, CancellationToken.None);
+        var snapshot = Encoding.UTF8.GetBytes("score=42");
+        ValueTask Restore(IPulseService service, CancellationToken token)
+            => ((Actor)service).RestoreStateAsync(snapshot, token);
+        var first = (Actor)await manager.ActivateMigrationAsync(
+            Hub, Key, migrationId, Restore, CancellationToken.None);
+
+        // Hold the state between creation completion and its asynchronous pending-entry cleanup.
+        var pending = (ConcurrentDictionary<string, Lazy<Task<IPulseService>>>)typeof(PulseServiceManager)
+            .GetField("_pendingCreations", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(manager)!;
+        pending.TryAdd($"{Hub}:{Key}", new Lazy<Task<IPulseService>>(() => Task.FromResult<IPulseService>(first)))
+            .Should().BeTrue();
+
+        await manager.RetireMigrationAsync(Hub, Key, migrationId);
+        first.Disposed.Should().BeTrue();
+        var retry = (Actor)await manager.ActivateMigrationAsync(
+            Hub, Key, migrationId, Restore, CancellationToken.None);
+        retry.Should().NotBeSameAs(first);
+        retry.Value.Should().Be("score=42");
+        manager.CompleteMigration(Hub, Key, migrationId);
+        (await manager.GetOrCreateServiceAsync(Hub, Key)).Should().BeSameAs(retry);
+    }
+
+    [Fact]
     public async Task SharedDirectory_MigrationPublishesRestoredInstanceForNormalRouting()
     {
         await using var cluster = await Cluster.CreateAsync();
@@ -253,8 +296,6 @@ public sealed class ManagedActorMigrationTests
         public bool SawReservedTarget;
         public int Confirmations;
         public int Aborts;
-        public async ValueTask SendSnapshotAsync(string targetNodeId, string hub, string key, byte[] snapshot, CancellationToken cancellationToken = default)
-            => _ = await Target.MigrateInAsync(hub, key, snapshot, new Actor(), cancellationToken);
         public async ValueTask PrepareMigrationAsync(string targetNodeId, string hub, string key, string migrationId, byte[] snapshot, CancellationToken cancellationToken = default)
         {
             await Target.PrepareMigrationInAsync(hub, key, migrationId, snapshot, cancellationToken);
@@ -298,8 +339,7 @@ public sealed class ManagedActorMigrationTests
             return result;
         }
         private ActorMigrationCoordinator Coordinator(string node, PulseServiceManager manager, TimeSpan? timeout)
-            => new(Directory, Link, Options.Create(new ClusterTopologyOptions { LocalNodeId = node, CallTimeout = timeout ?? TimeSpan.FromSeconds(30) }), null, manager,
-                NullLogger<ActorMigrationCoordinator>.Instance);
+            => new(Directory, Link, Options.Create(new ClusterTopologyOptions { LocalNodeId = node, CallTimeout = timeout ?? TimeSpan.FromSeconds(30) }), manager);
         public async ValueTask DisposeAsync()
         { await SourceManager.DisposeAsync(); await TargetManager.DisposeAsync(); }
     }

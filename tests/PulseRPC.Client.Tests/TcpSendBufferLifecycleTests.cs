@@ -185,8 +185,10 @@ public sealed class TcpSendBufferLifecycleTests
         Assert.Equal(0, pool.OutstandingCount);
     }
 
-    [Fact]
-    public async Task FullQueueCompletion_MustReturnWaitingAndQueuedBuffersExactlyOnce()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FullQueueCompletion_MustReturnWaitingAndQueuedBuffersExactlyOnce(bool allowBatchBuffer)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -206,6 +208,7 @@ public sealed class TcpSendBufferLifecycleTests
             {
                 MaxPacketSize = 1024,
                 SendQueueCapacity = 1,
+                MaxBufferedSendBytes = allowBatchBuffer ? 0 : 2 * (FrameHeader.Size + 128),
             });
 
         var payload = new byte[128];
@@ -222,7 +225,9 @@ public sealed class TcpSendBufferLifecycleTests
         Assert.True(await firstSend.WaitAsync(TimeSpan.FromSeconds(3)));
         Assert.True(await secondSend.WaitAsync(TimeSpan.FromSeconds(3)));
         Assert.True(await waitingSend.WaitAsync(TimeSpan.FromSeconds(3)));
-        Assert.Equal(3, pool.ReturnCount);
+        // The second and third frames may share a fourth buffer when the budget permits coalescing.
+        Assert.InRange(pool.RentCount, 3, allowBatchBuffer ? 4 : 3);
+        Assert.Equal(pool.RentCount, pool.ReturnCount);
         Assert.Equal(0, pool.DuplicateReturnCount);
         Assert.Equal(0, pool.OutstandingCount);
     }

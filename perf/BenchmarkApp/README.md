@@ -229,7 +229,7 @@ dotnet PulseRPC.Benchmark/bin/Release/net10.0/PulseRPC.Benchmark.dll rpc-soak cl
 
 每 10 秒输出分类吞吐、成功与失败各自的延迟直方图，以及托管内存、进程内存、GC、线程和队列指标。正常连接与故障目标分开统计；故障期间允许的发送失败和超时不等同于正常连接成功。载荷错乱、重复执行、不符合预期的失败和超出期限的调用会明确记录，并使命令失败。
 
-集群故障失败同时校验异常类型、请求时间与有界故障窗口，窗口在首次业务恢复时关闭；跨节点丢失原始类型的错误需匹配同一操作的 B→C 转发失败记录。未知内部错误保持非预期，不能仅凭故障阶段或异常文本放行。转发记录使用固定 1024 槽，覆盖或缺失证据时保守分类。预期与非预期失败各按稳定诊断签名保留最多 64 条首例，重复错误不再占用样例额度；签名区分流量、阶段、故障 ID、分类原因、异常类型与代码、最多四层转发异常链和取消令牌状态，不包含请求 ID、时间或消息文本。每类结果另保留最多 256 个签名的累计计数及请求时间范围；超出容量的失败次数单列为 aggregate overflow，不能据此推断遗漏的不同签名数。聚合计数加 overflow 等于该类总失败数；保存样例数加 suppressed 也等于该类总失败数。时间关联不等于故障因果证明；失败延迟截至观测到异常时，不包含随后排空等待。
+集群故障失败同时校验异常类型、请求时间与有界故障窗口，窗口在同一代 C 节点租约已观察到续租、且续租前后业务探针均成功后关闭；首笔成功可能使用即将过期的旧租约，不能单独作为恢复依据；跨节点丢失原始类型的错误需匹配同一操作的 B→C 转发失败记录。未知内部错误保持非预期，不能仅凭故障阶段或异常文本放行。转发记录使用固定 1024 槽，覆盖或缺失证据时保守分类。预期与非预期失败各按稳定诊断签名保留最多 64 条首例，重复错误不再占用样例额度；签名区分流量、阶段、故障 ID、分类原因、异常类型与代码、最多四层转发异常链和取消令牌状态，不包含请求 ID、时间或消息文本。每类结果另保留最多 256 个签名的累计计数及请求时间范围；超出容量的失败次数单列为 aggregate overflow，不能据此推断遗漏的不同签名数。聚合计数加 overflow 等于该类总失败数；保存样例数加 suppressed 也等于该类总失败数。时间关联不等于故障因果证明；失败延迟截至观测到异常时，不包含随后排空等待。
 
 客户端意外连接失败另保留每条连接前 10 条诊断，包含异常链、连接代次、会话 ID 和 UDP 代理端点，不受预期丢包错误的采样上限影响。KCP 重连以新会话 ID 协商；同端点合法新会话会替换旧会话，跨端点占用的 ID 仍被拒绝。现有 wire 没有会话 epoch，无法保证识别所有迟到的合法旧握手，详见[传输模型](../../docs/concepts/transport-model.md)。
 
@@ -239,11 +239,66 @@ dotnet PulseRPC.Benchmark/bin/Release/net10.0/PulseRPC.Benchmark.dll rpc-soak cl
 
 ### 6. 导出结果
 
+从仓库根目录比较 RPC soak 报告：
+
+```powershell
+./scripts/compare-rpc-soak.ps1 -Paths artifacts/soak/client, artifacts/soak/cluster | ConvertTo-Json -Depth 8
+```
+
+成功吞吐使用 baseline、fault、recovery 的实际总时长，包含跨阶段完成的成功请求，排除预热、清理及空闲等待。p50/p99 保留各流量、各阶段的原始分布，不能把分组或多轮的百分位加权平均为整体百分位。脚本保留失败轮次及错误计数。新报告记录 benchmark 和 server 程序集版本、模块标识；正式 A/B 还应保存源码差异、构建方式与 workload 参数，确保仅目标变量不同。
+
 添加 `--output` 参数将结果保存为 JSON 文件：
 
 ```bash
 dotnet run -c release --project PulseRPC.Benchmark -- client latency --port 12345 --output result.json
 ```
+
+### 7. P1 冻结与配对复测
+
+P1 的固定参数保存在 [p1-protocol.json](baselines/p1-protocol.json)。[opt40 验收记录](baselines/p1-opt40-20261105.json)保存 2026-11-05 的环境、源码内容指纹、逐轮数据、负向轮次、分阶段延迟和正确性审计；它是历史测量，不替代下一次运行的现场对照。
+
+| 原口径验收结果 | opt40 |
+| --- | --- |
+| 固定集群 5 对吞吐提升中位数 | +11.15%，原门槛 ≥10% |
+| 客户端 3 对吞吐提升中位数 | +6.16% |
+| 原 P1 增量 3 对吞吐提升中位数 | +3.61% |
+| 客户端 600 秒配对吞吐 | +2.74% |
+| TCP 正常流量长测 p50 / p99 | p50 持平，p99 持平或下降 |
+| KCP 正常流量长测 p50 / p99 | p50 约减半，p99 下降 35%–60% |
+| 回归与清理 | 1,338 项回归；25 次运行成功；9 项 soak 清理后队列及注册数归零 |
+
+个别短配对吞吐和 p50 曾回退，完整记录保留在 JSON 中。故障连接、握手和跨阶段样本也单独保留，其中长测 KCP 重连恢复 p99 增加 441.85%（两侧各 10 个样本），不能套用表中正常流量的延迟结论。集群故障注入包含 33 次按既有规则分类的预期 lease fencing，其中 2 次来自恢复探测；验收要求零**非预期**失败，不宣称注入故障没有错误。发送路径仍然独立。
+
+从仓库根目录使用 PowerShell 7。完整配对入口目前面向 Windows，与这组验收环境一致；CI 只验证统计脚本、原定计划和短 smoke，不在共享 runner 上判定性能门槛。准备运行会构建和回归，测量运行不会构建，也不会暂停 IDE、WSL、安全服务或其他应用。完整配对应另行安排稳定负载窗口。
+
+历史对照来自已归档的二进制目录，未随源码提交。先取回同一历史泵版的运行时与固定探针，以及原 P1 固定探针，替换下列路径；原始记录中的 `preCommitHead` 不能单独重建当时带未提交修改的对照。缺少归档时应先取回归档，不能把当前代码作为旧版对照。
+
+```powershell
+$controlRuntime = 'C:/P1Archive/pump/runtime'
+$controlFixed = 'C:/P1Archive/pump/fixed/FixedProbe.dll'
+$priorP1Fixed = 'C:/P1Archive/prior-p1/fixed/FixedProbe.dll'
+$candidate = 'artifacts/p1/candidate'
+$results = 'artifacts/p1/paired'
+
+./scripts/prepare-p1-candidate.ps1 -OutputDirectory $candidate -ControlRuntime $controlRuntime
+$run = @{
+    Candidate = $candidate
+    ControlFixedProbe = $controlFixed
+    PriorP1FixedProbe = $priorP1Fixed
+    OutputDirectory = $results
+}
+./scripts/run-p1-paired.ps1 @run -Stage Short -PlanOnly | Format-Table
+./scripts/run-p1-paired.ps1 @run -Stage Short
+./scripts/compare-p1-paired.ps1 -Directory $results | ConvertTo-Json -Depth 12
+# 审查短配对的每个 traffic/phase 和负向轮次后，再进入原定三个 600 秒长测。
+./scripts/run-p1-paired.ps1 @run -Stage Long
+```
+
+准备脚本强制 Release 重建，执行 Server/Client/Infrastructure 回归及架构 smoke，保存源码差异、测试报告与冻结输入。历史客户端对照只替换当前 `PulseRPC.Benchmark.dll/.pdb` 测量入口，保留旧运行时库；固定探针保持原实现。不要在测试之间替换这些文件。
+
+短阶段依次运行 5 对 30 秒固定集群、3 对 60 秒客户端、3 对 30 秒原 P1 增量；每组从对照开始，按 AB/BA 交替。固定吞吐中位数不足 10% 时立即停止。长阶段顺序为旧客户端、新客户端、新集群，各 600 秒；两阶段校验同一组输入哈希。所有输出目录禁止覆盖，失败日志和轮次保留。`comparison.json` 中的缺失分布、负向变化和失败状态必须纳入审查；阶段 `Completed` 只代表执行完成，不自动授予验收通过。
+
+库的实际程序集、deps/runtimeconfig、退出码、主机 CPU、受保护进程可读计数及清理状态均记录在结果目录。新构建的程序集版本可能因 Git 提交标识变化而不同，应以冻结 manifest 及源码内容核对，不能把构建 ID 变化误认为业务代码变化。大型 DLL、采样和原始日志继续保存在 `artifacts` 或外部归档。
 
 ## 命令行参数
 

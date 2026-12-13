@@ -42,13 +42,13 @@ public sealed class MessageEngineLifecycleTests
 
             for (var i = 0; i < connectionIds.Length; i++)
             {
-                engine.RegisterConnection(connectionIds[i]);
+                var channel = CreateChannel(connectionIds[i]);
+                engine.RegisterConnection(channel);
                 engine.TryGetWorkerShardIndex(connectionIds[i], out var shardIndex).Should().BeTrue();
                 shardIndex.Should().Be(i % workerCount);
                 engine.TryEnqueueMessage(
-                        connectionIds[i],
-                        CreatePacket(connectionIds[i]),
-                        MessagePriority.Normal)
+                        channel,
+                        CreatePacket(connectionIds[i]))
                     .Should().BeTrue();
             }
 
@@ -73,6 +73,7 @@ public sealed class MessageEngineLifecycleTests
     {
         const int iterations = 10_000;
         var connectionId = $"connection-churn-{Guid.NewGuid():N}";
+        var channel = CreateChannel(connectionId);
         var engine = new MessageEngine(
             new BlockingDispatcher(),
             Substitute.For<IServiceProvider>(),
@@ -89,8 +90,8 @@ public sealed class MessageEngineLifecycleTests
 
             for (var i = 0; i < iterations; i++)
             {
-                engine.RegisterConnection(connectionId);
-                engine.UnregisterConnection(connectionId);
+                engine.RegisterConnection(channel);
+                engine.UnregisterConnection(channel);
             }
 
             CountRegisteredShards(shardIds).Should().Be(
@@ -119,6 +120,7 @@ public sealed class MessageEngineLifecycleTests
     public async Task ConcurrentRegisterSameConnection_MustCreateSingleConnectionState()
     {
         var connectionId = $"register-race-{Guid.NewGuid():N}";
+        var channel = CreateChannel(connectionId);
         var start = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var engine = new MessageEngine(
             new BlockingDispatcher(),
@@ -137,7 +139,7 @@ public sealed class MessageEngineLifecycleTests
                 .Select(_ => Task.Run(async () =>
                 {
                     await start.Task;
-                    engine.RegisterConnection(connectionId);
+                    engine.RegisterConnection(channel);
                 }))
                 .ToArray();
 
@@ -147,7 +149,7 @@ public sealed class MessageEngineLifecycleTests
             engine.GetStatistics().ActiveConnections.Should().Be(1);
             CountRegisteredShards(shardIds).Should().Be(shardIds.Length);
 
-            engine.UnregisterConnection(connectionId);
+            engine.UnregisterConnection(channel);
             await engine.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
 
             CountRegisteredShards(shardIds).Should().Be(0);
@@ -163,6 +165,7 @@ public sealed class MessageEngineLifecycleTests
     public async Task StopAsync_MustDisposeShardsWithActiveConnection()
     {
         var connectionId = $"active-stop-{Guid.NewGuid():N}";
+        var channel = CreateChannel(connectionId);
         var dispatcher = new BlockingDispatcher();
         var engine = new MessageEngine(
             dispatcher,
@@ -176,11 +179,10 @@ public sealed class MessageEngineLifecycleTests
         {
             await engine.StartAsync();
             var shardIds = engine.WorkerShardIds.ToArray();
-            engine.RegisterConnection(connectionId);
+            engine.RegisterConnection(channel);
             engine.TryEnqueueMessage(
-                    connectionId,
-                    CreatePacket(connectionId),
-                    MessagePriority.Normal)
+                    channel,
+                    CreatePacket(connectionId))
                 .Should().BeTrue();
 
             await dispatcher.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
@@ -208,6 +210,7 @@ public sealed class MessageEngineLifecycleTests
     {
         const int total = 256;
         var connectionId = $"request-cleanup-{Guid.NewGuid():N}";
+        var channel = CreateChannel(connectionId);
         var dispatcher = new BlockingDispatcher();
         var engine = new MessageEngine(
             dispatcher,
@@ -221,29 +224,28 @@ public sealed class MessageEngineLifecycleTests
         try
         {
             await engine.StartAsync();
-            engine.RegisterConnection(connectionId);
+            engine.RegisterConnection(channel);
 
             foreach (var messageId in messageIds)
             {
                 engine.TryEnqueueMessage(
-                        connectionId,
-                        CreatePacket(connectionId, MessageType.Request, messageId),
-                        MessagePriority.Normal)
+                        channel,
+                        CreatePacket(connectionId, MessageType.Request, messageId))
                     .Should().BeTrue();
             }
 
             await dispatcher.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
 
-            engine.UnregisterConnection(connectionId);
+            engine.UnregisterConnection(channel);
             await dispatcher.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(3));
             dispatcher.Release.TrySetResult(true);
 
-            engine.RegisterConnection(connectionId);
+            var replacement = CreateChannel(connectionId);
+            engine.RegisterConnection(replacement);
             var accepted = await WaitUntilAsync(
                 () => engine.TryEnqueueMessage(
-                    connectionId,
-                    CreatePacket(connectionId, MessageType.Request, messageIds[^1]),
-                    MessagePriority.Normal),
+                    replacement,
+                    CreatePacket(connectionId, MessageType.Request, messageIds[^1])),
                 TimeSpan.FromSeconds(3));
             accepted.Should().BeTrue("旧 generation 的积压消息必须终结并移除请求取消状态");
 
@@ -252,9 +254,9 @@ public sealed class MessageEngineLifecycleTests
                 TimeSpan.FromSeconds(3));
             newGenerationDispatched.Should().BeTrue();
             dispatcher.DispatchedMessageIds.Should().HaveCount(2,
-                "旧 generation 的其余积压消息不能在重连后派发");
+                "旧连接的其余积压消息不能在重连后派发");
 
-            engine.UnregisterConnection(connectionId);
+            engine.UnregisterConnection(replacement);
             await engine.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
         }
         finally
@@ -268,6 +270,7 @@ public sealed class MessageEngineLifecycleTests
     public async Task UnregisterConnection_MustCancelGeneration_AndStopMustJoinShard()
     {
         var connectionId = $"lifecycle-{Guid.NewGuid():N}";
+        var channel = CreateChannel(connectionId);
         var dispatcher = new BlockingDispatcher();
         var engine = new MessageEngine(
             dispatcher,
@@ -280,20 +283,19 @@ public sealed class MessageEngineLifecycleTests
         try
         {
             await engine.StartAsync();
-            engine.RegisterConnection(connectionId);
+            engine.RegisterConnection(channel);
             var shardIds = engine.WorkerShardIds.ToArray();
 
             CountRegisteredShards(shardIds).Should().Be(shardIds.Length);
 
             engine.TryEnqueueMessage(
-                    connectionId,
-                    CreatePacket(connectionId),
-                    MessagePriority.Normal)
+                    channel,
+                    CreatePacket(connectionId))
                 .Should().BeTrue();
 
             await dispatcher.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
 
-            engine.UnregisterConnection(connectionId);
+            engine.UnregisterConnection(channel);
 
             await dispatcher.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(3));
 
@@ -318,6 +320,7 @@ public sealed class MessageEngineLifecycleTests
     public async Task QueueFull_MustReleaseRejectedRequestStateAndLease()
     {
         var connectionId = $"queue-full-{Guid.NewGuid():N}";
+        var channel = CreateChannel(connectionId);
         var dispatcher = new BlockingDispatcher();
         var engine = new MessageEngine(
             dispatcher,
@@ -330,24 +333,21 @@ public sealed class MessageEngineLifecycleTests
         try
         {
             await engine.StartAsync();
-            engine.RegisterConnection(connectionId);
+            engine.RegisterConnection(channel);
 
             engine.TryEnqueueMessage(
-                    connectionId,
-                    CreatePacket(connectionId, MessageType.Request),
-                    MessagePriority.Normal)
+                    channel,
+                    CreatePacket(connectionId, MessageType.Request))
                 .Should().BeTrue();
             await dispatcher.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
 
             engine.TryEnqueueMessage(
-                    connectionId,
-                    CreatePacket(connectionId, MessageType.Request),
-                    MessagePriority.Normal)
+                    channel,
+                    CreatePacket(connectionId, MessageType.Request))
                 .Should().BeTrue();
             engine.TryEnqueueMessage(
-                    connectionId,
-                    CreatePacket(connectionId, MessageType.Request),
-                    MessagePriority.Normal)
+                    channel,
+                    CreatePacket(connectionId, MessageType.Request))
                 .Should().BeFalse("the one-slot shard queue is full");
 
             engine.PendingRequestCancellationCount.Should().Be(2,
@@ -358,7 +358,7 @@ public sealed class MessageEngineLifecycleTests
                 () => engine.PendingRequestCancellationCount == 0,
                 TimeSpan.FromSeconds(3))).Should().BeTrue();
 
-            engine.UnregisterConnection(connectionId);
+            engine.UnregisterConnection(channel);
             await engine.StopAsync().WaitAsync(TimeSpan.FromSeconds(3));
             engine.TrackedConnectionDeactivationCount.Should().Be(0);
         }
@@ -373,6 +373,7 @@ public sealed class MessageEngineLifecycleTests
     public async Task Stop_MustAbortResponseEnqueueBeforeWaitingForShard()
     {
         var connectionId = $"response-stop-{Guid.NewGuid():N}";
+        var channel = CreateChannel(connectionId);
         var responseProcessor = new StopReleasesResponseProcessor();
         var engine = new MessageEngine(
             new ImmediateDispatcher(),
@@ -385,11 +386,10 @@ public sealed class MessageEngineLifecycleTests
         try
         {
             await engine.StartAsync();
-            engine.RegisterConnection(connectionId);
+            engine.RegisterConnection(channel);
             engine.TryEnqueueMessage(
-                    connectionId,
-                    CreatePacket(connectionId, MessageType.Request),
-                    MessagePriority.Normal)
+                    channel,
+                    CreatePacket(connectionId, MessageType.Request))
                 .Should().BeTrue();
 
             await responseProcessor.EnqueueEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
@@ -427,8 +427,7 @@ public sealed class MessageEngineLifecycleTests
             var oldChannel = channelManager.AddChannel(new MockServerTransport(connectionId));
             engine.TryEnqueueMessage(
                     oldChannel,
-                    CreatePacket(connectionId, MessageType.Request),
-                    MessagePriority.Normal)
+                    CreatePacket(connectionId, MessageType.Request))
                 .Should().BeTrue();
             await dispatcher.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
 
@@ -477,23 +476,20 @@ public sealed class MessageEngineLifecycleTests
 
             engine.TryEnqueueMessage(
                     newChannel,
-                    CreatePacket(connectionId, MessageType.Request, messageId),
-                    MessagePriority.Normal)
+                    CreatePacket(connectionId, MessageType.Request, messageId))
                 .Should().BeTrue();
             await dispatcher.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
 
             engine.TryEnqueueMessage(
                     oldChannel,
-                    CreatePacket(connectionId, MessageType.Cancel, messageId),
-                    MessagePriority.Normal)
+                    CreatePacket(connectionId, MessageType.Cancel, messageId))
                 .Should().BeFalse();
             await Task.Delay(50);
             dispatcher.CancellationObserved.Task.IsCompleted.Should().BeFalse();
 
             engine.TryEnqueueMessage(
                     newChannel,
-                    CreatePacket(connectionId, MessageType.Cancel, messageId),
-                    MessagePriority.Normal)
+                    CreatePacket(connectionId, MessageType.Cancel, messageId))
                 .Should().BeTrue();
             await dispatcher.CancellationObserved.Task.WaitAsync(TimeSpan.FromSeconds(3));
         }
@@ -506,9 +502,9 @@ public sealed class MessageEngineLifecycleTests
     }
 
     [Fact]
-    public async Task IdOnlyApi_MustNotMutateOrEnqueueIntoChannelBoundGeneration()
+    public async Task LateUnregister_MustNotRemoveSameIdReplacement()
     {
-        var connectionId = $"id-only-guard-{Guid.NewGuid():N}";
+        var connectionId = $"late-unregister-{Guid.NewGuid():N}";
         using var channelManager = new ServerChannelManager(
             NullLogger<ServerChannelManager>.Instance);
         var engine = new MessageEngine(
@@ -522,21 +518,14 @@ public sealed class MessageEngineLifecycleTests
         try
         {
             await engine.StartAsync();
-            var channel = channelManager.AddChannel(new MockServerTransport(connectionId));
+            var oldChannel = channelManager.AddChannel(new MockServerTransport(connectionId));
+            channelManager.RemoveChannel(connectionId).Should().BeTrue();
+            var replacement = channelManager.AddChannel(new MockServerTransport(connectionId));
 
-            engine.UnregisterConnection(connectionId);
-            engine.TryGetWorkerShardIndex(connectionId, out _).Should().BeTrue(
-                "an ID-only stale caller must not unregister a physical connection generation");
-            engine.TryEnqueueMessage(
-                    connectionId,
-                    CreatePacket(connectionId),
-                    MessagePriority.Normal)
-                .Should().BeFalse(
-                    "physical traffic must prove the exact source channel generation");
-            engine.TryEnqueueMessage(
-                    channel,
-                    CreatePacket(connectionId),
-                    MessagePriority.Normal)
+            engine.UnregisterConnection(oldChannel);
+
+            engine.TryGetWorkerShardIndex(connectionId, out _).Should().BeTrue();
+            engine.TryEnqueueMessage(replacement, CreatePacket(connectionId))
                 .Should().BeTrue();
         }
         finally
@@ -691,6 +680,13 @@ public sealed class MessageEngineLifecycleTests
         };
 
         return new MessagePacketHolder(header, Array.Empty<byte>(), connectionId);
+    }
+
+    private static IServerChannel CreateChannel(string connectionId)
+    {
+        var channel = Substitute.For<IServerChannel>();
+        channel.ConnectionId.Returns(connectionId);
+        return channel;
     }
 
     private static IOptions<PulseServerOptions> CreateEngineOptions(

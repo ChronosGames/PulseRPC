@@ -6,15 +6,16 @@ namespace PulseRPC.Server.Processing.Pipeline;
 /// Bounded queued and in-flight responses. Each connection (lane) may keep up to
 /// <c>perConnectionLimit</c> sends in flight concurrently (= MaxConcurrentMessagesPerConnection):
 /// a gateway player connection stays at 1 (single active sender), a node multiplexing connection
-/// pipelines. TCP responses are usually sent directly by the worker after reserving a slot
-/// (<see cref="TryBeginDirectSend"/>); the pump drains non-TCP channels and overflow.
+/// pipelines. Multiplexed TCP responses can be sent directly by the worker after reserving a slot
+/// (<see cref="TryBeginDirectSend"/>); the pump drains serial connections, non-TCP channels and overflow.
 /// </summary>
 internal sealed class ResponseQueue
 {
     private sealed class Lane(object key)
     {
         internal readonly object Key = key;
-        internal readonly Queue<ResponseTask> Pending = new();
+        internal Queue<ResponseTask>? Pending;
+        internal int PendingCount => Pending?.Count ?? 0;
         // 在飞发送数（worker 直送 + 泵），受 _perConnectionLimit 约束。
         internal int InFlight;
         // 已写入 _ready、等待泵领取的待发帧数。不变量：ReadyTokens <= Pending.Count 且 InFlight + ReadyTokens <= _perConnectionLimit。
@@ -57,7 +58,7 @@ internal sealed class ResponseQueue
             if (_lanes.TryGetValue(key, out var lane))
             {
                 // 有排队积压（Pending）则不抢在其前面直送；名额已满则等现有发送完成。
-                if (lane.Pending.Count > 0 || lane.InFlight >= _perConnectionLimit)
+                if (lane.PendingCount > 0 || lane.InFlight >= _perConnectionLimit)
                     return false;
             }
             else
@@ -97,11 +98,11 @@ internal sealed class ResponseQueue
         object key = response.ExpectedChannel ?? (object)response.ConnectionId;
         if (_lanes.TryGetValue(key, out var lane))
         {
-            if (lane.Pending.Count + lane.InFlight >= _laneCapacity) return false;
+            if (lane.PendingCount + lane.InFlight >= _laneCapacity) return false;
         }
         else
             _lanes.Add(key, lane = new Lane(key));
-        lane.Pending.Enqueue(response);
+        (lane.Pending ??= new Queue<ResponseTask>()).Enqueue(response);
         _count++;
         Schedule(lane);
         return true;
@@ -110,7 +111,7 @@ internal sealed class ResponseQueue
     // 在名额与待发允许的范围内，把 lane 写入 _ready 供泵领取（可生成多个令牌以支持多路复用）。
     private void Schedule(Lane lane)
     {
-        while (lane.ReadyTokens < lane.Pending.Count && lane.InFlight + lane.ReadyTokens < _perConnectionLimit)
+        while (lane.ReadyTokens < lane.PendingCount && lane.InFlight + lane.ReadyTokens < _perConnectionLimit)
         {
             if (!_ready.Writer.TryWrite(lane)) break;
             lane.ReadyTokens++;
@@ -124,7 +125,7 @@ internal sealed class ResponseQueue
         {
             lane.ReadyTokens--;
             lane.InFlight++;
-            var response = lane.Pending.Dequeue();
+            var response = lane.Pending!.Dequeue();
             return (response, lane.Key);
         }
     }
@@ -136,7 +137,7 @@ internal sealed class ResponseQueue
             var lane = _lanes[key];
             lane.InFlight--;
             _count--;
-            if (lane.Pending.Count == 0 && lane.InFlight == 0 && lane.ReadyTokens == 0)
+            if (lane.PendingCount == 0 && lane.InFlight == 0 && lane.ReadyTokens == 0)
                 _lanes.Remove(key);
             else if (!_completed)
                 Schedule(lane);

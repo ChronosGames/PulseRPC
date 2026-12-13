@@ -6,7 +6,7 @@ using PulseRPC.Channels;
 using PulseRPC.Server.Configuration;
 using PulseRPC.Server.Processing.Engine;
 using PulseRPC.Server.Transport;
-using PulseRPC.Server.Health; using PulseRPC.Server.Processing; using PulseRPC.Server.Channels; using PulseRPC.Server.Services; using PulseRPC.Server.Services.Scheduling;
+using PulseRPC.Server.Health; using PulseRPC.Server.Processing; using PulseRPC.Server.Services; using PulseRPC.Server.Services.Scheduling;
 using PulseRPC.Shared;
 using EndPoint = System.Net.EndPoint;
 
@@ -22,7 +22,7 @@ public sealed class PulseServer : IPulseServer
     private int _eventsDetached;
 
     public PulseServer(
-        ITieredMessageEngine? messageEngine = null,
+        IMessageEngine? messageEngine = null,
         IServerChannelManager? channelManager = null,
         ITransportIntegrationManager? transportIntegrationManager = null,
         ILoggerFactory? loggerFactory = null,
@@ -86,9 +86,6 @@ public sealed class PulseServer : IPulseServer
 
     public IReadOnlyList<ITransportChannel> GetAllChannels()
         => _runtime.GetAllChannels();
-
-    [Obsolete("Use GetChannel/GetAllChannels. Runtime channels are owned by PulseServer; pool mutation is not supported.", false)]
-    public ITransportChannelPool ChannelPool => _runtime.ChannelPool;
 
     public IReadOnlyList<ServiceInfo> GetRegisteredServices()
         => _runtime.GetRegisteredServices();
@@ -162,11 +159,10 @@ internal sealed class ServerRuntime : IPulseServer
     private readonly ILogger<PulseServer> _logger;
 
     // Pipeline components
-    private readonly ITieredMessageEngine _messageEngine;
+    private readonly IMessageEngine _messageEngine;
 
     private readonly ConcurrentDictionary<string, IServerListener> _listeners = new();
     private readonly ConcurrentDictionary<string, TransportChannelConfiguration> _transports = new();
-    private readonly ITransportChannelPool _channelPool;
 
     private volatile ServerState _state = ServerState.Stopped;
     private readonly Lock _stateLock = new();
@@ -188,7 +184,7 @@ internal sealed class ServerRuntime : IPulseServer
     public bool IsRunning => _state == ServerState.Running;
     public int ActiveConnectionCount => _channelManager.ConnectionCount;
     internal IServerChannelManager ChannelRegistry => _channelManager;
-    internal ITieredMessageEngine MessageEngine => _messageEngine;
+    internal IMessageEngine MessageEngine => _messageEngine;
 
     // Events
     public event EventHandler<ServerStateChangedEventArgs>? StateChanged;
@@ -196,7 +192,7 @@ internal sealed class ServerRuntime : IPulseServer
     public event EventHandler<ClientDisconnectedEventArgs>? ClientDisconnected;
 
     public ServerRuntime(
-        ITieredMessageEngine? messageEngine = null,
+        IMessageEngine? messageEngine = null,
         IServerChannelManager? channelManager = null,
         ITransportIntegrationManager? transportIntegrationManager = null,
         ILoggerFactory? loggerFactory = null,
@@ -211,7 +207,6 @@ internal sealed class ServerRuntime : IPulseServer
 
         _messageEngine = messageEngine ?? throw new ArgumentNullException(nameof(messageEngine));
         _channelManager = channelManager ?? throw new ArgumentNullException(nameof(channelManager));
-        _channelPool = new ServerChannelPoolView(_channelManager);
         _transportIntegrationManager = transportIntegrationManager ?? throw new ArgumentNullException(nameof(transportIntegrationManager));
         _channelManager.ChannelDisconnected += OnChannelDisconnected;
 
@@ -831,9 +826,6 @@ internal sealed class ServerRuntime : IPulseServer
         return _channelManager.GetAllChannels().OfType<ITransportChannel>().ToList();
     }
 
-    /// <inheritdoc />
-    public ITransportChannelPool ChannelPool => _channelPool;
-
     private static TransportContext CreateTransportContext(IServerChannel channel)
     {
         ITransport transport = channel is ServerTransportChannel serverChannel
@@ -1079,46 +1071,4 @@ internal sealed class ServerRuntime : IPulseServer
             // Listener, channel and engine cleanup must not depend on a logger provider.
         }
     }
-}
-
-/// <summary>
-/// Compatibility view over the runtime channel registry. It intentionally owns
-/// no collection, so <see cref="IPulseServer.ChannelPool"/> cannot diverge from
-/// <see cref="IServerChannelManager"/>.
-/// </summary>
-internal sealed class ServerChannelPoolView(IServerChannelManager channelManager) : ITransportChannelPool
-{
-    private readonly IServerChannelManager _channelManager =
-        channelManager ?? throw new ArgumentNullException(nameof(channelManager));
-
-    public void Register(string connectionId, ITransportChannel channel)
-    {
-        throw new NotSupportedException(
-            "IPulseServer owns runtime channels. Register transports through the configured server listener.");
-    }
-
-    public bool Unregister(string connectionId)
-        => throw new NotSupportedException(
-            "IPulseServer owns runtime channels. Closing a connection is not exposed through the legacy pool view.");
-
-    public ITransportChannel? GetChannel(string connectionId)
-        => _channelManager.GetChannel(connectionId) as ITransportChannel;
-
-    public IReadOnlyCollection<ITransportChannel> GetAllChannels()
-        => _channelManager.GetAllChannels().OfType<ITransportChannel>().ToArray();
-
-    public IReadOnlyCollection<string> GetAllConnectionIds()
-        => _channelManager.GetAllChannels()
-            .OfType<ITransportChannel>()
-            .Select(channel => channel.ConnectionId)
-            .ToArray();
-
-    public bool Contains(string connectionId)
-        => GetChannel(connectionId) is not null;
-
-    public int Count => _channelManager.GetAllChannels().Count(channel => channel is ITransportChannel);
-
-    public void Clear()
-        => throw new NotSupportedException(
-            "IPulseServer owns runtime channels. Stop the server to release all connections.");
 }

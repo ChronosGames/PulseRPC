@@ -31,7 +31,7 @@ public interface IActorLeaseMigration
 }
 
 /// <summary>Two-phase snapshot transport. Implementations invoke the target coordinator over authenticated node RPC.</summary>
-public interface IActorMigrationTransport : IActorStateTransport
+public interface IActorMigrationTransport
 {
     /// <summary>Reserves the target address and retains its snapshot without executing business code.</summary>
     ValueTask PrepareMigrationAsync(string targetNodeId, string hub, string key, string migrationId, byte[] snapshot,
