@@ -173,7 +173,7 @@ jobs:
   build-unity:
     name: "Unity 2022.3 clean UPM import, generators, and TCP roundtrip"
     needs: [build-dotnet]
-    if: ${{ (github.event_name == 'push' && github.repository_owner == 'ChronosGames') || startsWith(github.event.pull_request.head.label, 'ChronosGames:') }}
+    if: ${{ ((github.event_name == 'push' && github.repository_owner == 'ChronosGames') || startsWith(github.event.pull_request.head.label, 'ChronosGames:')) && github.actor != 'dependabot[bot]' }}
     strategy:
       matrix:
         unity: ["2022.3.62f3"]
@@ -257,7 +257,7 @@ jobs:
   build-unity-ios-il2cpp:
     name: "Unity 2022.3 iOS IL2CPP AOT"
     needs: [build-dotnet]
-    if: ${{ (github.event_name == 'push' && github.repository_owner == 'ChronosGames') || startsWith(github.event.pull_request.head.label, 'ChronosGames:') }}
+    if: ${{ ((github.event_name == 'push' && github.repository_owner == 'ChronosGames') || startsWith(github.event.pull_request.head.label, 'ChronosGames:')) && github.actor != 'dependabot[bot]' }}
     runs-on: macos-15
     timeout-minutes: 60
     env:
