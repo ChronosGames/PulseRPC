@@ -46,6 +46,7 @@ public sealed class ClientRpcMemoryLifetimeTests
             MemoryPackSerializer.Serialize("accepted"));
         transport.Raise(value => value.DataReceived += null, new TransportDataEventArgs(frame, frame.Length));
         Assert.Equal("accepted", await call.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal(1, channel.Statistics.MessagesSent);
     }
 
     [Fact]
@@ -200,6 +201,7 @@ public sealed class ClientRpcMemoryLifetimeTests
         Assert.Equal(0, owner.DisposeCount);
         send.SetResult(false);
         await Assert.ThrowsAsync<IOException>(() => call.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.Equal(0, channel.Statistics.MessagesSent);
         Assert.Equal(1, owner.DisposeCount);
     }
 
@@ -257,7 +259,7 @@ public sealed class ClientRpcMemoryLifetimeTests
 
     private static TransportChannel CreateChannel(IClientTransport transport)
         => new(transport, PulseRPCSerializerProvider.Instance,
-            new TransportChannelOptions { HeartbeatInterval = TimeSpan.Zero });
+            new ChannelRuntimeOptions { HeartbeatInterval = TimeSpan.Zero });
 
     private static MessageHeader ReadHeader(ReadOnlyMemory<byte> frame)
         => MemoryPackSerializer.Deserialize<MessageHeader>(

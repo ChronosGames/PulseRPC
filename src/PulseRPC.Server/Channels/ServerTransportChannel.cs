@@ -448,7 +448,6 @@ public sealed class ServerTransportChannel : TransportChannelBase, IServerChanne
     /// </summary>
     private void OnTransportStateChanged(object? sender, TransportStateEventArgs e)
     {
-        // 直接转发ConnectionStateChangedEventArgs事件
         StateChanged?.Invoke(this, e);
 
         // 连接断开时清理认证信息

@@ -2,7 +2,6 @@
 using System.Buffers;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Collections.Generic;
 using MemoryPack;
 using PulseRPC.Shared;
 
@@ -311,45 +310,4 @@ public class NetworkMessage
     /// 获取消息体（零拷贝优先）
     /// </summary>
     public ReadOnlyMemory<byte> GetBody() => IsZeroCopy ? BodyMemory : Body;
-}
-
-/// <summary>
-/// 连接状态变化事件参数 - 客户端级别
-/// </summary>
-public sealed class ConnectionStateChangedEventArgs : EventArgs
-{
-    /// <summary>
-    /// 连接ID
-    /// </summary>
-    public string ConnectionId { get; set; } = string.Empty;
-
-    /// <summary>
-    /// 前一个状态
-    /// </summary>
-    public ExtendedConnectionState PreviousState { get; set; }
-
-    /// <summary>
-    /// 当前状态
-    /// </summary>
-    public ExtendedConnectionState CurrentState { get; set; }
-
-    /// <summary>
-    /// 状态变化时间
-    /// </summary>
-    public DateTime Timestamp { get; set; } = DateTime.UtcNow;
-
-    /// <summary>
-    /// 状态变化原因
-    /// </summary>
-    public string? Reason { get; set; }
-
-    /// <summary>
-    /// 关联的异常（如果有）
-    /// </summary>
-    public Exception? Exception { get; set; }
-
-    /// <summary>
-    /// 额外的上下文信息
-    /// </summary>
-    public Dictionary<string, object> Context { get; set; } = new();
 }

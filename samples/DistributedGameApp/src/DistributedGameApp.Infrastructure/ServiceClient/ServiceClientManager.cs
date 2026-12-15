@@ -1,6 +1,5 @@
 using DistributedGameApp.Infrastructure.Consul;
 using Microsoft.Extensions.Logging;
-using PulseRPC.Authentication;
 using System.Collections.Concurrent;
 using PulseRPC;
 
@@ -26,7 +25,6 @@ public class ServiceClientManager : IAsyncDisposable
     private readonly ILogger<ServiceClientManager> _logger;
     private readonly HubTypeRegistry _hubTypeRegistry;
     private readonly LocalServiceRegistry _localServiceRegistry;
-    private readonly IAuthenticationProvider? _authenticationProvider;
 
     // Hub 代理工厂（编译时类型安全，无反射）
     private IHubProxyFactory? _hubProxyFactory;
@@ -43,13 +41,11 @@ public class ServiceClientManager : IAsyncDisposable
     public ServiceClientManager(
         ConsulServiceDiscovery serviceDiscovery,
         ILoggerFactory loggerFactory,
-        LocalServiceRegistry localServiceRegistry,
-        IAuthenticationProvider? authenticationProvider = null)
+        LocalServiceRegistry localServiceRegistry)
     {
         _serviceDiscovery = serviceDiscovery ?? throw new ArgumentNullException(nameof(serviceDiscovery));
         _loggerFactory = loggerFactory ?? throw new ArgumentNullException(nameof(loggerFactory));
         _localServiceRegistry = localServiceRegistry ?? throw new ArgumentNullException(nameof(localServiceRegistry));
-        _authenticationProvider = authenticationProvider;
         _logger = loggerFactory.CreateLogger<ServiceClientManager>();
         _hubTypeRegistry = new HubTypeRegistry();
         InitializeHubTypeRegistry();
@@ -140,8 +136,7 @@ public class ServiceClientManager : IAsyncDisposable
         var manager = new ServiceConnectionManager(
             _serviceDiscovery,
             _loggerFactory,
-            serviceName,
-            _authenticationProvider);
+            serviceName);
 
         // 订阅连接移除事件，清理 Adapter 缓存
         manager.ConnectionRemoved += OnConnectionRemoved;

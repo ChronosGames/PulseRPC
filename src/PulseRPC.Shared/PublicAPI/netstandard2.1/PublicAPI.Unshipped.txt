@@ -31,3 +31,53 @@ static PulseRPC.Diagnostics.RuntimeQueueMetrics.Register(string! queueName, stri
 const PulseRPC.Shared.Tcp.FrameHeader.FlagEncrypted = 16 -> ushort
 PulseRPC.Shared.Tcp.FrameHeader.IsEncrypted.get -> bool
 PulseRPC.Shared.Kcp.KcpCore.SetSendQueueCapacity(int capacity) -> int
+*REMOVED*const PulseRPC.Shared.Tcp.ChunkHeader.Size = 16 -> int
+*REMOVED*const PulseRPC.Shared.Tcp.FrameHeader.FlagChunked = 4 -> ushort
+*REMOVED*const PulseRPC.Shared.Tcp.FrameHeader.FlagEndOfChunk = 8 -> ushort
+*REMOVED*const PulseRPC.Shared.Tcp.FrameHeader.FlagLargePacket = 1 -> ushort
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransport
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransport.BackpressureLevel.get -> PulseRPC.Abstractions.Transport.Batching.BackpressureLevel
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransport.BatchedTransport(PulseRPC.Shared.ITransport! innerTransport, PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions? options = null) -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransport.DataReceived -> System.EventHandler<PulseRPC.Shared.TransportDataEventArgs!>?
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransport.Dispose() -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransport.DisposeAsync() -> System.Threading.Tasks.ValueTask
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransport.FlushAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransport.GetMetrics() -> PulseRPC.Abstractions.Transport.Batching.TransportMetricsSnapshot!
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransport.Id.get -> string!
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransport.IsConnected.get -> bool
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransport.LocalEndPoint.get -> System.Net.EndPoint!
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransport.PendingSendCount.get -> int
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransport.RemoteEndPoint.get -> System.Net.EndPoint!
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransport.SendAsync(System.ReadOnlyMemory<byte> data, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransport.State.get -> PulseRPC.Shared.ConnectionState
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransport.StateChanged -> System.EventHandler<PulseRPC.Shared.TransportStateEventArgs!>?
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransport.Type.get -> PulseRPC.Shared.TransportType
+*REMOVED*PulseRPC.Shared.LargePacketHandler
+*REMOVED*PulseRPC.Shared.LargePacketHandler.CleanupExpiredPackets(System.TimeSpan maxAge) -> void
+*REMOVED*PulseRPC.Shared.LargePacketHandler.Dispose() -> void
+*REMOVED*PulseRPC.Shared.LargePacketHandler.GetStatistics() -> PulseRPC.Shared.PacketHandlerStatistics
+*REMOVED*PulseRPC.Shared.LargePacketHandler.LargePacketHandler(PulseRPC.Shared.NetworkBufferPool? bufferPool = null, int maxConcurrentPackets = 64) -> void
+*REMOVED*PulseRPC.Shared.LargePacketHandler.ProcessChunk(PulseRPC.Shared.Tcp.ChunkHeader chunkHeader, System.ReadOnlySpan<byte> chunkData, out System.ReadOnlyMemory<byte> completeData) -> bool
+*REMOVED*PulseRPC.Shared.NetworkBufferPool
+*REMOVED*PulseRPC.Shared.NetworkBufferPool.Dispose() -> void
+*REMOVED*PulseRPC.Shared.NetworkBufferPool.GetStats() -> (long TotalAllocated, long HitCount, long MissCount, double HitRatio)
+*REMOVED*PulseRPC.Shared.NetworkBufferPool.Rent(int minSize) -> byte[]!
+*REMOVED*PulseRPC.Shared.NetworkBufferPool.Return(byte[]! buffer) -> void
+*REMOVED*PulseRPC.Shared.NetworkBufferPool.Trim() -> void
+*REMOVED*PulseRPC.Shared.PacketHandlerStatistics
+*REMOVED*PulseRPC.Shared.PacketHandlerStatistics.ActivePackets -> int
+*REMOVED*PulseRPC.Shared.PacketHandlerStatistics.MaxConcurrentPackets -> int
+*REMOVED*PulseRPC.Shared.PacketHandlerStatistics.PacketHandlerStatistics() -> void
+*REMOVED*PulseRPC.Shared.Tcp.ChunkHeader
+*REMOVED*PulseRPC.Shared.Tcp.ChunkHeader.ChunkHeader() -> void
+*REMOVED*PulseRPC.Shared.Tcp.ChunkHeader.ChunkHeader(int chunkId, int chunkIndex, int totalChunks, int chunkSize) -> void
+*REMOVED*PulseRPC.Shared.Tcp.FrameHeader.IsChunked.get -> bool
+*REMOVED*PulseRPC.Shared.Tcp.FrameHeader.IsEndOfChunk.get -> bool
+*REMOVED*PulseRPC.Shared.Tcp.FrameHeader.IsLargePacket.get -> bool
+*REMOVED*PulseRPC.Shared.Tcp.TcpTransport.StartCleanupTask() -> void
+*REMOVED*readonly PulseRPC.Shared.Tcp.ChunkHeader.ChunkId -> int
+*REMOVED*readonly PulseRPC.Shared.Tcp.ChunkHeader.ChunkIndex -> int
+*REMOVED*readonly PulseRPC.Shared.Tcp.ChunkHeader.ChunkSize -> int
+*REMOVED*readonly PulseRPC.Shared.Tcp.ChunkHeader.TotalChunks -> int
+*REMOVED*readonly PulseRPC.Shared.Tcp.TcpTransport._packetHandler -> PulseRPC.Shared.LargePacketHandler!
+*REMOVED*static PulseRPC.Shared.NetworkBufferPool.Instance.get -> PulseRPC.Shared.NetworkBufferPool!

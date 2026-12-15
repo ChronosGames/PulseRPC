@@ -175,7 +175,7 @@ public sealed class ConnectionDescriptor
     public string Name { get; set; } = string.Empty;
 
     /// <summary>
-    /// 服务名称（用于服务发现）
+    /// 服务名称（用于连接路由，仍需显式指定端点）
     /// </summary>
     public string? ServiceName { get; set; }
 
@@ -272,9 +272,8 @@ public sealed class ConnectionDescriptor
         if (string.IsNullOrWhiteSpace(Name))
             errors.Add("连接名称不能为空");
 
-        // 如果没有服务名称，必须有端点信息
-        if (string.IsNullOrWhiteSpace(ServiceName) && Endpoint == null)
-            errors.Add("必须指定服务名称或连接端点");
+        if (Endpoint == null)
+            errors.Add("客户端需要显式连接端点，请先将服务名解析为主机和端口");
 
         // 如果有端点信息，验证端点有效性
         if (Endpoint != null)
@@ -283,6 +282,9 @@ public sealed class ConnectionDescriptor
             if (!endpointValidation.IsValid)
                 errors.AddRange(endpointValidation.Errors);
         }
+
+        if (TransportOptions != null && !TransportOptions.Matches(Transport))
+            errors.Add("传输选项与连接协议不匹配");
 
         if (Weight <= 0)
             errors.Add("负载均衡权重必须大于 0");
@@ -345,28 +347,6 @@ public sealed class ConnectionDescriptor
     }
 
     /// <summary>
-    /// 创建服务发现连接描述符
-    /// </summary>
-    public static ConnectionDescriptor CreateService(
-        string id,
-        string name,
-        string serviceName,
-        TransportType transport = TransportType.TCP,
-        ConnectionStrategy strategy = ConnectionStrategy.Session,
-        Dictionary<string, string>? tags = null)
-    {
-        return new ConnectionDescriptor
-        {
-            Id = id,
-            Name = name,
-            ServiceName = serviceName,
-            Transport = transport,
-            Strategy = strategy,
-            Tags = tags ?? new Dictionary<string, string>()
-        };
-    }
-
-    /// <summary>
     /// 克隆连接描述符
     /// </summary>
     public ConnectionDescriptor Clone()
@@ -381,7 +361,7 @@ public sealed class ConnectionDescriptor
             Strategy = Strategy,
             AutoReconnect = AutoReconnect,
             Tags = new Dictionary<string, string>(Tags),
-            TransportOptions = TransportOptions,
+            TransportOptions = TransportOptions?.Snapshot(),
             ConnectTimeout = ConnectTimeout,
             IdleTimeout = IdleTimeout,
             Priority = Priority,
@@ -452,10 +432,18 @@ public sealed class ConnectionStatistics
     /// </summary>
     public DateTime LastActiveAt { get; set; }
 
+    private long _messagesSent;
+
     /// <summary>
-    /// 发送的消息数
+    /// 成功发送的 RPC 请求和单向命令数，不包括控制帧。
     /// </summary>
-    public long MessagesSent { get; set; }
+    public long MessagesSent
+    {
+        get => Interlocked.Read(ref _messagesSent);
+        set => Interlocked.Exchange(ref _messagesSent, value);
+    }
+
+    internal void RecordMessageSent() => Interlocked.Increment(ref _messagesSent);
 
     /// <summary>
     /// 接收的消息数

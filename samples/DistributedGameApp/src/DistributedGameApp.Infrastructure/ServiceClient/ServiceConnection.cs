@@ -1,6 +1,5 @@
 ﻿using DistributedGameApp.Infrastructure.Consul;
 using Microsoft.Extensions.Logging;
-using PulseRPC.Authentication;
 using PulseRPC.Client;
 using PulseRPC.Shared;
 using System.Net.Sockets;
@@ -19,7 +18,6 @@ public class ServiceConnection : IAsyncDisposable
 {
     private readonly ServiceRegistration _serviceInfo;
     private readonly ILogger<ServiceConnection> _logger;
-    private readonly IAuthenticationProvider? _authenticationProvider;
     private readonly SemaphoreSlim _reconnectLock = new(1, 1);
     private IPulseClient? _client;
     private IClientChannel? _channel;
@@ -40,12 +38,10 @@ public class ServiceConnection : IAsyncDisposable
     /// </summary>
     public DateTime ConnectedAt { get; private set; } = DateTime.MinValue;
 
-    private long _requestCount;
-
     /// <summary>
-    /// 请求计数
+    /// 当前通道成功发送的 RPC 请求和单向命令数
     /// </summary>
-    public long RequestCount => _requestCount;
+    public long RequestCount => _channel?.Statistics.MessagesSent ?? 0;
 
     /// <summary>
     /// 连接状态变更事件
@@ -54,12 +50,10 @@ public class ServiceConnection : IAsyncDisposable
 
     public ServiceConnection(
         ServiceRegistration serviceInfo,
-        ILogger<ServiceConnection> logger,
-        IAuthenticationProvider? authenticationProvider = null)
+        ILogger<ServiceConnection> logger)
     {
         _serviceInfo = serviceInfo ?? throw new ArgumentNullException(nameof(serviceInfo));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-        _authenticationProvider = authenticationProvider;
     }
 
     /// <summary>
@@ -94,7 +88,7 @@ public class ServiceConnection : IAsyncDisposable
                     ConnectionStrategy.Persistent);
 
                 // 创建客户端
-                var builder = new PulseClientBuilder()
+                _client = new PulseClientBuilder()
                     .AddConnection(descriptor)
                     .WithTransportOptions(TransportType.TCP, new TcpTransportOptions
                     {
@@ -102,17 +96,8 @@ public class ServiceConnection : IAsyncDisposable
                         NoDelay = true,
                         SendBufferSize = 8192,
                         RecvBufferSize = 8192,
-                    });
-
-                // 如果提供了认证提供者，配置认证
-                if (_authenticationProvider != null)
-                {
-#pragma warning disable CS0618 // Compatibility path; Build fails fast until handshake authentication is wired.
-                    builder.WithAuthentication(_authenticationProvider);
-#pragma warning restore CS0618
-                }
-
-                _client = builder.Build();
+                    })
+                    .Build();
 
                 // 初始化客户端
                 await _client.InitializeAsync(cancellationToken);

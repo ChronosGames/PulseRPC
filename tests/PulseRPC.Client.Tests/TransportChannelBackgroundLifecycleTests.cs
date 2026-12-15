@@ -19,7 +19,7 @@ public sealed class TransportChannelBackgroundLifecycleTests
         var channel = new TransportChannel(
             transport,
             PulseRPCSerializerProvider.Instance,
-            new TransportChannelOptions { HeartbeatInterval = TimeSpan.Zero });
+            new ChannelRuntimeOptions { HeartbeatInterval = TimeSpan.Zero });
 
         channel.Abort();
 
@@ -36,7 +36,7 @@ public sealed class TransportChannelBackgroundLifecycleTests
         var channel = new TransportChannel(
             transport,
             PulseRPCSerializerProvider.Instance,
-            new TransportChannelOptions { HeartbeatInterval = TimeSpan.Zero });
+            new ChannelRuntimeOptions { HeartbeatInterval = TimeSpan.Zero });
 
         channel.Dispose();
 
@@ -51,7 +51,7 @@ public sealed class TransportChannelBackgroundLifecycleTests
         var channel = new TransportChannel(
             transport,
             PulseRPCSerializerProvider.Instance,
-            new TransportChannelOptions
+            new ChannelRuntimeOptions
             {
                 MessageProcessingConcurrency = 1,
                 MessageQueueCapacity = 4,

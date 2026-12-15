@@ -19,7 +19,7 @@ public sealed class TransportChannelCancellationTests
 {
     private static TransportChannel CreateChannel(MockClientTransport transport)
     {
-        var options = new TransportChannelOptions
+        var options = new ChannelRuntimeOptions
         {
             MessageProcessingConcurrency = 1,
             MessageQueueCapacity = 16,

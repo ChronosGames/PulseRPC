@@ -122,14 +122,26 @@ public sealed class TransportBackedNodeLink : INodeLink
         return UnwrapByteArrayResponse(response);
     }
 
-    private async ValueTask RequireActorSessionAsync(string targetNodeId, CancellationToken cancellationToken)
+    private ValueTask RequireActorSessionAsync(string targetNodeId, CancellationToken cancellationToken)
     {
         if (_transport is not IVersionedNodeTransport versionedTransport)
         {
             throw new NotSupportedException("Actor calls require a node transport that negotiates wire v2.");
         }
 
-        var session = await versionedTransport.GetSessionAsync(targetNodeId, cancellationToken).ConfigureAwait(false);
+        var pending = versionedTransport.GetSessionAsync(targetNodeId, cancellationToken);
+        if (!pending.IsCompletedSuccessfully)
+            return AwaitSessionAsync(pending, targetNodeId);
+
+        ValidateActorSession(pending.Result, targetNodeId);
+        return ValueTask.CompletedTask;
+    }
+
+    private static async ValueTask AwaitSessionAsync(ValueTask<NodeTransportSession> pending, string targetNodeId)
+        => ValidateActorSession(await pending.ConfigureAwait(false), targetNodeId);
+
+    private static void ValidateActorSession(NodeTransportSession session, string targetNodeId)
+    {
         if (!string.Equals(session.NodeId, targetNodeId, StringComparison.Ordinal))
         {
             throw new UnauthorizedAccessException(

@@ -24,7 +24,7 @@ public sealed class ClientReverseRequestTests
     private static TransportChannel CreateChannel(MockClientTransport transport)
     {
         // 降低并发以便测试确定性，队列足够即可。
-        var options = new TransportChannelOptions
+        var options = new ChannelRuntimeOptions
         {
             MessageProcessingConcurrency = 1,
             MessageQueueCapacity = 16,

@@ -20,7 +20,8 @@ public sealed class ConnectionManager : IContextualConnectionManager
     private readonly ISerializerProvider _serializerProvider;
     private readonly ILoadBalancer _loadBalancer;
     private readonly ConcurrentDictionary<string, IClientChannel> _connections = new();
-    private readonly SemaphoreSlim _connectionSemaphore = new(1, 1);
+    private readonly object _registrationLock = new();
+    internal IReadOnlyDictionary<TransportType, TransportOptions>? TransportDefaults { get; set; }
     private volatile bool _disposed;
 
     /// <summary>
@@ -71,59 +72,40 @@ public sealed class ConnectionManager : IContextualConnectionManager
             throw new ArgumentException($"连接描述符无效: {validation.GetErrorString()}", nameof(descriptor));
         }
 
-        // 检查是否已存在相同ID的连接
-        if (_connections.ContainsKey(descriptor.Id))
+        cancellationToken.ThrowIfCancellationRequested();
+        descriptor = descriptor.Clone();
+        var endpoint = descriptor.Endpoint!;
+        if (descriptor.TransportOptions == null && TransportDefaults != null &&
+            TransportDefaults.TryGetValue(descriptor.Transport, out var defaults))
+            descriptor.TransportOptions = defaults.Snapshot();
+        if (descriptor.TransportOptions is KcpTransportOptions kcp)
+            kcp.InitializeSession();
+
+        // 仅注册和关闭互斥，独立连接的网络握手可以并行。
+        TransportChannel channel;
+        lock (_registrationLock)
         {
-            throw new InvalidOperationException($"连接ID已存在: {descriptor.Id}");
+            ThrowIfDisposed();
+            if (_connections.ContainsKey(descriptor.Id))
+                throw new InvalidOperationException($"连接ID已存在: {descriptor.Id}");
+
+            channel = new TransportChannel(CreateTransport(descriptor), _serializerProvider, descriptor: descriptor);
+            _connections[descriptor.Id] = channel;
         }
 
-        await _connectionSemaphore.WaitAsync(cancellationToken);
         try
         {
-            // 再次检查（双重检查锁定模式）
-            if (_connections.ContainsKey(descriptor.Id))
-            {
-                throw new InvalidOperationException($"连接ID已存在: {descriptor.Id}");
-            }
-
-            _logger.LogInformation("开始创建连接: {ConnectionId} ({Name})", descriptor.Id, descriptor.Name);
-
-            // 解析端点地址
-            var endpoint = await ResolveEndpointAsync(descriptor, cancellationToken);
-            if (endpoint == null)
-            {
-                throw new InvalidOperationException($"无法解析连接端点: {descriptor.Id}");
-            }
-
-            // 创建传输连接
-            var transport = CreateTransport(descriptor);
-            var connectionContext = new TransportChannel(transport, _serializerProvider);
-
-            // 注册连接
-            if (!_connections.TryAdd(descriptor.Id, connectionContext))
-            {
-                connectionContext.Dispose();
-                throw new InvalidOperationException($"注册连接失败: {descriptor.Id}");
-            }
-
-            try
-            {
-                // 执行连接
-                await connectionContext.ConnectAsync(endpoint.Host, endpoint.Port, cancellationToken);
-                _logger.LogInformation("连接创建成功: {ConnectionId} -> {Endpoint}", descriptor.Id, endpoint);
-                return connectionContext;
-            }
-            catch
-            {
-                // 连接失败，清理资源
-                _connections.TryRemove(descriptor.Id, out _);
-                connectionContext.Dispose();
-                throw;
-            }
+            await channel.ConnectAsync(endpoint.Host, endpoint.Port, cancellationToken);
+            _logger.LogInformation("连接创建成功: {ConnectionId} -> {Endpoint}", descriptor.Id, endpoint);
+            return channel;
         }
-        finally
+        catch
         {
-            _connectionSemaphore.Release();
+            // 同 ID 重连后，旧握手失败不能移除新连接。
+            if (((ICollection<KeyValuePair<string, IClientChannel>>)_connections)
+                .Remove(new KeyValuePair<string, IClientChannel>(descriptor.Id, channel)))
+                channel.Dispose();
+            throw;
         }
     }
 
@@ -238,15 +220,6 @@ public sealed class ConnectionManager : IContextualConnectionManager
     }
 
     /// <summary>
-    /// 解析端点地址
-    /// </summary>
-    private Task<EndpointAddress?> ResolveEndpointAsync(ConnectionDescriptor descriptor, CancellationToken cancellationToken)
-    {
-        // 直接使用端点地址
-        return Task.FromResult(descriptor.Endpoint);
-    }
-
-    /// <summary>
     /// 创建传输连接
     /// </summary>
     private IClientTransport CreateTransport(ConnectionDescriptor descriptor)
@@ -285,10 +258,11 @@ public sealed class ConnectionManager : IContextualConnectionManager
     /// </summary>
     public void Dispose()
     {
-        if (_disposed)
-            return;
-
-        _disposed = true;
+        lock (_registrationLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+        }
 
         _logger.LogInformation("正在关闭连接管理器，当前连接数: {Count}", _connections.Count);
 
@@ -316,7 +290,6 @@ public sealed class ConnectionManager : IContextualConnectionManager
         }
 
         _connections.Clear();
-        _connectionSemaphore.Dispose();
 
         _logger.LogInformation("连接管理器已关闭");
     }
@@ -398,10 +371,11 @@ public sealed class ConnectionManager : IContextualConnectionManager
             return Array.Empty<IClientChannel>();
         }
 
-        // 按服务名标签匹配，或者按连接名称前缀匹配
+        // 匹配显式服务名、标签或连接名称。
         return _connections.Values
             .Where(c => c.State == ExtendedConnectionState.Connected &&
-                       (c.Tags.TryGetValue("service", out var svc) && string.Equals(svc, serviceName, StringComparison.OrdinalIgnoreCase) ||
+                       (string.Equals(c.Descriptor?.ServiceName, serviceName, StringComparison.OrdinalIgnoreCase) ||
+                        c.Tags.TryGetValue("service", out var svc) && string.Equals(svc, serviceName, StringComparison.OrdinalIgnoreCase) ||
                         c.Tags.TryGetValue("serviceName", out var sn) && string.Equals(sn, serviceName, StringComparison.OrdinalIgnoreCase) ||
                         c.Descriptor?.Name?.Contains(serviceName, StringComparison.OrdinalIgnoreCase) == true))
             .ToList();

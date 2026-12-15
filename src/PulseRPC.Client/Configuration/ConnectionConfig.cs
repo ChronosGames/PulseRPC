@@ -15,7 +15,7 @@ public sealed class ConnectionConfig
     public string Name { get; set; } = string.Empty;
 
     /// <summary>
-    /// 服务名称（用于服务发现）
+    /// 服务名称（用于连接路由，仍需显式指定端点）
     /// </summary>
     public string? ServiceName { get; set; }
 
@@ -107,26 +107,6 @@ public sealed class ConnectionConfig
     }
 
     /// <summary>
-    /// 创建服务发现连接配置
-    /// </summary>
-    public static ConnectionConfig Service(
-        string name,
-        string serviceName,
-        TransportType transport = TransportType.TCP,
-        ConnectionLifetime lifetime = ConnectionLifetime.Session,
-        Dictionary<string, string>? tags = null)
-    {
-        return new ConnectionConfig
-        {
-            Name = name,
-            ServiceName = serviceName,
-            Transport = transport,
-            Lifetime = lifetime,
-            Tags = tags ?? new Dictionary<string, string>()
-        };
-    }
-
-    /// <summary>
     /// 转换为 ConnectionDescriptor
     /// </summary>
     public ConnectionDescriptor ToDescriptor()
@@ -170,12 +150,12 @@ public sealed class ConnectionConfig
         if (string.IsNullOrWhiteSpace(Name))
             errors.Add("连接名称不能为空");
 
-        // 必须指定服务名称或主机端口
-        bool hasServiceName = !string.IsNullOrWhiteSpace(ServiceName);
         bool hasHostPort = !string.IsNullOrWhiteSpace(Host) && Port.HasValue;
+        if (!hasHostPort)
+            errors.Add("客户端需要显式主机和端口，请先解析服务名");
 
-        if (!hasServiceName && !hasHostPort)
-            errors.Add("必须指定服务名称或主机端口");
+        if (Options != null && !Options.Matches(Transport))
+            errors.Add("传输选项与连接协议不匹配");
 
         if (hasHostPort)
         {

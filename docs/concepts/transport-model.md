@@ -118,18 +118,23 @@ finally
 
 `GetHub<T>()` 由 Client Source Generator 提供；契约需继承 `IPulseHub`，并在客户端程序集使用 `PulseClientGeneration` 声明生成目标。完整接线见 [HelloRPC Client](../../samples/HelloRPC/HelloRPC.Client/)。
 
-### 当前不支持的 Builder 能力
+### 配置和连接生命周期
 
-以下已发布入口尚未接入传输主路径，现带有 `[Obsolete]`，并在 `Build()` 时 fail-fast：
+客户端要求显式主机和端口。使用服务发现时，先在应用层解析端点，再通过
+`ConnectionDescriptor.CreateTcp` 或 `CreateKcp` 创建连接。仅提供 `ServiceName` 会在校验时失败。
+服务名可与端点一起设置，供 `GetServiceConnections` 和路由匹配使用。服务端集群的成员发现不受影响。
 
-| 入口 | 当前状态 |
-|---|---|
-| `WithAuthentication` | 尚未接入客户端握手，不能保证令牌发送 |
-| `WithConnectionPooling` | 尚未接入 `ConnectionManager` |
-| `WithRetryPolicy` | 尚未接入连接或请求执行路径 |
-| `WithLoadBalancing(strategy, options)` 的松散 `options` | 只有 `strategy` 生效；非空松散选项会失败 |
+Builder 在构建时复制连接描述。建连时通道保留名称、标签、权重和策略的快照。
+不同 ID 的连接可以并行握手，同一 ID 只能注册一次。需要动态调整权重时使用
+`ClientOptions.LoadBalancing.WeightProvider`，或更新已连接通道的 `Descriptor.Weight`。
 
-不要通过这些入口表达安全性或可靠性承诺。认证接线完成前，应在应用层或受控网关建立身份边界。
+每条连接优先使用 `ConnectionDescriptor.TransportOptions`，否则使用 `WithTransportOptions` 提供的同类型默认配置。
+默认配置也适用于客户端初始化后创建的连接。通过传输选项配置 `AutoReconnect`、`ReconnectInterval`
+和 `MaxReconnectAttempts`。成功握手后重置重试计数，主动断开或释放会取消重连。
+
+`WithAuthentication`、`WithConnectionPooling` 和 `WithRetryPolicy` 已移除。
+认证请使用[业务登录或受控网关](../guides/authentication.md)。
+`WithLoadBalancing(strategy, options)` 的非空选项字典会在构建时被拒绝，请使用强类型配置。
 
 ## TCP 与 KCP
 
@@ -205,7 +210,7 @@ wire；V2 保留原版本化信封和外层 `byte[]` 包装。V2 的完整数组
 避免关闭回调等待自身。清理故障会保留，但不应替换触发关闭的原始 RPC 失败或阻止新连接恢复。
 
 `KcpTransportOptions.ConversationId` 默认每份配置随机生成一个 32 位会话 ID，不使用固定的 `1`。
-每个客户端连接应创建独立配置；复用配置或显式指定 ID 时，需要避免同一监听器上的活跃会话冲突。
+通过客户端连接管理器建连时，每条连接独立复制配置并生成默认会话 ID。显式指定的 ID 会保留。直接构造底层传输或显式指定 ID 时，调用方应避免同一监听器上的活跃会话冲突。
 随机 ID 不保证绝对唯一；服务端仍拒绝其他端点接管已有 ID，发生冲突时应创建新连接和新配置。
 同一 UDP 端点完成协商的合法新 ID 视为新会话，替换旧会话；被其他端点占用的 ID 仍拒绝。
 现有 wire 没有会话 epoch，无法保证识别所有迟到的合法旧握手；旧数据帧与合法新会话握手的处理不同。

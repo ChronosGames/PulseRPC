@@ -10,13 +10,8 @@ namespace PulseRPC.Client.Transport;
 /// </summary>
 public class TcpClientTransport : TcpTransport, IClientTransport, IAbortableClientTransport
 {
-    private int _reconnectAttempts;
-    private int _reconnectScheduled;
-    private readonly object _reconnectSync = new();
-    private Timer? _reconnectTimer;
-    private Task? _reconnectTask;
+    private readonly ReconnectScheduler _reconnect;
     private readonly SemaphoreSlim _connectLock = new(1, 1);
-    private bool _manualDisconnect;
     private string? _host;
     private int _port;
     private DateTime _connectedAt;
@@ -32,7 +27,10 @@ public class TcpClientTransport : TcpTransport, IClientTransport, IAbortableClie
         _id = id;
         _connectedAt = DateTime.UtcNow;
         _lastActivityAt = DateTime.UtcNow;
-        StateChanged += OnTransportStateChanged;
+        _reconnect = new ReconnectScheduler(_options,
+            token => ConnectCoreAsync(_host!, _port, token, reconnecting: true),
+            reason => ChangeStateWithConnectionEvents(ConnectionState.Reconnecting, reason));
+        StateChanged += _reconnect.OnStateChanged;
     }
 
     // ITransportConnection properties
@@ -50,8 +48,12 @@ public class TcpClientTransport : TcpTransport, IClientTransport, IAbortableClie
     /// <summary>
     /// 连接到服务器
     /// </summary>
-    public async Task ConnectAsync(string host, int port, CancellationToken cancellationToken = default)
+    public Task ConnectAsync(string host, int port, CancellationToken cancellationToken = default)
+        => ConnectCoreAsync(host, port, cancellationToken, reconnecting: false);
+
+    private async Task ConnectCoreAsync(string host, int port, CancellationToken cancellationToken, bool reconnecting)
     {
+        if (_disposed) throw new ObjectDisposedException(nameof(TcpClientTransport));
         await _connectLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -60,15 +62,18 @@ public class TcpClientTransport : TcpTransport, IClientTransport, IAbortableClie
                 return;
             }
 
-            _manualDisconnect = false;
+            if (!reconnecting) _reconnect.Start();
+            cancellationToken.ThrowIfCancellationRequested();
             _host = host;
             _port = port;
-            ResetHandshakeState();
-            ChangeStateWithConnectionEvents(ConnectionState.Connecting);
-
-            // 创建新的Socket
+            // 旧接收循环退出时会关闭 _socket，必须在替换套接字和握手状态前等它退出。
             _stream?.Dispose();
             _socket?.Dispose();
+            if (_receiveTask != null)
+                await _receiveTask.ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            ResetHandshakeState();
+            ChangeStateWithConnectionEvents(ConnectionState.Connecting);
             _socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
 
             // 设置Socket选项（重要：NoDelay 禁用 Nagle 算法，避免小包延迟）
@@ -97,10 +102,6 @@ public class TcpClientTransport : TcpTransport, IClientTransport, IAbortableClie
             _connectedAt = DateTime.UtcNow;
             ChangeStateWithConnectionEvents(ConnectionState.Connected);
 
-            // 重置重连次数
-            _reconnectAttempts = 0;
-            CancelReconnect();
-
             // 启动接收循环
             _receiveTask = ReceiveLoopAsync();
 
@@ -109,7 +110,6 @@ public class TcpClientTransport : TcpTransport, IClientTransport, IAbortableClie
             if (!handshakeSuccess)
             {
                 _logger.LogError("发送握手请求失败");
-                ChangeStateWithConnectionEvents(ConnectionState.Failed, "握手失败");
                 throw new InvalidOperationException("握手失败");
             }
 
@@ -118,14 +118,20 @@ public class TcpClientTransport : TcpTransport, IClientTransport, IAbortableClie
             if (!handshakeCompleted)
             {
                 _logger.LogError("握手超时或被拒绝");
-                ChangeStateWithConnectionEvents(ConnectionState.Failed, "握手超时或被拒绝");
                 throw new InvalidOperationException("握手超时或被拒绝");
             }
 
             // 握手完成后启动发送任务（高并发发送优化）
+            _reconnect.Connected();
             StartSendTask();
 
             _logger.LogInformation("已连接到服务器并完成握手: {Host}:{Port}", host, port);
+        }
+        catch (Exception) when (cancellationToken.IsCancellationRequested)
+        {
+            if (!reconnecting)
+                await DisconnectAsync().ConfigureAwait(false);
+            throw new OperationCanceledException(cancellationToken);
         }
         catch (Exception ex)
         {
@@ -146,8 +152,7 @@ public class TcpClientTransport : TcpTransport, IClientTransport, IAbortableClie
     /// </summary>
     public Task DisconnectAsync(CancellationToken cancellationToken = default)
     {
-        _manualDisconnect = true;
-        CancelReconnect();
+        _ = _reconnect.Stop();
 
         if (_state is ConnectionState.Disconnected or ConnectionState.Disconnecting)
         {
@@ -158,7 +163,6 @@ public class TcpClientTransport : TcpTransport, IClientTransport, IAbortableClie
 
         try
         {
-            // 取消自动重连
             // 关闭Socket
             if (_socket?.Connected == true)
             {
@@ -186,8 +190,7 @@ public class TcpClientTransport : TcpTransport, IClientTransport, IAbortableClie
 
     void IAbortableClientTransport.Abort()
     {
-        _manualDisconnect = true;
-        CancelReconnect();
+        _ = _reconnect.Stop();
 
         if (_state is not ConnectionState.Disconnected and not ConnectionState.Disconnecting)
         {
@@ -211,93 +214,6 @@ public class TcpClientTransport : TcpTransport, IClientTransport, IAbortableClie
         {
             _stream?.Dispose();
             ChangeStateWithConnectionEvents(ConnectionState.Disconnected, "Abortive disconnect");
-        }
-    }
-
-    /// <summary>
-    /// 启动重连
-    /// </summary>
-    private void StartReconnect()
-    {
-        if (!_options.AutoReconnect || _manualDisconnect || _disposed || _host is null ||
-            (_options.MaxReconnectAttempts != 0 && _reconnectAttempts >= _options.MaxReconnectAttempts) ||
-            Interlocked.CompareExchange(ref _reconnectScheduled, 1, 0) != 0)
-        {
-            return;
-        }
-
-        _reconnectAttempts++;
-        var maxAttempts = _options.MaxReconnectAttempts == 0
-            ? "∞"
-            : _options.MaxReconnectAttempts.ToString();
-
-        ChangeStateWithConnectionEvents(ConnectionState.Reconnecting, $"尝试重连({_reconnectAttempts}/{maxAttempts})");
-
-        lock (_reconnectSync)
-        {
-            if (_manualDisconnect || _disposed)
-            {
-                Interlocked.Exchange(ref _reconnectScheduled, 0);
-                return;
-            }
-
-            _reconnectTimer?.Dispose();
-            _reconnectTimer = new Timer(
-                static state => ((TcpClientTransport)state!).ScheduleReconnect(),
-                this,
-                _options.ReconnectInterval,
-                Timeout.Infinite);
-        }
-    }
-
-    private void ScheduleReconnect()
-    {
-        lock (_reconnectSync)
-        {
-            if (_manualDisconnect || _disposed)
-            {
-                return;
-            }
-
-            _reconnectTask = ReconnectAsync();
-        }
-    }
-
-    private async Task ReconnectAsync()
-    {
-        Interlocked.Exchange(ref _reconnectScheduled, 0);
-        _reconnectTimer?.Dispose();
-        _reconnectTimer = null;
-        if (_manualDisconnect || _disposed || _host is null)
-        {
-            return;
-        }
-
-        try
-        {
-            await ConnectAsync(_host, _port).ConfigureAwait(false);
-        }
-        catch
-        {
-            // ConnectAsync 的失败状态会安排下一次受上限约束的重连。
-        }
-    }
-
-    private void OnTransportStateChanged(object? sender, TransportStateEventArgs args)
-    {
-        if (args.CurrentState is ConnectionState.Failed or ConnectionState.Disconnected)
-        {
-            StartReconnect();
-        }
-    }
-
-    private void CancelReconnect()
-    {
-        lock (_reconnectSync)
-        {
-            Interlocked.Exchange(ref _reconnectScheduled, 0);
-            _reconnectTimer?.Dispose();
-            _reconnectTimer = null;
         }
     }
 
@@ -424,17 +340,9 @@ public class TcpClientTransport : TcpTransport, IClientTransport, IAbortableClie
     /// </summary>
     public override void Dispose()
     {
-        _manualDisconnect = true;
-        StateChanged -= OnTransportStateChanged;
-        CancelReconnect();
+        if (_disposed) return;
+        StateChanged -= _reconnect.OnStateChanged;
+        _ = _reconnect.DisposeAfterStopAsync(_connectLock, _handshakeSemaphore);
         base.Dispose();
-        Task? reconnectTask;
-        lock (_reconnectSync)
-        {
-            reconnectTask = _reconnectTask;
-        }
-        reconnectTask?.GetAwaiter().GetResult();
-        _handshakeSemaphore.Dispose();
-        _connectLock.Dispose();
     }
 }

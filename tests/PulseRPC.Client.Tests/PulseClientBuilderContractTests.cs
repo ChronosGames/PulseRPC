@@ -35,6 +35,11 @@ public class PulseClientBuilderContractTests
     public void RemovedCompatibilityModels_MustNotBeResolvable()
     {
         var assembly = typeof(ClientOptions).Assembly;
+        Assert.Null(assembly.GetType("PulseRPC.Client.Channels.TransportChannelOptions"));
+        Assert.Null(typeof(ITransport).Assembly.GetType("PulseRPC.Channels.ITransportChannelPool"));
+        Assert.Null(typeof(ITransport).Assembly.GetType("PulseRPC.Channels.TransportChannelPool"));
+        Assert.Null(typeof(TcpClientTransport).BaseType!.Assembly.GetType("PulseRPC.Shared.LargePacketHandler"));
+        Assert.Null(typeof(TcpClientTransport).BaseType!.Assembly.GetType("PulseRPC.Abstractions.Transport.Batching.BatchedTransport"));
         Assert.Null(assembly.GetType("PulseRPC.Client.Configuration.ClientPresets"));
         Assert.Null(assembly.GetType("PulseRPC.Client.Configuration.ChannelPresets"));
         Assert.Null(assembly.GetType("PulseRPC.Client.Configuration.ConnectionPoolOptions"));
@@ -47,6 +52,9 @@ public class PulseClientBuilderContractTests
     {
         Assert.Null(typeof(PulseClientBuilder).GetMethod("UseDefaults"));
         Assert.Null(typeof(PulseClientBuilder).GetMethod("UseGameClientPreset"));
+        Assert.Null(typeof(PulseClientBuilder).GetMethod("AddServiceConnection"));
+        Assert.Null(typeof(ConnectionDescriptor).GetMethod("CreateService"));
+        Assert.Null(typeof(ConnectionConfig).GetMethod("Service"));
         Assert.Null(typeof(PulseClientBuilder).GetMethod("WithConnectionPooling"));
         Assert.Null(typeof(PulseClientBuilder).GetMethod("WithRetryPolicy"));
         Assert.Null(typeof(PulseClientBuilder).GetMethod("WithAuthentication"));
@@ -107,6 +115,16 @@ public class PulseClientBuilderContractTests
 
         var exception = Assert.Throws<InvalidOperationException>(() => builder.Build());
         Assert.Contains("虚拟节点", exception.Message);
+    }
+
+    [Fact]
+    public void TransportOptions_MustMatchTheSelectedProtocol()
+    {
+        var tcp = ConnectionDescriptor.CreateTcp("tcp", "tcp", "127.0.0.1", 9090);
+        tcp.TransportOptions = new KcpTransportOptions();
+        Assert.False(tcp.Validate().IsValid);
+        Assert.Throws<ArgumentException>(() =>
+            new PulseClientBuilder().WithTransportOptions(TransportType.KCP, new TcpTransportOptions()));
     }
 
     [Fact]

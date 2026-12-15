@@ -25,9 +25,7 @@ public class ServerConnectionManager : IDisposable
         _loggerFactory = loggerFactory;
         _logger = loggerFactory.CreateLogger<ServerConnectionManager>();
 
-        // 使用预设配置创建 PulseClient 实例
         _client = new PulseClientBuilder()
-            .UseGameClientPreset()              // 使用游戏客户端预设（低延迟优化）
             .WithLogging(loggerFactory)
             .Configure(options => options.Name = "DistributedGameClient")
             .Build();
@@ -169,7 +167,7 @@ public class ServerConnectionManager : IDisposable
     /// <param name="targetServerId">服务器ID，如果为空则使用当前活动的服务器</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>服务代理实例</returns>
-    public async ValueTask<THub?> GetHubAsync<THub>(
+    public async ValueTask<THub> GetHubAsync<THub>(
         string targetServerId,
         CancellationToken cancellationToken = default)
         where THub : class, IPulseHub

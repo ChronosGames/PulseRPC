@@ -1,6 +1,5 @@
 using DistributedGameApp.Infrastructure.Consul;
 using Microsoft.Extensions.Logging;
-using PulseRPC.Authentication;
 using System.Collections.Concurrent;
 
 namespace DistributedGameApp.Infrastructure.ServiceClient;
@@ -17,7 +16,6 @@ public class ServiceConnectionManager : IAsyncDisposable
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger<ServiceConnectionManager> _logger;
     private readonly string _serviceTypeName; // "BackendServer", "BattleServer", "GameServer" etc.
-    private readonly IAuthenticationProvider? _authenticationProvider;
 
     private readonly ConcurrentDictionary<string, ServiceConnection> _connections = new();
     private bool _isInitialized;
@@ -36,14 +34,12 @@ public class ServiceConnectionManager : IAsyncDisposable
     public ServiceConnectionManager(
         ConsulServiceDiscovery serviceDiscovery,
         ILoggerFactory loggerFactory,
-        string serviceTypeName,
-        IAuthenticationProvider? authenticationProvider = null)
+        string serviceTypeName)
     {
         _serviceDiscovery = serviceDiscovery ?? throw new ArgumentNullException(nameof(serviceDiscovery));
         _loggerFactory = loggerFactory ?? throw new ArgumentNullException(nameof(loggerFactory));
         _logger = loggerFactory.CreateLogger<ServiceConnectionManager>();
         _serviceTypeName = serviceTypeName ?? throw new ArgumentNullException(nameof(serviceTypeName));
-        _authenticationProvider = authenticationProvider;
     }
 
     /// <summary>
@@ -208,7 +204,7 @@ public class ServiceConnectionManager : IAsyncDisposable
             try
             {
                 var connectionLogger = _loggerFactory.CreateLogger<ServiceConnection>();
-                var connection = new ServiceConnection(service, connectionLogger, _authenticationProvider);
+                var connection = new ServiceConnection(service, connectionLogger);
 
                 var success = await connection.ConnectAsync(cancellationToken);
 

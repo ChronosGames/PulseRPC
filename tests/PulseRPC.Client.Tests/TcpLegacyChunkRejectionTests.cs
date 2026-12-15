@@ -10,8 +10,12 @@ namespace PulseRPC.Client.Tests;
 
 public sealed class TcpLegacyChunkRejectionTests
 {
-    [Fact]
-    public async Task LegacyChunkFrame_MustDisconnectWithoutCreatingPacketState()
+    [Theory]
+    [InlineData(0x0001)]
+    [InlineData(0x0004)]
+    [InlineData(0x0008)]
+    [InlineData(0x0020)]
+    public async Task UnsupportedFrameFlags_MustDisconnectBeforeReadingBody(ushort flags)
     {
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -19,9 +23,9 @@ public sealed class TcpLegacyChunkRejectionTests
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
         using var testTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var releaseServer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var serverTask = RunServerAsync(listener, releaseServer.Task, testTimeout.Token);
+        var serverTask = RunServerAsync(listener, flags, releaseServer.Task, testTimeout.Token);
 
-        using var transport = new InspectableTcpClientTransport(
+        using var transport = new TcpClientTransport(
             "legacy-chunk-test",
             new TcpTransportOptions
             {
@@ -43,8 +47,6 @@ public sealed class TcpLegacyChunkRejectionTests
         {
             await transport.ConnectAsync(IPAddress.Loopback.ToString(), port, testTimeout.Token);
             await disconnected.Task.WaitAsync(TimeSpan.FromSeconds(2));
-
-            Assert.Equal(0, transport.PacketStatistics.ActivePackets);
         }
         finally
         {
@@ -53,52 +55,9 @@ public sealed class TcpLegacyChunkRejectionTests
         }
     }
 
-    [Theory]
-    [InlineData(-1, 0)]
-    [InlineData(0, 0)]
-    [InlineData(2, -1)]
-    [InlineData(2, 2)]
-    [InlineData(4097, 0)]
-    [InlineData(int.MaxValue, 0)]
-    public void LargePacketHandler_InvalidChunkMetadata_MustRejectWithoutCreatingState(
-        int totalChunks,
-        int chunkIndex)
-    {
-        using var handler = new LargePacketHandler();
-        var header = new ChunkHeader(
-            chunkId: 42,
-            chunkIndex,
-            totalChunks,
-            chunkSize: 1);
-
-        var accepted = handler.ProcessChunk(header, new byte[] { 0x2A }, out var completed);
-
-        Assert.False(accepted);
-        Assert.True(completed.IsEmpty);
-        Assert.Equal(0, handler.GetStatistics().ActivePackets);
-    }
-
-    [Fact]
-    public void LargePacketHandler_ValidOutOfOrderChunks_MustReassembleWithinLimit()
-    {
-        using var handler = new LargePacketHandler();
-
-        Assert.False(handler.ProcessChunk(
-            new ChunkHeader(42, chunkIndex: 1, totalChunks: 2, chunkSize: 2),
-            new byte[] { 3, 4 },
-            out _));
-
-        Assert.True(handler.ProcessChunk(
-            new ChunkHeader(42, chunkIndex: 0, totalChunks: 2, chunkSize: 2),
-            new byte[] { 1, 2 },
-            out var completed));
-
-        Assert.Equal(new byte[] { 1, 2, 3, 4 }, completed.ToArray());
-        Assert.Equal(0, handler.GetStatistics().ActivePackets);
-    }
-
     private static async Task RunServerAsync(
         TcpListener listener,
+        ushort flags,
         Task releaseTask,
         CancellationToken cancellationToken)
     {
@@ -122,19 +81,11 @@ public sealed class TcpLegacyChunkRejectionTests
             ProtocolConstants.HandshakeResponseFlag,
             cancellationToken);
 
-        var chunkBody = new byte[ChunkHeader.Size + 1];
-        BinaryPrimitives.WriteInt32LittleEndian(chunkBody.AsSpan(0, 4), 7);
-        BinaryPrimitives.WriteInt32LittleEndian(chunkBody.AsSpan(4, 4), 0);
-        BinaryPrimitives.WriteInt32LittleEndian(chunkBody.AsSpan(8, 4), int.MaxValue);
-        BinaryPrimitives.WriteInt32LittleEndian(chunkBody.AsSpan(12, 4), 1);
-        chunkBody[^1] = 0x7F;
-
-        await WriteFrameAsync(
-            stream,
-            chunkBody,
-            messageId: 0,
-            FrameHeader.FlagChunked,
-            cancellationToken);
+        var header = new byte[FrameHeader.Size];
+        BinaryPrimitives.WriteUInt16LittleEndian(header, ProtocolConstants.ProtocolMagic);
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(2), 1024);
+        BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(8), flags);
+        await stream.WriteAsync(header, cancellationToken);
 
         await releaseTask.WaitAsync(cancellationToken);
     }
@@ -186,15 +137,5 @@ public sealed class TcpLegacyChunkRejectionTests
         BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(8, 2), flags);
         body.CopyTo(frame, FrameHeader.Size);
         await stream.WriteAsync(frame, cancellationToken);
-    }
-
-    private sealed class InspectableTcpClientTransport : TcpClientTransport
-    {
-        public InspectableTcpClientTransport(string id, TcpTransportOptions options)
-            : base(id, options)
-        {
-        }
-
-        public PacketHandlerStatistics PacketStatistics => _packetHandler.GetStatistics();
     }
 }

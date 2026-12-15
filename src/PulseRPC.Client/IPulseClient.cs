@@ -294,7 +294,7 @@ public interface IPulseClientBuilder
     IPulseClientBuilder WithSerializer(ISerializerProvider serializerProvider);
 
     /// <summary>
-    /// 配置传输选项
+    /// 配置初始和动态连接的默认传输选项，单连接配置优先。
     /// </summary>
     IPulseClientBuilder WithTransportOptions(TransportType transportType, TransportOptions options);
 

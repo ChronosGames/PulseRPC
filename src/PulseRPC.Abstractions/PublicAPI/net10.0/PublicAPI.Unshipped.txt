@@ -50,3 +50,130 @@ PulseRPC.Shared.TcpTransportOptions.MaxBufferedReceiveBytes.get -> long
 PulseRPC.Shared.TcpTransportOptions.MaxBufferedReceiveBytes.set -> void
 PulseRPC.Shared.TcpTransportOptions.ReceiveBodyTimeout.get -> System.TimeSpan
 PulseRPC.Shared.TcpTransportOptions.ReceiveBodyTimeout.set -> void
+*REMOVED*const PulseRPC.Abstractions.Transport.Batching.TransportMetrics.MeterName = "PulseRPC.Shared" -> string!
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BackpressureLevel
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BackpressureLevel.None = 0 -> PulseRPC.Abstractions.Transport.Batching.BackpressureLevel
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BackpressureLevel.Reject = 2 -> PulseRPC.Abstractions.Transport.Batching.BackpressureLevel
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BackpressureLevel.Throttle = 1 -> PulseRPC.Abstractions.Transport.Batching.BackpressureLevel
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BackpressureRejectedException
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BackpressureRejectedException.BackpressureRejectedException(PulseRPC.Abstractions.Transport.Batching.BackpressureLevel level, int queueDepth, int capacity, System.Exception! innerException) -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BackpressureRejectedException.BackpressureRejectedException(PulseRPC.Abstractions.Transport.Batching.BackpressureLevel level, int queueDepth, int capacity) -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BackpressureRejectedException.Capacity.get -> int
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BackpressureRejectedException.Level.get -> PulseRPC.Abstractions.Transport.Batching.BackpressureLevel
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BackpressureRejectedException.QueueDepth.get -> int
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.BackpressureStrategy.get -> PulseRPC.Abstractions.Transport.Batching.TransportBackpressureStrategy
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.BackpressureStrategy.set -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.BatchedTransportOptions() -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.BatchSizeThreshold.get -> int
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.BatchSizeThreshold.set -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.BatchThreshold.get -> int
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.BatchThreshold.set -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.EnableAdaptiveBatching.get -> bool
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.EnableAdaptiveBatching.set -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.EnableMetrics.get -> bool
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.EnableMetrics.set -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.FlushInterval.get -> System.TimeSpan
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.FlushInterval.set -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.HysteresisThreshold.get -> double
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.HysteresisThreshold.set -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.QueueCapacity.get -> int
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.QueueCapacity.set -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.RejectThreshold.get -> double
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.RejectThreshold.set -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.ThrottleThreshold.get -> double
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.ThrottleThreshold.set -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.TransportId.get -> string!
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.TransportId.set -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions.Validate() -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.IBatchedTransport
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.IBatchedTransport.BackpressureLevel.get -> PulseRPC.Abstractions.Transport.Batching.BackpressureLevel
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.IBatchedTransport.FlushAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.IBatchedTransport.GetMetrics() -> PulseRPC.Abstractions.Transport.Batching.TransportMetricsSnapshot!
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.IBatchedTransport.PendingSendCount.get -> int
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportBackpressureController
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportBackpressureController.Capacity.get -> int
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportBackpressureController.CurrentLevel.get -> PulseRPC.Abstractions.Transport.Batching.BackpressureLevel
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportBackpressureController.Reset() -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportBackpressureController.ShouldReject(int currentQueueDepth, PulseRPC.Abstractions.Transport.Batching.TransportBackpressureStrategy strategy) -> bool
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportBackpressureController.TransportBackpressureController(int capacity, double throttleThreshold = 0.7, double rejectThreshold = 0.9, double hysteresis = 0.1) -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportBackpressureController.Update(int currentQueueDepth) -> PulseRPC.Abstractions.Transport.Batching.BackpressureLevel
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportBackpressureStrategy
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportBackpressureStrategy.Block = 0 -> PulseRPC.Abstractions.Transport.Batching.TransportBackpressureStrategy
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportBackpressureStrategy.DropNewest = 2 -> PulseRPC.Abstractions.Transport.Batching.TransportBackpressureStrategy
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportBackpressureStrategy.DropOldest = 1 -> PulseRPC.Abstractions.Transport.Batching.TransportBackpressureStrategy
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportBackpressureStrategy.Reject = 3 -> PulseRPC.Abstractions.Transport.Batching.TransportBackpressureStrategy
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetrics
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetrics.Dispose() -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetrics.Flush() -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetrics.GetSnapshot() -> PulseRPC.Abstractions.Transport.Batching.TransportMetricsSnapshot!
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetrics.RecordBatchFlushed(int batchSize) -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetrics.RecordBytesSent(int bytes) -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetrics.RecordSendError() -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetrics.RecordSendLatency(System.TimeSpan latency) -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetrics.RecordSendRejected() -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetrics.RecordSendRequest() -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetrics.TransportMetrics(string! transportId = "", System.Func<int>? getPendingQueueDepth = null, System.Func<int>? getBackpressureLevel = null) -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetricsSnapshot
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetricsSnapshot.BackpressureLevel.get -> PulseRPC.Abstractions.Transport.Batching.BackpressureLevel
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetricsSnapshot.BackpressureLevel.set -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetricsSnapshot.BatchesFlushed.get -> long
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetricsSnapshot.BatchesFlushed.set -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetricsSnapshot.BytesSent.get -> long
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetricsSnapshot.BytesSent.set -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetricsSnapshot.PendingQueueDepth.get -> int
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetricsSnapshot.PendingQueueDepth.set -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetricsSnapshot.SendErrors.get -> long
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetricsSnapshot.SendErrors.set -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetricsSnapshot.SendRejected.get -> long
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetricsSnapshot.SendRejected.set -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetricsSnapshot.SendRequests.get -> long
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetricsSnapshot.SendRequests.set -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetricsSnapshot.TransportId.get -> string!
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetricsSnapshot.TransportId.set -> void
+*REMOVED*PulseRPC.Abstractions.Transport.Batching.TransportMetricsSnapshot.TransportMetricsSnapshot() -> void
+*REMOVED*PulseRPC.Channels.ITransportChannelPool
+*REMOVED*PulseRPC.Channels.ITransportChannelPool.Clear() -> void
+*REMOVED*PulseRPC.Channels.ITransportChannelPool.Contains(string! connectionId) -> bool
+*REMOVED*PulseRPC.Channels.ITransportChannelPool.Count.get -> int
+*REMOVED*PulseRPC.Channels.ITransportChannelPool.GetAllChannels() -> System.Collections.Generic.IReadOnlyCollection<PulseRPC.Channels.ITransportChannel!>!
+*REMOVED*PulseRPC.Channels.ITransportChannelPool.GetAllConnectionIds() -> System.Collections.Generic.IReadOnlyCollection<string!>!
+*REMOVED*PulseRPC.Channels.ITransportChannelPool.GetChannel(string! connectionId) -> PulseRPC.Channels.ITransportChannel?
+*REMOVED*PulseRPC.Channels.ITransportChannelPool.Register(string! connectionId, PulseRPC.Channels.ITransportChannel! channel) -> void
+*REMOVED*PulseRPC.Channels.ITransportChannelPool.Unregister(string! connectionId) -> bool
+*REMOVED*PulseRPC.Channels.TransportChannelPool
+*REMOVED*PulseRPC.Channels.TransportChannelPool.Clear() -> void
+*REMOVED*PulseRPC.Channels.TransportChannelPool.Contains(string! connectionId) -> bool
+*REMOVED*PulseRPC.Channels.TransportChannelPool.Count.get -> int
+*REMOVED*PulseRPC.Channels.TransportChannelPool.GetAllChannels() -> System.Collections.Generic.IReadOnlyCollection<PulseRPC.Channels.ITransportChannel!>!
+*REMOVED*PulseRPC.Channels.TransportChannelPool.GetAllConnectionIds() -> System.Collections.Generic.IReadOnlyCollection<string!>!
+*REMOVED*PulseRPC.Channels.TransportChannelPool.GetChannel(string! connectionId) -> PulseRPC.Channels.ITransportChannel?
+*REMOVED*PulseRPC.Channels.TransportChannelPool.Register(string! connectionId, PulseRPC.Channels.ITransportChannel! channel) -> void
+*REMOVED*PulseRPC.Channels.TransportChannelPool.TransportChannelPool() -> void
+*REMOVED*PulseRPC.Channels.TransportChannelPool.Unregister(string! connectionId) -> bool
+*REMOVED*PulseRPC.Messaging.ConnectionStateChangedEventArgs
+*REMOVED*PulseRPC.Messaging.ConnectionStateChangedEventArgs.ConnectionId.get -> string!
+*REMOVED*PulseRPC.Messaging.ConnectionStateChangedEventArgs.ConnectionId.set -> void
+*REMOVED*PulseRPC.Messaging.ConnectionStateChangedEventArgs.ConnectionStateChangedEventArgs() -> void
+*REMOVED*PulseRPC.Messaging.ConnectionStateChangedEventArgs.Context.get -> System.Collections.Generic.Dictionary<string!, object!>!
+*REMOVED*PulseRPC.Messaging.ConnectionStateChangedEventArgs.Context.set -> void
+*REMOVED*PulseRPC.Messaging.ConnectionStateChangedEventArgs.CurrentState.get -> PulseRPC.Messaging.ExtendedConnectionState
+*REMOVED*PulseRPC.Messaging.ConnectionStateChangedEventArgs.CurrentState.set -> void
+*REMOVED*PulseRPC.Messaging.ConnectionStateChangedEventArgs.Exception.get -> System.Exception?
+*REMOVED*PulseRPC.Messaging.ConnectionStateChangedEventArgs.Exception.set -> void
+*REMOVED*PulseRPC.Messaging.ConnectionStateChangedEventArgs.PreviousState.get -> PulseRPC.Messaging.ExtendedConnectionState
+*REMOVED*PulseRPC.Messaging.ConnectionStateChangedEventArgs.PreviousState.set -> void
+*REMOVED*PulseRPC.Messaging.ConnectionStateChangedEventArgs.Reason.get -> string?
+*REMOVED*PulseRPC.Messaging.ConnectionStateChangedEventArgs.Reason.set -> void
+*REMOVED*PulseRPC.Messaging.ConnectionStateChangedEventArgs.Timestamp.get -> System.DateTime
+*REMOVED*PulseRPC.Messaging.ConnectionStateChangedEventArgs.Timestamp.set -> void
+*REMOVED*PulseRPC.Shared.TcpTransportOptions.ConnectTimeout.get -> System.TimeSpan
+*REMOVED*PulseRPC.Shared.TcpTransportOptions.ConnectTimeout.set -> void
+*REMOVED*PulseRPC.Shared.TransportOptions.ChunkSize.get -> int
+*REMOVED*PulseRPC.Shared.TransportOptions.ChunkSize.set -> void
+*REMOVED*PulseRPC.Shared.TransportOptions.KeepAliveInterval.get -> int
+*REMOVED*PulseRPC.Shared.TransportOptions.KeepAliveInterval.set -> void
+*REMOVED*PulseRPC.Shared.TransportOptions.SmallPacketThreshold.get -> int
+*REMOVED*PulseRPC.Shared.TransportOptions.SmallPacketThreshold.set -> void
+*REMOVED*static PulseRPC.Abstractions.Transport.Batching.TransportBackpressureController.FromOptions(PulseRPC.Abstractions.Transport.Batching.BatchedTransportOptions! options) -> PulseRPC.Abstractions.Transport.Batching.TransportBackpressureController!
+*REMOVED*static PulseRPC.Client.ConnectionDescriptor.CreateService(string! id, string! name, string! serviceName, PulseRPC.Shared.TransportType transport = PulseRPC.Shared.TransportType.TCP, PulseRPC.Client.ConnectionStrategy strategy = PulseRPC.Client.ConnectionStrategy.Session, System.Collections.Generic.Dictionary<string!, string!>? tags = null) -> PulseRPC.Client.ConnectionDescriptor!

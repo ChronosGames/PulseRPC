@@ -9,7 +9,7 @@
 | `PulseRPC.Abstractions` | 公共契约、基础类型、认证、路由、传输抽象 |
 | `PulseRPC.Client` | 客户端运行时、连接管理、负载均衡 |
 | `PulseRPC.Server` | 服务端运行时、Hub/Service 调度、集群路由 |
-| `PulseRPC.Shared` | TCP/KCP、缓冲池、批处理等共享组件 |
+| `PulseRPC.Shared` | TCP/KCP、缓冲池、发送队列等共享组件 |
 | `PulseRPC.Infrastructure` | 发现和集群成员通用基础设施 |
 | `PulseRPC.Infrastructure.*` | Consul、Etcd、Kubernetes 等后端 |
 | `PulseRPC.Backplane.Redis` | Redis Backplane 与 CAS + TTL Actor 租约存储 |
@@ -59,7 +59,6 @@
 - TCP 和节点 TCP 的 `MaxBufferedSendBytes/MaxBufferedReceiveBytes` 是 owner 内共享的活跃暂存容量配额（默认 `0`）；`ReceiveBodyTimeout` 默认 30 秒，只限制完整合法帧头之后的包体读取。预算与公开数据所有权边界见[传输模型](../concepts/transport-model.md#tcp-与-kcp)。
 - 传输抽象为 `ITransport`、`IClientTransport`、`IServerTransport`、`IServerListener`。
 - 当前帧头、握手和协议常量以 `src/PulseRPC.Abstractions/Transport/ProtocolConstants.cs` 以及 `PulseRPC.Shared` 中实现为准。
-- `TransportOptions.SmallPacketThreshold` 和 `ChunkSize` 当前保留兼容，已不作为应用层分片主路径依据。
 - `TcpNodeTransportOptions.RecvBufferSize/SendBufferSize` 控制节点连接收发缓冲，默认各 8192 字节且必须为正；大包和多路复用应在实际网络测量后调整，同时核算每连接内存。
 - `TcpNodeTransport` 是默认节点数据面，提供连接复用、实际写完成、执行 ACK、请求关联、超时隔离、断线淘汰和 node wire 能力协商；`SecurityMode` 未显式设置时 fail closed，生产必须声明并实际提供外部 mTLS。
 - node wire 当前生产版本为 v2；legacy Actor wire 默认关闭。

@@ -212,11 +212,11 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
         }
     }
 
-    private async Task ProcessSlotAsync(MessageSlot slot, ConnectionLane lane)
+    private Task ProcessSlotAsync(MessageSlot slot, ConnectionLane lane)
     {
         CancellationTokenSource? deadlineCts = null;
         var handlerToken = CancellationToken.None;
-        var bytes = slot.Payload.Length;
+        var pending = false;
 
         try
         {
@@ -225,7 +225,7 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
                 || handlerToken.IsCancellationRequested)
             {
                 Interlocked.Increment(ref _dropped);
-                return;
+                return Task.CompletedTask;
             }
 
             var timeoutMs = slot.Header?.TimeoutMs ?? 0;
@@ -236,7 +236,7 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
                 {
                     Interlocked.Increment(ref _dropped);
                     _rejectionHandler?.Invoke(slot, new TimeoutException("Request deadline expired while queued."));
-                    return;
+                    return Task.CompletedTask;
                 }
 
                 deadlineCts = CancellationTokenSource.CreateLinkedTokenSource(handlerToken);
@@ -244,32 +244,54 @@ internal sealed class MessageWorkerShard : IAsyncDisposable
                 handlerToken = deadlineCts.Token;
             }
 
-            await _messageHandler(slot, handlerToken).ConfigureAwait(false);
+            var handling = _messageHandler(slot, handlerToken);
+            if (!handling.IsCompletedSuccessfully)
+            {
+                pending = true;
+                return AwaitHandlerAsync(handling, slot, lane, handlerToken, deadlineCts);
+            }
+            handling.GetAwaiter().GetResult();
             Interlocked.Increment(ref _processed);
         }
-        catch (OperationCanceledException) when (handlerToken.IsCancellationRequested)
-        {
-            Interlocked.Increment(ref _dropped);
-        }
-        catch (Exception ex)
-        {
-            Interlocked.Increment(ref _dropped);
-            try
-            {
-                _logger.LogWarning(ex,
-                    "消息 shard 处理失败: ShardId={ShardId}, MessageId={MessageId}",
-                    _shardId,
-                    slot.MessageId);
-            }
-            catch { }
-        }
+        catch (Exception ex) { RecordFailure(slot, handlerToken, ex); }
         finally
         {
-            deadlineCts?.Dispose();
-            FinalizeSlot(slot);
-            slot = default;
-            CompleteExecution(lane, bytes);
+            if (!pending) FinishSlot(slot, lane, deadlineCts);
         }
+        return Task.CompletedTask;
+    }
+
+    private async Task AwaitHandlerAsync(ValueTask handling, MessageSlot slot, ConnectionLane lane,
+        CancellationToken handlerToken, CancellationTokenSource? deadlineCts)
+    {
+        try
+        {
+            await handling.ConfigureAwait(false);
+            Interlocked.Increment(ref _processed);
+        }
+        catch (Exception ex) { RecordFailure(slot, handlerToken, ex); }
+        finally { FinishSlot(slot, lane, deadlineCts); }
+    }
+
+    private void RecordFailure(MessageSlot slot, CancellationToken handlerToken, Exception ex)
+    {
+        Interlocked.Increment(ref _dropped);
+        if (ex is OperationCanceledException && handlerToken.IsCancellationRequested) return;
+        try
+        {
+            _logger.LogWarning(ex,
+                "消息 shard 处理失败: ShardId={ShardId}, MessageId={MessageId}",
+                _shardId,
+                slot.MessageId);
+        }
+        catch { }
+    }
+
+    private void FinishSlot(MessageSlot slot, ConnectionLane lane, CancellationTokenSource? deadlineCts)
+    {
+        deadlineCts?.Dispose();
+        FinalizeSlot(slot);
+        CompleteExecution(lane, slot.Payload.Length);
     }
 
     private void FinalizeSlot(MessageSlot slot)

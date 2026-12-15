@@ -82,7 +82,7 @@ public sealed class SerializationWriterRetentionTests
 
     private static TransportChannel CreateChannel()
         => new(new MockClientTransport(), PulseRPCSerializerProvider.Instance,
-            new TransportChannelOptions { HeartbeatInterval = TimeSpan.Zero });
+            new ChannelRuntimeOptions { HeartbeatInterval = TimeSpan.Zero });
 
     private static ArrayBufferWriter<byte>[] CachedWriters(TransportChannel channel)
     {

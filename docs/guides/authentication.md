@@ -7,7 +7,7 @@ PulseRPC 当前认证模型以连接级身份为主：业务登录或节点握�
 - `IAuthenticationContext` 定义认证身份、角色、声明和时间。
 - 服务端通道通过 `SetAuthentication` / `ClearAuthentication` 管理连接身份。
 - `[Authorize]` / `[AllowAnonymous]` 等特性由源生成路由表在运行时强制执行。
-- `PulseClientBuilder.WithAuthentication(...)` 当前尚未完整接入客户端传输握手，不能假设令牌会自动发送到服务端。
+- `PulseClientBuilder.WithAuthentication(...)` 已移除。客户端握手不会自动发送业务令牌，请使用业务登录或受控网关。
 
 ## 推荐模式
 

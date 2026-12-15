@@ -53,10 +53,10 @@ public class Phase5_ConnectToOtherNodes : IBootstrapPhase
                 ?? PulseRPCSerializerProvider.Instance;
 
             var clientBuilder = new PulseClientBuilder()
-                .WithLogging(loggerFactory)
                 .WithSerializer(serializerProvider)
                 .WithLoadBalancing(LoadBalancingStrategy.RoundRobin);
 
+            if (loggerFactory != null) clientBuilder.WithLogging(loggerFactory);
             var client = clientBuilder.Build();
             await client.InitializeAsync(cancellationToken);
 

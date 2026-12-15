@@ -21,7 +21,7 @@ public sealed class TransportChannelDispatchTests
     {
         using var transport = new MockClientTransport();
         using var channel = new TransportChannel(transport, PulseRPCSerializerProvider.Instance,
-            new TransportChannelOptions { MessageQueueCapacity = 1, HeartbeatInterval = TimeSpan.Zero });
+            new ChannelRuntimeOptions { MessageQueueCapacity = 1, HeartbeatInterval = TimeSpan.Zero });
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var subscription = channel.RegisterEventHandlerAsync(1, async (_, _) =>
@@ -55,7 +55,7 @@ public sealed class TransportChannelDispatchTests
     {
         using var transport = new MockClientTransport();
         using var channel = new TransportChannel(transport, PulseRPCSerializerProvider.Instance,
-            new TransportChannelOptions { HeartbeatInterval = TimeSpan.Zero });
+            new ChannelRuntimeOptions { HeartbeatInterval = TimeSpan.Zero });
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var subscription = channel.RegisterEventHandlerAsync(1, async (_, _) =>
@@ -82,7 +82,7 @@ public sealed class TransportChannelDispatchTests
     {
         using var transport = new MockClientTransport();
         using var channel = new TransportChannel(transport, PulseRPCSerializerProvider.Instance,
-            new TransportChannelOptions { MessageQueueCapacity = 1, HeartbeatInterval = TimeSpan.Zero });
+            new ChannelRuntimeOptions { MessageQueueCapacity = 1, HeartbeatInterval = TimeSpan.Zero });
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -191,7 +191,7 @@ public sealed class TransportChannelDispatchTests
                 return true;
             });
         using var channel = new TransportChannel(transport.Object, PulseRPCSerializerProvider.Instance,
-            new TransportChannelOptions { DefaultTimeout = TimeSpan.FromMilliseconds(50), HeartbeatInterval = TimeSpan.Zero });
+            new ChannelRuntimeOptions { DefaultTimeout = TimeSpan.FromMilliseconds(50), HeartbeatInterval = TimeSpan.Zero });
         var error = await Assert.ThrowsAsync<TimeoutException>(() => channel.InvokeHubRawAsync("GameHub", 1, new byte[] { 1 })
             .AsTask().WaitAsync(TimeSpan.FromSeconds(2)));
         Assert.Contains("sending", error.Message);
@@ -202,7 +202,7 @@ public sealed class TransportChannelDispatchTests
     {
         using var transport = new MockClientTransport();
         using var channel = new TransportChannel(transport, PulseRPCSerializerProvider.Instance,
-            new TransportChannelOptions { MessageProcessingConcurrency = 1, HeartbeatInterval = TimeSpan.Zero });
+            new ChannelRuntimeOptions { MessageProcessingConcurrency = 1, HeartbeatInterval = TimeSpan.Zero });
         using var stop = new CancellationTokenSource();
         using var handler = channel.RegisterRequestHandler(1, async (_, _) =>
             await channel.InvokeHubRawAsync("GameHub", 2, new byte[] { 1 }, stop.Token));
@@ -230,7 +230,7 @@ public sealed class TransportChannelDispatchTests
     {
         using var transport = new MockClientTransport();
         using var channel = new TransportChannel(transport, PulseRPCSerializerProvider.Instance,
-            new TransportChannelOptions { HeartbeatInterval = TimeSpan.Zero });
+            new ChannelRuntimeOptions { HeartbeatInterval = TimeSpan.Zero });
         using var release = new ManualResetEventSlim();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var observed = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);

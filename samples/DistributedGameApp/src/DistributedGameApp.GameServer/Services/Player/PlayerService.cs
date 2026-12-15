@@ -62,11 +62,6 @@ public partial class PlayerService : PulseServiceBase, IPulseServiceLifecycle
     private Position _position = new() { MapId = "default", X = 0, Y = 0, Z = 0 };
 
     /// <summary>
-    /// 在线状态
-    /// </summary>
-    private OnlineStatus _onlineStatus = OnlineStatus.Offline;
-
-    /// <summary>
     /// 最后活跃时间
     /// </summary>
     private DateTime _lastActiveTime = DateTime.UtcNow;
@@ -101,7 +96,6 @@ public partial class PlayerService : PulseServiceBase, IPulseServiceLifecycle
             _currentCharacter = characters[0]; // 默认选第一个角色
         }
 
-        _onlineStatus = OnlineStatus.Online;
         _lastActiveTime = DateTime.UtcNow;
 
         _logger.LogInformation("PlayerService started: {PlayerId}, Character: {CharacterName}",
@@ -118,8 +112,6 @@ public partial class PlayerService : PulseServiceBase, IPulseServiceLifecycle
             _currentCharacter.LastOnlineAt = DateTime.UtcNow;
             await _characterRepository.UpdateAsync(_currentCharacter);
         }
-
-        _onlineStatus = OnlineStatus.Offline;
 
         _logger.LogInformation("PlayerService stopped: {PlayerId}", PlayerId);
     }

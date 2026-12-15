@@ -401,16 +401,69 @@ public sealed class KcpClientTransportTests
             cancellationToken);
     }
 
-    private static byte[] CreateHandshakeResponse(ReadOnlySpan<byte> request)
+    [Fact]
+    public async Task Builder_DefaultKcpOptionsGiveEachConnectionAnIndependentSession()
     {
-        Assert.Equal(ConversationId, BinaryPrimitives.ReadUInt32LittleEndian(request));
+        using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        var port = ((IPEndPoint)server.Client.LocalEndPoint!).Port;
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        var options = new KcpTransportOptions { Interval = 17, EnableNetworkDiagnostics = false };
+        var first = ConnectionDescriptor.CreateKcp("a", "a", "127.0.0.1", port);
+        using var client = new Configuration.PulseClientBuilder()
+            .AddConnection(first)
+            .AddConnection(ConnectionDescriptor.CreateKcp("b", "b", "127.0.0.1", port))
+            .WithTransportOptions(TransportType.KCP, options).Build();
+        var connecting = client.InitializeAsync(stop.Token);
+        var ids = new HashSet<uint>();
+        for (var i = 0; i < 2; i++)
+        {
+            var packet = await server.ReceiveAsync(stop.Token);
+            var id = BinaryPrimitives.ReadUInt32LittleEndian(packet.Buffer);
+            ids.Add(id);
+            await server.SendAsync(CreateHandshakeResponse(packet.Buffer, id), packet.RemoteEndPoint, stop.Token);
+        }
+        await connecting;
+        Assert.Equal(2, ids.Count);
+        Assert.Null(first.TransportOptions);
+        foreach (var channel in client.Connections.GetAllConnections())
+        {
+            var actual = Assert.IsType<KcpTransportOptions>(channel.Descriptor.TransportOptions);
+            Assert.Equal(17, actual.Interval);
+            Assert.Contains(actual.ConversationId, ids);
+        }
+    }
+
+    [Fact]
+    public async Task DynamicKcpConnection_PreservesExplicitSessionAndOverridesBuilderDefaults()
+    {
+        using var server = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var client = new Configuration.PulseClientBuilder()
+            .WithTransportOptions(TransportType.KCP, new KcpTransportOptions { Interval = 19 }).Build();
+        await client.InitializeAsync(stop.Token);
+        var descriptor = ConnectionDescriptor.CreateKcp("explicit", "session", "127.0.0.1",
+            ((IPEndPoint)server.Client.LocalEndPoint!).Port);
+        descriptor.TransportOptions = new KcpTransportOptions { ConversationId = ConversationId, Interval = 11 };
+        var connecting = client.ConnectAsync(descriptor, stop.Token);
+        var packet = await server.ReceiveAsync(stop.Token);
+        await server.SendAsync(CreateHandshakeResponse(packet.Buffer), packet.RemoteEndPoint, stop.Token);
+        var channel = await connecting;
+        var actual = Assert.IsType<KcpTransportOptions>(channel.Descriptor.TransportOptions);
+        Assert.Equal(11, actual.Interval);
+        Assert.Equal(ConversationId, actual.ConversationId);
+        Assert.NotSame(descriptor.TransportOptions, actual);
+    }
+
+    private static byte[] CreateHandshakeResponse(ReadOnlySpan<byte> request, uint expectedId = ConversationId)
+    {
+        Assert.Equal(expectedId, BinaryPrimitives.ReadUInt32LittleEndian(request));
         Assert.Equal(ProtocolConstants.CurrentProtocolVersion, request[4]);
         Assert.Equal(1, request[5]);
         var extensionLength = BinaryPrimitives.ReadUInt16LittleEndian(request.Slice(6, 2));
         Assert.Equal(8 + extensionLength, request.Length);
 
         var response = new byte[11 + extensionLength];
-        BinaryPrimitives.WriteUInt32LittleEndian(response, ConversationId);
+        BinaryPrimitives.WriteUInt32LittleEndian(response, expectedId);
         response[4] = ProtocolConstants.CurrentProtocolVersion;
         response[5] = 2;
         response[6] = 1;
