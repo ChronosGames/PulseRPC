@@ -167,7 +167,7 @@ public class ServerConnectionManager : IDisposable
     /// <param name="targetServerId">服务器ID，如果为空则使用当前活动的服务器</param>
     /// <param name="cancellationToken">取消令牌</param>
     /// <returns>服务代理实例</returns>
-    public async ValueTask<THub?> GetHubAsync<THub>(
+    public async ValueTask<THub> GetHubAsync<THub>(
         string targetServerId,
         CancellationToken cancellationToken = default)
         where THub : class, IPulseHub

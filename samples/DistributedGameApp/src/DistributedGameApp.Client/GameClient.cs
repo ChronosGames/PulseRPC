@@ -394,6 +394,11 @@ public class GameClient : IDisposable
             };
 
             var character = await gameHub.CreateCharacterAsync(request);
+            if (character == null)
+            {
+                _logger.LogWarning("创建角色失败: {CharacterName}", name);
+                return null;
+            }
 
             _logger.LogInformation("成功创建角色: {CharacterName} ({CharacterId})",
                 character.CharacterName, character.CharacterId);
@@ -639,11 +644,6 @@ public class GameClient : IDisposable
         }
 
         var battleHub = await _connectionManager.GetHubAsync<IBattleHub>(_currentBattleServer!.ServerId, cancellationToken: cancellationToken);
-        if (battleHub == null)
-        {
-            _logger.LogWarning("未连接至战斗服");
-            return null;
-        }
 
         try
         {
@@ -676,11 +676,6 @@ public class GameClient : IDisposable
     public async Task<bool> BattleReadyAsync(CancellationToken cancellationToken = default)
     {
         var battleHub = await _connectionManager.GetHubAsync<IBattleHub>(_currentBattleServer!.ServerId, cancellationToken: cancellationToken);
-        if (battleHub == null)
-        {
-            _logger.LogWarning("未连接到战斗服务器");
-            return false;
-        }
 
         try
         {
@@ -708,11 +703,6 @@ public class GameClient : IDisposable
     public async Task<bool> LeaveBattleAsync(CancellationToken cancellationToken = default)
     {
         var battleHub = await _connectionManager.GetHubAsync<IBattleHub>(_currentBattleServer!.ServerId, cancellationToken: cancellationToken);
-        if (battleHub == null)
-        {
-            _logger.LogWarning("未连接到战斗服务器");
-            return false;
-        }
 
         try
         {

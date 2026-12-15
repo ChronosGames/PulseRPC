@@ -104,7 +104,8 @@ public class GameHub : PulseHubBase, IGameHub
 
             // 使用 IAuthenticationService 验证 JWT Token
             var authContext = await _authenticationService.AuthenticateUserAsync(request.Ticket);
-            if (authContext == null)
+            var userId = authContext?.UserId;
+            if (string.IsNullOrWhiteSpace(userId))
             {
                 _logger.LogWarning("JWT authentication failed, ConnectionId: {ConnectionId}", ConnectionId);
                 return new LoginResponse
@@ -115,7 +116,6 @@ public class GameHub : PulseHubBase, IGameHub
                 };
             }
 
-            var userId = authContext.UserId;
             _logger.LogInformation("JWT authentication successful: {UserId}, ConnectionId: {ConnectionId}",
                 userId, ConnectionId);
 
@@ -149,7 +149,7 @@ public class GameHub : PulseHubBase, IGameHub
     /// <summary>
     /// 创建新角色
     /// </summary>
-    public async Task<CharacterInfo> CreateCharacterAsync(CreateCharacterRequest request)
+    public async Task<CharacterInfo?> CreateCharacterAsync(CreateCharacterRequest request)
     {
         return await _characterService.ExecuteWithUserId(
             (service, playerId) => service.CreateCharacterAsync(playerId, request));
