@@ -29,3 +29,41 @@ static PulseRPC.Client.ConnectionRoutingExtensions.RouteWithOptionsAsync(this Pu
 PulseRPC.Client.ClientCallbackExtensions
 static PulseRPC.Client.ClientCallbackExtensions.RegisterEventHandlerAsync(this PulseRPC.Client.IClientChannel! channel, ushort protocolId, System.Func<System.ReadOnlyMemory<byte>, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>! deserializeAndInvoke, System.Threading.SynchronizationContext? synchronizationContext = null) -> PulseRPC.ISubscriptionToken!
 static PulseRPC.Client.ClientCallbackExtensions.RegisterRequestHandler(this PulseRPC.Client.IClientChannel! channel, ushort protocolId, System.Func<System.ReadOnlyMemory<byte>, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<System.ReadOnlyMemory<byte>>>! handler, System.Threading.SynchronizationContext? synchronizationContext) -> PulseRPC.ISubscriptionToken!
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.DefaultTimeout.get -> System.TimeSpan
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.DefaultTimeout.set -> void
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.EnableAutoReconnect.get -> bool
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.EnableAutoReconnect.set -> void
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.EnableMessageCompression.get -> bool
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.EnableMessageCompression.set -> void
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.EnableMessageEncryption.get -> bool
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.EnableMessageEncryption.set -> void
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.HeartbeatInterval.get -> System.TimeSpan
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.HeartbeatInterval.set -> void
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.HeartbeatTimeout.get -> System.TimeSpan
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.HeartbeatTimeout.set -> void
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.ImmediateFlush.get -> bool
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.ImmediateFlush.set -> void
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.MaxReconnectAttempts.get -> int
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.MaxReconnectAttempts.set -> void
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.MaxRetryCount.get -> int
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.MaxRetryCount.set -> void
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.MessageCompressionThreshold.get -> int
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.MessageCompressionThreshold.set -> void
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.MessageProcessingConcurrency.get -> int
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.MessageProcessingConcurrency.set -> void
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.MessageProcessingTimeout.get -> System.TimeSpan
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.MessageProcessingTimeout.set -> void
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.MessageQueueCapacity.get -> int
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.MessageQueueCapacity.set -> void
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.ReconnectBaseDelay.get -> double
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.ReconnectBaseDelay.set -> void
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.RetryBaseDelay.get -> double
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.RetryBaseDelay.set -> void
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.SendBufferL1BatchSize.get -> int
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.SendBufferL1BatchSize.set -> void
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.SendBufferL2BatchSize.get -> int
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.SendBufferL2BatchSize.set -> void
+*REMOVED*PulseRPC.Client.Channels.TransportChannelOptions.TransportChannelOptions() -> void
+*REMOVED*PulseRPC.Client.Configuration.PulseClientBuilder.AddServiceConnection(string! id, string! name, string! serviceName, PulseRPC.Shared.TransportType transport = PulseRPC.Shared.TransportType.TCP, PulseRPC.Client.ConnectionStrategy strategy = PulseRPC.Client.ConnectionStrategy.Session, System.Collections.Generic.Dictionary<string!, string!>? tags = null) -> PulseRPC.Client.Configuration.PulseClientBuilder!
+*REMOVED*static PulseRPC.Client.Configuration.ConnectionConfig.Service(string! name, string! serviceName, PulseRPC.Shared.TransportType transport = PulseRPC.Shared.TransportType.TCP, PulseRPC.Client.Configuration.ConnectionLifetime lifetime = PulseRPC.Client.Configuration.ConnectionLifetime.Session, System.Collections.Generic.Dictionary<string!, string!>? tags = null) -> PulseRPC.Client.Configuration.ConnectionConfig!

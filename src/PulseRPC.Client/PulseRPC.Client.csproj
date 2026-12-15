@@ -13,7 +13,7 @@
     <!-- 包配置 -->
     <IsPackable>true</IsPackable>
     <PackageId>PulseRPC.Client</PackageId>
-    <Description>PulseRPC Client library with integrated ServiceDiscovery and LoadBalancing</Description>
+    <Description>PulseRPC client with explicit TCP/KCP endpoints and load balancing</Description>
 
     <!-- This project is meta package -->
     <IncludeBuildOutput>true</IncludeBuildOutput>

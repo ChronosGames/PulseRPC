@@ -14,56 +14,12 @@ namespace PulseRPC.Shared;
 internal static class AsyncSpanHelper
 {
     /// <summary>
-    /// 准备消息头和块头的组合缓冲区
-    /// </summary>
-    public static int PrepareChunkHeaders(byte[] buffer, FrameHeader messageHeader, ChunkHeader chunkHeader)
-    {
-        // 使用同步方法操作 Span，避免在 async 上下文中直接使用 Span
-        WriteFrameHeaderSync(buffer.AsSpan(0, FrameHeader.Size), messageHeader);
-        WriteChunkHeaderSync(buffer.AsSpan(FrameHeader.Size, ChunkHeader.Size), chunkHeader);
-        return FrameHeader.Size + ChunkHeader.Size;
-    }
-
-    /// <summary>
     /// 准备单独的消息头
     /// </summary>
     public static int PrepareFrameHeader(byte[] buffer, FrameHeader messageHeader)
     {
         WriteFrameHeaderSync(buffer.AsSpan(0, FrameHeader.Size), messageHeader);
         return FrameHeader.Size;
-    }
-
-    /// <summary>
-    /// 异步发送分片数据的优化版本
-    /// </summary>
-    public static async Task<bool> SendChunkAsync(
-        Stream stream,
-        byte[] headerBuffer,
-        ReadOnlyMemory<byte> chunkData,
-        FrameHeader messageHeader,
-        ChunkHeader chunkHeader,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            // 在同步上下文中准备头部数据
-            var headerSize = PrepareChunkHeaders(headerBuffer, messageHeader, chunkHeader);
-
-            // 异步发送头部
-            await stream.WriteAsync(headerBuffer, 0, headerSize, cancellationToken);
-
-            // 异步发送分片数据
-            await stream.WriteAsync(chunkData, cancellationToken);
-
-            // 异步刷新
-            await stream.FlushAsync(cancellationToken);
-
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
     }
 
     /// <summary>
@@ -111,18 +67,6 @@ internal static class AsyncSpanHelper
         return new FrameHeader(magic, length, messageId, flags);
     }
 
-    /// <summary>
-    /// 从缓冲区读取块头 - 同步版本
-    /// </summary>
-    public static ChunkHeader ReadChunkHeaderSync(ReadOnlySpan<byte> buffer)
-    {
-        var chunkId = BinaryPrimitives.ReadInt32LittleEndian(buffer[..4]);
-        var chunkIndex = BinaryPrimitives.ReadInt32LittleEndian(buffer.Slice(4, 4));
-        var totalChunks = BinaryPrimitives.ReadInt32LittleEndian(buffer.Slice(8, 4));
-        var chunkSize = BinaryPrimitives.ReadInt32LittleEndian(buffer.Slice(12, 4));
-        return new ChunkHeader(chunkId, chunkIndex, totalChunks, chunkSize);
-    }
-
     #region 同步方法
 
     /// <summary>
@@ -135,14 +79,6 @@ internal static class AsyncSpanHelper
         BinaryPrimitives.WriteInt32LittleEndian(buffer[2..], header.Length);
         BinaryPrimitives.WriteUInt16LittleEndian(buffer[6..], header.MessageId);
         BinaryPrimitives.WriteUInt16LittleEndian(buffer[8..], header.Flags);
-    }
-
-    private static void WriteChunkHeaderSync(Span<byte> buffer, ChunkHeader header)
-    {
-        BinaryPrimitives.WriteInt32LittleEndian(buffer, header.ChunkId);
-        BinaryPrimitives.WriteInt32LittleEndian(buffer[4..], header.ChunkIndex);
-        BinaryPrimitives.WriteInt32LittleEndian(buffer[8..], header.TotalChunks);
-        BinaryPrimitives.WriteInt32LittleEndian(buffer[12..], header.ChunkSize);
     }
 
     #endregion

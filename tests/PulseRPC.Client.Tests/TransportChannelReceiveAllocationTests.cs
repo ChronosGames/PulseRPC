@@ -24,7 +24,7 @@ public sealed class TransportChannelReceiveAllocationTests
                 return Task.FromResult(true);
             });
         using var channel = new TransportChannel(transport.Object, PulseRPCSerializerProvider.Instance,
-            new TransportChannelOptions { HeartbeatInterval = TimeSpan.Zero });
+            new ChannelRuntimeOptions { HeartbeatInterval = TimeSpan.Zero });
 
         async Task<ReadOnlyMemory<byte>> ReceiveResponse(byte value, bool measure)
         {
@@ -58,7 +58,7 @@ public sealed class TransportChannelReceiveAllocationTests
         transport.Setup(value => value.SendAsync(It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
         using var channel = new TransportChannel(transport.Object, PulseRPCSerializerProvider.Instance,
-            new TransportChannelOptions { HeartbeatInterval = TimeSpan.Zero });
+            new ChannelRuntimeOptions { HeartbeatInterval = TimeSpan.Zero });
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

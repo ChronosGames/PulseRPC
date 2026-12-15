@@ -25,9 +25,7 @@ public class ServerConnectionManager : IDisposable
         _loggerFactory = loggerFactory;
         _logger = loggerFactory.CreateLogger<ServerConnectionManager>();
 
-        // 使用预设配置创建 PulseClient 实例
         _client = new PulseClientBuilder()
-            .UseGameClientPreset()              // 使用游戏客户端预设（低延迟优化）
             .WithLogging(loggerFactory)
             .Configure(options => options.Name = "DistributedGameClient")
             .Build();

@@ -59,9 +59,10 @@ internal sealed class PulseClient : IPulseClient
         ILoggerFactory? loggerFactory = null,
         ISerializerProvider? serializerProvider = null,
         LoadBalancingStrategy loadBalancingStrategy = LoadBalancingStrategy.RoundRobin,
-        ClientOptions? clientOptions = null)
+        ClientOptions? clientOptions = null,
+        IReadOnlyDictionary<TransportType, TransportOptions>? transportDefaults = null)
     {
-        _initialConnections = connections?.ToList() ?? new List<ConnectionDescriptor>();
+        _initialConnections = connections?.Select(connection => connection.Clone()).ToList() ?? new List<ConnectionDescriptor>();
         _clientOptions = clientOptions ?? new ClientOptions();
 
         var logger = loggerFactory ?? NullLoggerFactory.Instance;
@@ -73,7 +74,7 @@ internal sealed class PulseClient : IPulseClient
 
         // 创建核心组件（简化后只需要 ConnectionManager 和 LoadBalancer）
         _loadBalancer = CreateLoadBalancer(loadBalancingStrategy, _clientOptions.LoadBalancing, logger);
-        _connectionManager = new ConnectionManager(serializerProvider, logger, _loadBalancer);
+        _connectionManager = new ConnectionManager(serializerProvider, logger, _loadBalancer) { TransportDefaults = transportDefaults };
 
         _logger.LogInformation("PulseRPC 客户端已创建，初始连接数: {Count}", _initialConnections.Count);
     }

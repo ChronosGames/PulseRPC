@@ -19,7 +19,14 @@ using PulseRPC.Diagnostics;
 
 namespace PulseRPC.Client.Channels;
 
-#pragma warning disable CS0618 // Internal compatibility channel consumes the legacy options DTO.
+internal sealed class ChannelRuntimeOptions
+{
+    internal TimeSpan DefaultTimeout { get; set; } = TimeSpan.FromSeconds(30);
+    internal int MessageQueueCapacity { get; set; } = 1000;
+    internal int MessageProcessingConcurrency { get; set; } = 1;
+    internal TimeSpan MessageProcessingTimeout { get; set; } = TimeSpan.FromSeconds(5);
+    internal TimeSpan HeartbeatInterval { get; set; } = TimeSpan.FromSeconds(30);
+}
 
 /// <summary>
 /// 优化的传输通道 - 减少热路径内存分配
@@ -29,7 +36,7 @@ internal class TransportChannel : TransportChannelBase, IHubAddressedClientChann
     private readonly IClientTransport _transport;
     private readonly TcpClientTransport? _ownedTcpTransport;
     private readonly ISerializerProvider _serializerProvider;
-    private readonly TransportChannelOptions _options;
+    private readonly ChannelRuntimeOptions _options;
     private readonly object _syncRoot = new object();
     private readonly ILogger<TransportChannel> _logger;
     private readonly Channel<NetworkMessage> _messageQueue;
@@ -86,7 +93,7 @@ internal class TransportChannel : TransportChannelBase, IHubAddressedClientChann
         return _transport.SendAsync(data, cancellationToken);
     }
 
-    // === IClientChannel 实现（向后兼容）===
+    // === IClientChannel 实现 ===
 
     public string Id => ConnectionId;
 
@@ -98,24 +105,22 @@ internal class TransportChannel : TransportChannelBase, IHubAddressedClientChann
 
     public event EventHandler<TransportStateEventArgs>? ConnectionStateChanged;
 
-    // Backward compatibility - keep old event for existing code
-    public event EventHandler<ConnectionStateChangedEventArgs>? LegacyConnectionStateChanged;
-
     public TransportChannel(
         IClientTransport transport,
         ISerializerProvider serializerProvider,
-        TransportChannelOptions? options = null,
-        ILogger<TransportChannel>? logger = null)
+        ChannelRuntimeOptions? options = null,
+        ILogger<TransportChannel>? logger = null,
+        ConnectionDescriptor? descriptor = null)
     {
         _transport = transport;
         // A derived transport may override SendAsync or publish its own receive events.
         _ownedTcpTransport = transport.GetType() == typeof(TcpClientTransport) ? (TcpClientTransport)transport : null;
         _serializerProvider = serializerProvider;
-        _options = options ?? new TransportChannelOptions();
+        _options = options ?? new ChannelRuntimeOptions();
         _logger = logger ?? NullLogger<TransportChannel>.Instance;
 
         // Initialize IConnection integration properties
-        Descriptor = new ConnectionDescriptor
+        Descriptor = descriptor ?? new ConnectionDescriptor
         {
             Id = transport.Id,
             Name = transport.Id,
@@ -487,19 +492,7 @@ internal class TransportChannel : TransportChannelBase, IHubAddressedClientChann
             }
             Statistics.LastActiveAt = DateTime.UtcNow;
 
-            // Fire the new event with the correct signature
             ConnectionStateChanged?.Invoke(this, e);
-
-            // Fire legacy event for backward compatibility
-            var legacyEventArgs = new ConnectionStateChangedEventArgs
-            {
-                ConnectionId = e.ConnectionId,
-                PreviousState = e.PreviousState.ToExtended(),
-                CurrentState = e.CurrentState.ToExtended(),
-                Reason = e.Reason,
-                Exception = e.Exception,
-            };
-            LegacyConnectionStateChanged?.Invoke(this, legacyEventArgs);
 
             if (e.CurrentState == ConnectionState.Disconnected)
             {
@@ -772,6 +765,7 @@ internal class TransportChannel : TransportChannelBase, IHubAddressedClientChann
                     requestCts.Token.ThrowIfCancellationRequested();
                     throw new IOException("RPC request was rejected by the transport.");
                 }
+                Statistics.RecordMessageSent();
             }
             finally { request = default!; }
             response = await context.Task;
@@ -813,6 +807,7 @@ internal class TransportChannel : TransportChannelBase, IHubAddressedClientChann
             cancellationToken.ThrowIfCancellationRequested();
             throw new IOException("RPC command was rejected by the transport.");
         }
+        Statistics.RecordMessageSent();
     }
 
     private async Task<bool> SendTypedMessageAsync<TRequest>(
@@ -913,6 +908,7 @@ internal class TransportChannel : TransportChannelBase, IHubAddressedClientChann
                     requestCts.Token.ThrowIfCancellationRequested();
                     throw new IOException("RPC request was rejected by the transport.");
                 }
+                Statistics.RecordMessageSent();
             }
             finally
             {
@@ -1055,6 +1051,7 @@ internal class TransportChannel : TransportChannelBase, IHubAddressedClientChann
                 cancellationToken.ThrowIfCancellationRequested();
                 throw new IOException("RPC command was rejected by the transport.");
             }
+            Statistics.RecordMessageSent();
         }
         finally
         {
@@ -1365,7 +1362,6 @@ internal class TransportChannel : TransportChannelBase, IHubAddressedClientChann
         writer.Clear();
     }
 }
-#pragma warning restore CS0618
 
 /// <summary>
 /// 适配器类，使用 ArrayBufferWriter 来兼容 <c>IBufferWriter&lt;byte&gt;</c>

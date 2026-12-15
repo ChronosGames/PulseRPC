@@ -26,7 +26,7 @@ namespace PulseRPC.Shared.Tcp;
 internal delegate void OwnedTransportDataHandler(ReadOnlyMemory<byte> data, ref IMemoryOwner<byte>? owner);
 
 /// <summary>
-/// 传输层消息头结构（用于大包拆解）
+/// TCP 帧头
 /// 格式: [Magic:2][Length:4][MessageId:2][Flags:2] = 10 bytes
 /// </summary>
 [StructLayout(LayoutKind.Sequential, Pack = 1)]
@@ -41,10 +41,7 @@ public readonly struct FrameHeader
 
     // 标志位定义
     public const ushort FlagNone = 0x0000;
-    public const ushort FlagLargePacket = 0x0001;
     public const ushort FlagCompressed = 0x0002;
-    public const ushort FlagChunked = 0x0004;
-    public const ushort FlagEndOfChunk = 0x0008;
     public const ushort FlagEncrypted = 0x0010;
 
     public FrameHeader(int length, ushort messageId)
@@ -67,33 +64,8 @@ public readonly struct FrameHeader
 
     public bool IsValid => Magic == ProtocolConstants.ProtocolMagic;
     public bool IsHandshake => MessageId == ProtocolConstants.HandshakeMessageId;
-    public bool IsLargePacket => (Flags & FlagLargePacket) != 0;
-    public bool IsChunked => (Flags & FlagChunked) != 0;
-    public bool IsEndOfChunk => (Flags & FlagEndOfChunk) != 0;
     public bool IsCompressed => (Flags & FlagCompressed) != 0;
     public bool IsEncrypted => (Flags & FlagEncrypted) != 0;
-}
-
-/// <summary>
-/// 块传输头
-/// </summary>
-[StructLayout(LayoutKind.Sequential, Pack = 1)]
-public readonly struct ChunkHeader
-{
-    public readonly int ChunkId;        // 块ID
-    public readonly int ChunkIndex;     // 块索引
-    public readonly int TotalChunks;    // 总块数
-    public readonly int ChunkSize;      // 本块大小
-
-    public const int Size = 16;
-
-    public ChunkHeader(int chunkId, int chunkIndex, int totalChunks, int chunkSize)
-    {
-        ChunkId = chunkId;
-        ChunkIndex = chunkIndex;
-        TotalChunks = totalChunks;
-        ChunkSize = chunkSize;
-    }
 }
 
 /// <summary>
@@ -220,7 +192,6 @@ public abstract class TcpTransport : ITransport
     protected readonly TcpTransportOptions _options;
     protected readonly ILogger _logger;
     protected readonly byte[] _receiveBuffer;
-    protected readonly LargePacketHandler _packetHandler;
     protected readonly byte[] _headerBuffer; // 可重用的头部缓冲区（仅发送任务使用）
 
     // 发送队列（替代 _sendLock）
@@ -301,11 +272,7 @@ public abstract class TcpTransport : ITransport
         SendMemoryBudget = new BufferBudget(_options.MaxBufferedSendBytes);
         ReceiveMemoryBudget = new BufferBudget(_options.MaxBufferedReceiveBytes);
         _sendSlots = new SemaphoreSlim(checked(_options.SendQueueCapacity + 1));
-        _headerBuffer = new byte[FrameHeader.Size + ChunkHeader.Size]; // 预分配可重用缓冲区（仅发送任务使用）
-        _packetHandler = new LargePacketHandler(
-            bufferPool: null,
-            maxConcurrentPackets: 64,
-            maxPacketSize: _options.MaxPacketSize);
+        _headerBuffer = new byte[FrameHeader.Size];
         _cts = new CancellationTokenSource();
 
         // 初始化发送队列
@@ -669,6 +636,7 @@ public abstract class TcpTransport : ITransport
                 }
                 catch (Exception ex)
                 {
+                    AbortPendingSends();
                     _logger.LogError(ex, "发送数据失败");
                 }
                 finally
@@ -775,19 +743,26 @@ public abstract class TcpTransport : ITransport
             throw new TimeoutException("TCP 发送在写入前已超过 SendTimeout。");
     }
 
-    private async Task WriteQueuedBufferAsync(ReadOnlyMemory<byte> buffer, long deadline)
+    private Task<bool> WriteQueuedBufferAsync(ReadOnlyMemory<byte> buffer, long deadline)
     {
-        var writeTimeout = _writeTimeout ??= CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
-        var write = _stream!.WriteAsync(buffer, writeTimeout.Token);
-        if (write.IsCompleted)
-            await write.ConfigureAwait(false);
-        else
-        {
-            writeTimeout.CancelAfter(deadline == 0 ? Timeout.InfiniteTimeSpan : RemainingUntil(deadline));
-            await write.ConfigureAwait(false);
-            writeTimeout.CancelAfter(Timeout.InfiniteTimeSpan);
-        }
+        var timeout = _writeTimeout ??= CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+        var write = _stream!.WriteAsync(buffer, timeout.Token);
+        if (!write.IsCompletedSuccessfully)
+            return AwaitWriteAsync(write, timeout, deadline, buffer.Length);
+
+        write.GetAwaiter().GetResult();
         Interlocked.Add(ref _totalBytesSent, buffer.Length);
+        return Task.FromResult(true);
+    }
+
+    private async Task<bool> AwaitWriteAsync(ValueTask write, CancellationTokenSource timeout, long deadline, int length)
+    {
+        if (!write.IsCompleted)
+            timeout.CancelAfter(deadline == 0 ? Timeout.InfiniteTimeSpan : RemainingUntil(deadline));
+        await write.ConfigureAwait(false);
+        timeout.CancelAfter(Timeout.InfiniteTimeSpan);
+        Interlocked.Add(ref _totalBytesSent, length);
+        return true;
     }
 
     private void LogBufferCleanupFailure(Exception exception)
@@ -800,45 +775,20 @@ public abstract class TcpTransport : ITransport
     /// 内部发送单帧（由发送任务调用，无锁）。
     /// 缓冲区已按「头部预留区 + 消息体」布局，此处写入帧头后一次性写出整帧。
     /// </summary>
-    private async Task<bool> SendFrameInternalAsync(TcpSendItem item)
+    private Task<bool> SendFrameInternalAsync(TcpSendItem item)
     {
-        if (_stream == null) return false;
+        if (_stream == null) return Task.FromResult(false);
+        CheckSendDeadline(item.Deadline);
+        // 写入前取消只跳过当前帧。开始写入后的失败由单帧或合并发送循环退役连接。
+        if (!item.TryBeginWrite()) return Task.FromResult(false);
 
-        try
-        {
-            // 期限按入队顺序实施：排队中已过期的帧按写入超时退役整条连接
-            // （帧可能已部分写出，连接级语义与之前的按帧定时器一致）。
-            CheckSendDeadline(item.Deadline);
-            // 调用方在本帧写出前取消：占用失败即跳过本帧（由 CompleteSendItem 以 false 收尾），不退役连接——
-            // 一条节点连接复用多个 RPC，单次超时不应拖垮其余在途帧。占用成功后进入写出阶段，
-            // 此后调用方取消只经连接级退役处理（见 TcpSendSignal.OnCallerCancelled）。
-            if (!item.TryBeginWrite())
-                return false;
-
-            var header = new FrameHeader(item.BodyLength, item.MessageId, item.Flags);
-
-            // 将帧头写入缓冲区头部预留区（同步、无分配）
-            AsyncSpanHelper.WriteFrameHeaderSync(
-                item.Buffer.AsSpan(0, FrameHeader.Size), header);
-
-            var totalLength = FrameHeader.Size + item.BodyLength;
-
-            // 一次性写出整帧（header+body 合并，减少 TCP 分段；不再逐包 Flush）。
-            // 同步完成的写入无需启动定时器；真正挂起时才按本帧剩余期限计时。
-            await WriteQueuedBufferAsync(new ReadOnlyMemory<byte>(item.Buffer, 0, totalLength), item.Deadline)
-                .ConfigureAwait(false);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "发送帧数据失败");
-            AbortPendingSends();
-            return false;
-        }
+        var header = new FrameHeader(item.BodyLength, item.MessageId, item.Flags);
+        AsyncSpanHelper.WriteFrameHeaderSync(item.Buffer.AsSpan(0, FrameHeader.Size), header);
+        return WriteQueuedBufferAsync(item.Buffer.AsMemory(0, FrameHeader.Size + item.BodyLength), item.Deadline);
     }
 
     /// <summary>
-    /// 接收循环 - 使用优化的分片处理器
+    /// 接收完整帧，拒绝旧版分片
     /// </summary>
     protected async Task ReceiveLoopAsync()
     {
@@ -884,15 +834,13 @@ public abstract class TcpTransport : ITransport
                     break;  // 断开连接
                 }
 
-                // 发送端已统一使用单帧协议，不再生成 legacy chunk 帧。继续解析该格式会让
-                // 未受信任的 TotalChunks/ChunkSize 进入分片状态分配，因此默认 fail closed。
-                if (header.IsChunked)
+                // 在分配包体前拒绝不支持的帧标志。
+                const ushort allowedBusinessFlags = FrameHeader.FlagCompressed | FrameHeader.FlagEncrypted;
+                if (header.IsHandshake
+                    ? header.Flags is not (ProtocolConstants.HandshakeRequestFlag or ProtocolConstants.HandshakeResponseFlag)
+                    : (header.Flags & ~allowedBusinessFlags) != 0)
                 {
-                    var remoteEndpoint = _socket?.RemoteEndPoint?.ToString() ?? "Unknown";
-                    _logger.LogWarning(
-                        "收到已停用的 TCP 分片帧，拒绝连接: Length={Length}, RemoteEndpoint={RemoteEndpoint}",
-                        header.Length,
-                        remoteEndpoint);
+                    _logger.LogWarning("收到无效 TCP 帧标志: 0x{Flags:X4}", header.Flags);
                     break;
                 }
 
@@ -945,11 +893,6 @@ public abstract class TcpTransport : ITransport
                     // 检查是否为握手消息
                     if (header.IsHandshake)
                     {
-                        if (header.IsCompressed || header.IsEncrypted)
-                        {
-                            _logger.LogWarning("握手帧不得压缩或加密，断开连接");
-                            break;
-                        }
                         await HandleHandshakeMessageAsync(header, new ReadOnlyMemory<byte>(messageBuffer, 0, header.Length));
                         continue;
                     }
@@ -958,14 +901,6 @@ public abstract class TcpTransport : ITransport
                     if (!_handshakeCompleted)
                     {
                         _logger.LogWarning("收到业务消息但握手未完成，断开连接");
-                        break;
-                    }
-
-                    const ushort allowedBusinessFlags =
-                        FrameHeader.FlagCompressed | FrameHeader.FlagEncrypted | FrameHeader.FlagLargePacket;
-                    if ((header.Flags & ~allowedBusinessFlags) != 0)
-                    {
-                        _logger.LogWarning("收到未知 TCP 业务帧标志: 0x{Flags:X4}", header.Flags);
                         break;
                     }
 
@@ -1067,45 +1002,6 @@ public abstract class TcpTransport : ITransport
                     ChangeState(ConnectionState.Disconnected, "TCP 接收循环已结束。");
             }
         }
-    }
-
-    /// <summary>
-    /// 处理分片消息 - 使用优化的处理器
-    /// </summary>
-    private Task ProcessChunkedMessageAsync(FrameHeader header, ReadOnlyMemory<byte> data)
-    {
-        try
-        {
-            if (data.Length < ChunkHeader.Size)
-            {
-                _logger.LogWarning("分片数据太小，无法包含块头");
-                return Task.CompletedTask;
-            }
-
-            // 读取块头
-            var chunkHeader = AsyncSpanHelper.ReadChunkHeaderSync(data.Span[..ChunkHeader.Size]);
-            var chunkData = data[ChunkHeader.Size..];
-
-            // 验证块大小
-            if (chunkData.Length != chunkHeader.ChunkSize)
-            {
-                _logger.LogWarning("分块大小不匹配: 期望 {Expected}, 实际 {Actual}", chunkHeader.ChunkSize, chunkData.Length);
-                return Task.CompletedTask;
-            }
-
-            // 使用优化的分片处理器
-            if (_packetHandler.ProcessChunk(chunkHeader, chunkData.Span, out var completeData))
-            {
-                // 大包重组完成，触发数据接收事件
-                DataReceived?.Invoke(this, new TransportDataEventArgs(completeData));
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "处理分片消息异常");
-        }
-
-        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -1326,60 +1222,41 @@ public abstract class TcpTransport : ITransport
     }
 
     /// <summary>
-    /// 启动清理任务
-    /// </summary>
-    protected void StartCleanupTask()
-    {
-        _ = Task.Run(async () =>
-        {
-            while (!_cts.IsCancellationRequested)
-            {
-                try
-                {
-                    await Task.Delay(TimeSpan.FromMinutes(1), _cts.Token);
-                    _packetHandler.CleanupExpiredPackets(TimeSpan.FromMinutes(5));
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "清理过期包异常");
-                }
-            }
-        }, _cts.Token);
-    }
-
-    /// <summary>
     /// 读取指定字节数
     /// </summary>
     protected Task<bool> ReadExactBytesAsync(byte[] buffer, int offset, int count)
         => ReadExactBytesAsync(buffer, offset, count, _cts.Token);
 
-    private async Task<bool> ReadExactBytesAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+    private Task<bool> ReadExactBytesAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
     {
-        if (_stream == null)
+        var stream = _stream;
+        if (stream == null) return Task.FromResult(false);
+
+        var remaining = buffer.AsMemory(offset, count);
+        while (!remaining.IsEmpty)
         {
-            return false;
+            var pending = stream.ReadAsync(remaining, cancellationToken);
+            if (!pending.IsCompletedSuccessfully)
+                return AwaitReadAsync(stream, remaining, pending, cancellationToken);
+            var read = pending.Result;
+            if (read == 0) return Task.FromResult(false);
+            remaining = remaining.Slice(read);
         }
-
-        var totalRead = 0;
-        while (totalRead < count)
-        {
-            var read = await _stream.ReadAsync(buffer.AsMemory(offset + totalRead, count - totalRead), cancellationToken)
-                .ConfigureAwait(false);
-            if (read == 0)
-            {
-                return false; // 连接关闭
-            }
-
-            totalRead += read;
-        }
-
-        return true;
+        return Task.FromResult(true);
     }
 
+    private static async Task<bool> AwaitReadAsync(Stream stream, Memory<byte> remaining, ValueTask<int> pending,
+        CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            var read = await pending.ConfigureAwait(false);
+            if (read == 0) return false;
+            remaining = remaining.Slice(read);
+            if (remaining.IsEmpty) return true;
+            pending = stream.ReadAsync(remaining, cancellationToken);
+        }
+    }
 
     /// <summary>
     /// 更改连接状态
@@ -1434,7 +1311,6 @@ public abstract class TcpTransport : ITransport
 
             _stream?.Dispose();
             _socket?.Dispose();
-            _packetHandler?.Dispose();
         }
         catch (Exception ex)
         {

@@ -192,7 +192,7 @@ dotnet run -c Release --project PulseRPC.Benchmark -- cluster-three-hop --smoke
 
 ### 4. 传输与 Actor 高并发架构基线
 
-该命令覆盖批处理传输的 `Block` 背压、热 Actor 查找、Actor mailbox 背压、并发创建/移除，以及多个真实 Actor 共享 `object` 结果池的 Ask 调用。两个背压场景使用固定 200 微秒的受限消费者来稳定制造队列压力，不代表真实网络 RTT。Ask 场景经过 `PulseServiceBase` 邮箱并校验每次返回值，补充网络 soak 简化业务路由未覆盖的池化路径。报告同时记录吞吐量、端到端 `p50/p95/p99/max`、进程级分配字节/操作，以及从提交到开始消费的等待分布。报告 schema 已更新为 v3，与旧基线比较前需要使用相同负载重新采集。
+该命令覆盖内置 TCP 发送队列的背压（`transport-tcp-send-queue`）、热 Actor 查找、Actor mailbox 背压、并发创建/移除，以及多个真实 Actor 共享 `object` 结果池的 Ask 调用。两个背压场景使用固定 200 微秒的受限消费者来稳定制造队列压力，不代表真实网络 RTT。Ask 场景经过 `PulseServiceBase` 邮箱并校验每次返回值，补充网络 soak 简化业务路由未覆盖的池化路径。报告同时记录吞吐量、端到端 `p50/p95/p99/max`、进程级分配字节/操作，以及从提交到开始消费的等待分布。报告 schema 已更新为 v3，与旧基线比较前需要使用相同负载重新采集。
 
 仓库参考负载固定为 2,000 次操作和 32 个 worker；正式模式默认重复 3 轮，并逐指标报告中位数：
 

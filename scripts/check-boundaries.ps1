@@ -38,12 +38,10 @@ $abstractionsNamespaceAllowlist = @(
     'src/PulseRPC.Abstractions/Channels/HubRegistrationToken.cs|PulseRPC.Channels',
     'src/PulseRPC.Abstractions/Channels/IClientChannel.cs|PulseRPC.Client',
     'src/PulseRPC.Abstractions/Channels/ITransportChannel.cs|PulseRPC.Channels',
-    'src/PulseRPC.Abstractions/Channels/ITransportChannelPool.cs|PulseRPC.Channels',
     'src/PulseRPC.Abstractions/Channels/MessageHeader.cs|PulseRPC.Messaging',
     'src/PulseRPC.Abstractions/Channels/MessageTypes.cs|PulseRPC.Messaging',
     'src/PulseRPC.Abstractions/Channels/ResponseContext.cs|PulseRPC.Channels',
     'src/PulseRPC.Abstractions/Channels/TransportChannelBase.cs|PulseRPC.Channels',
-    'src/PulseRPC.Abstractions/Channels/TransportChannelPool.cs|PulseRPC.Channels',
     'src/PulseRPC.Abstractions/Client/ConnectionDescriptor.cs|PulseRPC.Client',
     'src/PulseRPC.Abstractions/Messaging/EnvelopeRelay.cs|PulseRPC.Messaging',
     'src/PulseRPC.Abstractions/Messaging/MessagePacket.cs|PulseRPC.Messaging',
@@ -54,10 +52,6 @@ $abstractionsNamespaceAllowlist = @(
     'src/PulseRPC.Abstractions/Transport/ProtocolConstants.cs|PulseRPC.Shared',
     'src/PulseRPC.Abstractions/Transport/TransportContext.cs|PulseRPC.Shared',
     'src/PulseRPC.Abstractions/Transport/TransportOptions.cs|PulseRPC.Shared'
-)
-
-$sharedNamespaceAllowlist = @(
-    'src/PulseRPC.Shared/Batching/BatchedTransport.cs|PulseRPC.Abstractions.Transport.Batching'
 )
 
 $abstractionsPublicTypeAllowlist = @(
@@ -77,7 +71,6 @@ $abstractionsPublicTypeAllowlist = @(
     'src/PulseRPC.Abstractions/Authentication/IAuthenticationProvider.cs|AuthenticationToken',
     'src/PulseRPC.Abstractions/Authentication/IAuthenticationValidator.cs|AuthenticationValidationResult',
     'src/PulseRPC.Abstractions/Channels/HubRegistrationToken.cs|HubRegistrationToken',
-    'src/PulseRPC.Abstractions/Channels/MessageHeader.cs|ConnectionStateChangedEventArgs',
     'src/PulseRPC.Abstractions/Channels/MessageHeader.cs|ConnectionStateConverter',
     'src/PulseRPC.Abstractions/Channels/MessageHeader.cs|MessageHeader',
     'src/PulseRPC.Abstractions/Channels/MessageHeader.cs|NetworkMessage',
@@ -85,7 +78,6 @@ $abstractionsPublicTypeAllowlist = @(
     'src/PulseRPC.Abstractions/Channels/ResponseContext.cs|ResponseContext',
     'src/PulseRPC.Abstractions/Channels/TransportChannelBase.cs|ServiceNotFoundException',
     'src/PulseRPC.Abstractions/Channels/TransportChannelBase.cs|TransportChannelBase',
-    'src/PulseRPC.Abstractions/Channels/TransportChannelPool.cs|TransportChannelPool',
     'src/PulseRPC.Abstractions/Client/ConnectionDescriptor.cs|ConnectionDescriptor',
     'src/PulseRPC.Abstractions/Client/ConnectionDescriptor.cs|ConnectionStatistics',
     'src/PulseRPC.Abstractions/Client/ConnectionDescriptor.cs|ConnectionValidationResult',
@@ -132,11 +124,6 @@ $abstractionsPublicTypeAllowlist = @(
     'src/PulseRPC.Abstractions/Routing/ServiceRoutingStrategy.cs|FailoverConfiguration',
     'src/PulseRPC.Abstractions/Routing/ServiceRoutingStrategy.cs|ServiceRoutingConfiguration',
     'src/PulseRPC.Abstractions/Scheduling/SchedulerMetrics.cs|SchedulerMetrics',
-    'src/PulseRPC.Abstractions/Transport/Batching/BatchedTransportOptions.cs|BatchedTransportOptions',
-    'src/PulseRPC.Abstractions/Transport/Batching/IBatchedTransport.cs|TransportMetricsSnapshot',
-    'src/PulseRPC.Abstractions/Transport/Batching/TransportBackpressureController.cs|TransportBackpressureController',
-    'src/PulseRPC.Abstractions/Transport/Batching/TransportBackpressurePolicy.cs|BackpressureRejectedException',
-    'src/PulseRPC.Abstractions/Transport/Batching/TransportMetrics.cs|TransportMetrics',
     'src/PulseRPC.Abstractions/Transport/ITransport.cs|ServerConnectionEventArgs',
     'src/PulseRPC.Abstractions/Transport/ITransport.cs|TransportDataEventArgs',
     'src/PulseRPC.Abstractions/Transport/ITransport.cs|TransportStateEventArgs',
@@ -192,7 +179,7 @@ Get-ChildItem -Path (Join-Path $rootPath 'src/PulseRPC.Shared') -Recurse -Filter
         if ($line -match $namespaceRegex) {
             $namespace = $Matches[1]
             $key = "$relativePath|$namespace"
-            if ($namespace -match $sharedNamespaceRegex -and $sharedNamespaceAllowlist -notcontains $key) {
+            if ($namespace -match $sharedNamespaceRegex) {
                 Add-Failure "Shared namespace drift: $key"
             }
         }

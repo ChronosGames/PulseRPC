@@ -36,7 +36,7 @@ public sealed class HubAddressedTransportChannelTests
         using var channel = new TransportChannel(
             transport,
             PulseRPCSerializerProvider.Instance,
-            new TransportChannelOptions
+            new ChannelRuntimeOptions
             {
                 MessageProcessingConcurrency = 1,
                 MessageQueueCapacity = 16,
@@ -59,6 +59,21 @@ public sealed class HubAddressedTransportChannelTests
 
         cts.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+        Assert.Equal(1, channel.Statistics.MessagesSent);
+    }
+
+    [Fact]
+    public async Task TypedCommands_CountSuccessfulConcurrentSendsOnly()
+    {
+        using var transport = new MockClientTransport();
+        using var channel = new TransportChannel(transport, PulseRPCSerializerProvider.Instance,
+            new ChannelRuntimeOptions { HeartbeatInterval = TimeSpan.Zero });
+        await Parallel.ForAsync(0, 100, (value, token) =>
+            channel.SendTypedCommandAsync("InventoryHub", 0x4322, value, token));
+        transport.SendResult = false;
+        await Assert.ThrowsAsync<System.IO.IOException>(() =>
+            channel.SendTypedCommandAsync("InventoryHub", 0x4322, 100, CancellationToken.None).AsTask());
+        Assert.Equal(100, channel.Statistics.MessagesSent);
     }
 
     [Fact]
@@ -68,7 +83,7 @@ public sealed class HubAddressedTransportChannelTests
         using var channel = new TransportChannel(
             transport,
             PulseRPCSerializerProvider.Instance,
-            new TransportChannelOptions
+            new ChannelRuntimeOptions
             {
                 MessageProcessingConcurrency = 1,
                 MessageQueueCapacity = 16,
@@ -86,6 +101,7 @@ public sealed class HubAddressedTransportChannelTests
         Assert.NotNull(header);
         Assert.Equal("InventoryHub", header!.ServiceName);
         Assert.Equal((ushort)0x4322, header.ProtocolId);
+        Assert.Equal(1, channel.Statistics.MessagesSent);
     }
 }
 #pragma warning restore CS0618

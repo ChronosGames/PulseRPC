@@ -74,7 +74,10 @@ public sealed class PulseClientBuilder : IPulseClientBuilder
     /// </summary>
     public IPulseClientBuilder WithTransportOptions(TransportType transportType, TransportOptions options)
     {
-        _transportOptions[transportType] = options ?? throw new ArgumentNullException(nameof(options));
+        if (options == null) throw new ArgumentNullException(nameof(options));
+        if (!options.Matches(transportType))
+            throw new ArgumentException("传输选项与连接协议不匹配", nameof(options));
+        _transportOptions[transportType] = options;
         return this;
     }
 
@@ -95,15 +98,13 @@ public sealed class PulseClientBuilder : IPulseClientBuilder
         // 验证配置
         ValidateConfiguration();
 
-        // 应用传输选项到连接描述符
-        ApplyTransportOptionsToConnections();
-
         return new PulseClient(
             connections: _connections,
             loggerFactory: _loggerFactory,
             serializerProvider: _serializerProvider,
             loadBalancingStrategy: _loadBalancingStrategy,
-            clientOptions: _clientOptions);
+            clientOptions: _clientOptions,
+            transportDefaults: _transportOptions.ToDictionary(pair => pair.Key, pair => pair.Value.Snapshot()));
     }
 
     /// <summary>
@@ -137,20 +138,6 @@ public sealed class PulseClientBuilder : IPulseClientBuilder
         if (_clientOptions.LoadBalancing.ConsistentHashVirtualNodes is < 1 or > 4096)
         {
             throw new InvalidOperationException("一致性哈希虚拟节点数必须在 1 到 4096 之间");
-        }
-    }
-
-    /// <summary>
-    /// 将传输选项应用到连接描述符
-    /// </summary>
-    private void ApplyTransportOptionsToConnections()
-    {
-        foreach (var connection in _connections)
-        {
-            if (connection.TransportOptions == null && _transportOptions.TryGetValue(connection.Transport, out var options))
-            {
-                connection.TransportOptions = options;
-            }
         }
     }
 
@@ -200,22 +187,6 @@ public sealed class PulseClientBuilder : IPulseClientBuilder
         Dictionary<string, string>? tags = null)
     {
         var descriptor = ConnectionDescriptor.CreateKcp(id, name, host, port, strategy, tags);
-        AddConnection(descriptor);
-        return this;
-    }
-
-    /// <summary>
-    /// 添加服务发现连接
-    /// </summary>
-    public PulseClientBuilder AddServiceConnection(
-        string id,
-        string name,
-        string serviceName,
-        TransportType transport = TransportType.TCP,
-        ConnectionStrategy strategy = ConnectionStrategy.Session,
-        Dictionary<string, string>? tags = null)
-    {
-        var descriptor = ConnectionDescriptor.CreateService(id, name, serviceName, transport, strategy, tags);
         AddConnection(descriptor);
         return this;
     }

@@ -1,15 +1,16 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 using System.Runtime;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
-using PulseRPC.Abstractions.Transport.Batching;
 using PulseRPC.Server.Services;
 using PulseRPC.Server.Services.Management;
 using PulseRPC.Shared;
+using PulseRPC.Shared.Tcp;
 
 namespace PulseRPC.Benchmark.Architecture;
 
@@ -148,19 +149,12 @@ internal static class ArchitectureBaselineBenchmark
         var payloads = Enumerable.Range(0, operations)
             .Select(_ => new byte[64])
             .ToArray();
-        using var inner = new ConstrainedTransport(waitSamples, TimeSpan.FromTicks(2_000));
-        await using var transport = new BatchedTransport(
-            inner,
-            new BatchedTransportOptions
-            {
-                BatchThreshold = 8,
-                BatchSizeThreshold = 1024,
-                FlushInterval = TimeSpan.FromMilliseconds(1),
-                QueueCapacity = Math.Max(10, Math.Min(32, concurrency)),
-                BackpressureStrategy = TransportBackpressureStrategy.Block,
-                EnableMetrics = false,
-                TransportId = "architecture-baseline"
-            });
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        await socket.ConnectAsync(listener.LocalEndpoint, cancellationToken);
+        using var peer = await listener.AcceptSocketAsync(cancellationToken);
+        using var transport = new QueueTransport(socket, waitSamples, concurrency);
 
         await WarmupAsync(
             Math.Min(_warmupOperations, operations),
@@ -178,7 +172,7 @@ internal static class ArchitectureBaselineBenchmark
         Array.Clear(waitSamples);
 
         return await MeasureAsync(
-            "transport-batched-block",
+            "transport-tcp-send-queue",
             operations,
             concurrency,
             async (index, started) =>
@@ -676,51 +670,37 @@ internal static class ArchitectureBaselineBenchmark
         }
     }
 
-    private sealed class ConstrainedTransport : ITransport
+    private sealed class QueueTransport : TcpTransport
     {
-        private static readonly EndPoint Loopback = new IPEndPoint(IPAddress.Loopback, 0);
-        private readonly double[] _waitSamples;
-        private readonly TimeSpan _sendDelay;
+        public override string Id => "architecture-baseline";
 
-        public ConstrainedTransport(double[] waitSamples, TimeSpan sendDelay)
+        public QueueTransport(Socket socket, double[] waitSamples, int concurrency)
+            : base(new TcpTransportOptions { SendQueueCapacity = Math.Max(1, (concurrency + 1) / 2) })
         {
-            _waitSamples = waitSamples;
-            _sendDelay = sendDelay;
+            _socket = socket;
+            _stream = new ConstrainedStream(socket, waitSamples);
+            _state = ConnectionState.Connected;
+            StartSendTask();
         }
+    }
 
-        public string Id => "architecture-baseline";
-        public TransportType Type => TransportType.TCP;
-        public bool IsConnected => true;
-        public ConnectionState State => ConnectionState.Connected;
-        public EndPoint LocalEndPoint => Loopback;
-        public EndPoint RemoteEndPoint => Loopback;
-        public event EventHandler<TransportStateEventArgs>? StateChanged
+    // 运行真实的 TCP 准入、排队和合并逻辑，只将底层写入替换为固定耗时。
+    private sealed class ConstrainedStream(Socket socket, double[] waitSamples) : NetworkStream(socket)
+    {
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            add { }
-            remove { }
-        }
-
-        public event EventHandler<TransportDataEventArgs>? DataReceived
-        {
-            add { }
-            remove { }
-        }
-
-        public async Task<bool> SendAsync(
-            ReadOnlyMemory<byte> data,
-            CancellationToken cancellationToken = default)
-        {
-            var started = BinaryPrimitives.ReadInt64LittleEndian(data.Span);
-            var index = BinaryPrimitives.ReadInt32LittleEndian(data.Span[sizeof(long)..]);
-            _waitSamples[index] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             cancellationToken.ThrowIfCancellationRequested();
-            await Task.Yield();
-            BusyWait(_sendDelay);
-            return true;
-        }
-
-        public void Dispose()
-        {
+            while (!buffer.IsEmpty)
+            {
+                var length = BinaryPrimitives.ReadInt32LittleEndian(buffer.Span[2..]);
+                var payload = buffer.Span.Slice(FrameHeader.Size, length);
+                var started = BinaryPrimitives.ReadInt64LittleEndian(payload);
+                var index = BinaryPrimitives.ReadInt32LittleEndian(payload[sizeof(long)..]);
+                waitSamples[index] = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                buffer = buffer[(FrameHeader.Size + length)..];
+            }
+            BusyWait(TimeSpan.FromTicks(2_000));
+            return ValueTask.CompletedTask;
         }
     }
 }

@@ -446,7 +446,7 @@ internal sealed class ResponseProcessor : IResponseProcessor
          var maximumSize = channel.Transport is TcpTransport tcp
              ? Math.Min(MaxResponseBufferSize, tcp.MaxSendPacketSize)
              : MaxResponseBufferSize;
-         _ = SendPreparedResponseAsync(task, DirectSendProcessorId, Stopwatch.GetTimestamp(), channel, null, maximumSize, key);
+         SendPreparedResponse(task, DirectSendProcessorId, Stopwatch.GetTimestamp(), channel, null, maximumSize, key);
          return true;
      }
 
@@ -605,7 +605,7 @@ internal sealed class ResponseProcessor : IResponseProcessor
              if (session is ServerTransportChannel { CanSendSerialized: true })
              {
                  sendStarted = true;
-                 _ = SendPreparedResponseAsync(responseTask, processorId, startTime, session, null, maximumSize, key);
+                 SendPreparedResponse(responseTask, processorId, startTime, session, null, maximumSize, key);
                  return;
              }
              WriteResponsePacket(responseTask, serializationBuffer, maximumSize);
@@ -613,7 +613,7 @@ internal sealed class ResponseProcessor : IResponseProcessor
              packetBuffer = MemoryPool<byte>.Shared.Rent(bytesWritten);
              serializationBuffer.WrittenMemory.CopyTo(packetBuffer.Memory);
              sendStarted = true;
-             _ = SendPreparedResponseAsync(responseTask, processorId, startTime, session, packetBuffer, bytesWritten, key);
+             SendPreparedResponse(responseTask, processorId, startTime, session, packetBuffer, bytesWritten, key);
          }
          catch (Exception ex)
          {
@@ -639,21 +639,53 @@ internal sealed class ResponseProcessor : IResponseProcessor
          }
      }
 
-     private async Task SendPreparedResponseAsync(ResponseTask responseTask, int processorId, long startTime,
+     private void SendPreparedResponse(ResponseTask responseTask, int processorId, long startTime,
          IServerChannel session, IMemoryOwner<byte>? packetBuffer, int bytesWritten, object key)
+     {
+         CancellationTokenSource? timeout = null;
+         Task<bool> send;
+         try
+         {
+             if (packetBuffer == null)
+                 send = SendSerializedResponseAsync((ServerTransportChannel)session, responseTask, bytesWritten);
+             else
+             {
+                 timeout = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token);
+                 timeout.CancelAfter(_options.SendTimeout);
+                 send = session.SendAsync(packetBuffer.Memory[..bytesWritten], timeout.Token);
+             }
+         }
+         catch (Exception ex)
+         {
+             send = Task.FromException<bool>(ex);
+         }
+
+         if (send.IsCompleted)
+             FinishResponse(send, responseTask, processorId, startTime, session, packetBuffer, timeout, key);
+         else
+             _ = AwaitResponseAsync(send, responseTask, processorId, startTime, session, packetBuffer, timeout, key);
+     }
+
+     private async Task AwaitResponseAsync(Task<bool> send, ResponseTask responseTask, int processorId, long startTime,
+         IServerChannel session, IMemoryOwner<byte>? packetBuffer, CancellationTokenSource? timeout, object key)
+     {
+         await ((Task)send).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+         FinishResponse(send, responseTask, processorId, startTime, session, packetBuffer, timeout, key);
+     }
+
+     private void FinishResponse(Task<bool> send, ResponseTask responseTask, int processorId, long startTime,
+         IServerChannel session, IMemoryOwner<byte>? packetBuffer, CancellationTokenSource? timeout, object key)
      {
          try
          {
              using var ownedPacket = packetBuffer;
+             using var sendCancellation = timeout;
              var sent = false;
-
-             // 发送完整的消息包（包括头长度、头数据和payload数据）；失败或超时都关闭原连接 generation。
              try
              {
-                 sent = ownedPacket is null
-                     ? await SendSerializedResponseAsync((ServerTransportChannel)session, responseTask, bytesWritten)
-                         .ConfigureAwait(false)
-                     : await SendPacketAsync(session, ownedPacket.Memory[..bytesWritten]).ConfigureAwait(false);
+                 // 两条路径都只在实际发送完成后取结果并归还缓冲。
+                 sent = send.GetAwaiter().GetResult() &&
+                     !(timeout is { IsCancellationRequested: true } && !_shutdownCts.IsCancellationRequested);
              }
              finally
              {
@@ -706,15 +738,6 @@ internal sealed class ResponseProcessor : IResponseProcessor
          int maximumSize)
          => session.SendSerializedAsync(writer => WriteResponsePacket(responseTask, writer, maximumSize),
              maximumSize, _shutdownCts.Token, _options.SendTimeout);
-
-     // 其他传输没有统一的发送期限，仍由响应处理器限时。
-     private async Task<bool> SendPacketAsync(IServerChannel session, ReadOnlyMemory<byte> packet)
-     {
-         using var sendCancellation = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token);
-         sendCancellation.CancelAfter(_options.SendTimeout);
-         var sent = await session.SendAsync(packet, sendCancellation.Token).ConfigureAwait(false);
-         return sent && !(sendCancellation.IsCancellationRequested && !_shutdownCts.IsCancellationRequested);
-     }
 
      private void WriteResponsePacket(ResponseTask responseTask, BoundedBufferWriter writer, int maximumSize)
      {
