@@ -674,8 +674,9 @@ internal static class ArchitectureBaselineBenchmark
     {
         public override string Id => "architecture-baseline";
 
+        // 容纳全部并发发送，避免把过载拒绝计入排队延迟。
         public QueueTransport(Socket socket, double[] waitSamples, int concurrency)
-            : base(new TcpTransportOptions { SendQueueCapacity = Math.Max(1, (concurrency + 1) / 2) })
+            : base(new TcpTransportOptions { SendQueueCapacity = concurrency })
         {
             _socket = socket;
             _stream = new ConstrainedStream(socket, waitSamples);
